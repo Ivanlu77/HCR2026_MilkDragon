@@ -1,0 +1,69 @@
+# Jetson Motor Control (LeKiwi / XLeRobot, Feetech STS3215)
+
+Minimal, safety-first scripts to talk to the Feetech STS3215 serial-bus servos
+(arm + mobile base) on a Jetson Orin Nano running
+[lerobot](https://github.com/huggingface/lerobot).
+
+All scripts default to **read-only** behaviour where possible, always finish by
+**stopping motion and disabling torque**, and keep moves small and bounded.
+
+## Hardware map
+
+Each Feetech USB bus adapter is a CH340 (`1a86:55d3`). Port numbers (`/dev/ttyACMx`)
+can change between boots, so identify a bus by its **stable serial number** under
+`/dev/serial/by-id/`.
+
+| Bus   | Adapter serial     | Motor IDs | Model   | Typical voltage | Mode             |
+|-------|--------------------|-----------|---------|-----------------|------------------|
+| Base  | `58CD176774`       | 7, 8, 9   | STS3215 | ~12 V           | velocity (wheel) |
+| Arm   | `58CD176748`       | 1 – 6     | STS3215 | ~12 V           | position         |
+| (spare) | `5AE6085963`     | —         | —       | —               | no servos seen   |
+
+> STS3215 operating voltage is **6–12.6 V**. At ~5 V the servos will answer pings
+> and report position but **cannot drive the motor** (they brown out and drop off
+> the bus the moment torque is enabled). Give the bus a proper 7.4 V / 12 V supply.
+
+## Requirements
+
+- Python in the `lerobot` conda env (lerobot 0.4.x, `scservo_sdk`, `pyserial`).
+
+```bash
+conda activate lerobot
+```
+
+## Scripts
+
+### `scan_servos.py` — read-only bus scan
+Pings IDs and prints model / position / voltage / temperature. Nothing moves.
+
+```bash
+python scan_servos.py /dev/ttyACM1          # scan a bus
+```
+
+### `move_motor.py` — gently move ONE motor, then stop + disable torque
+Velocity-mode motors (wheels) spin briefly then stop; position-mode motors (arm
+joints) move by a small relative delta and return.
+
+```bash
+python move_motor.py <ID> <PORT> [DELTA]
+python move_motor.py 7 /dev/ttyACM1         # nudge base wheel 7
+python move_motor.py 6 /dev/ttyACM2 250     # arm joint 6, +250 ticks (~22 deg) and back
+```
+
+### `move_joints.py` — move several arm joints one at a time
+Holds the whole arm (torque on all 6), then moves each listed joint by a small
+delta and returns it, finally disabling all torque.
+
+```bash
+python move_joints.py <PORT> <ID,ID,...> [DELTA]
+python move_joints.py /dev/ttyACM2 1,2,3,4,5 150
+```
+
+## Safety notes
+
+- Ensure the base is on the floor (or wheels clear) and the arm has clearance
+  before running any move script.
+- Moves are deliberately small; raise `DELTA` / speed only when you know the pose
+  is safe.
+- Every move script disables torque on exit, so the robot goes limp when done —
+  support the arm if it would fall under gravity.
