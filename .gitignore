@@ -2,3 +2,8 @@ __pycache__/
 *.pyc
 *.out
 .DS_Store
+
+# runtime files created by the control server (contain password hashes / signing key)
+webctl/users.json
+webctl/.secret
+*.log

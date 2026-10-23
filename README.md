@@ -59,6 +59,26 @@ python move_joints.py <PORT> <ID,ID,...> [DELTA]
 python move_joints.py /dev/ttyACM2 1,2,3,4,5 150
 ```
 
+## Leader arm (teleoperation) — from a Windows PC
+
+A leader arm is moved by hand, so its torque stays off and it is only ever
+*read*. It runs happily on ~5 V (logic/encoders only); the 6–12 V supply is
+needed by the follower arm, which has to produce torque.
+
+These two scripts talk to a Feetech bus over a plain COM port and implement
+just enough of the protocol with `pyserial`, so no vendor SDK is required:
+
+```bash
+python scan_servos_win.py COM4 20     # read-only scan: ids, position, volts, temp
+python live_leader.py COM4 12         # stream joint positions for 12s while you move it
+```
+
+## Web control app
+
+See `webctl/` — a FastAPI server plus browser UI with logins and roles, a
+single-driver control lock, an E-stop, dead-man base driving and arm joint
+sliders. Start it on the Jetson with `bash webctl/run.sh` (listens on :8000).
+
 ## Safety notes
 
 - Ensure the base is on the floor (or wheels clear) and the arm has clearance

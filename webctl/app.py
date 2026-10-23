@@ -234,6 +234,7 @@ async def ws(websocket: WebSocket):
 def reader_loop():
     while True:
         try:
+            robot.maintain()
             STATE_CACHE.update(robot.state())
         except Exception:  # noqa: BLE001
             pass

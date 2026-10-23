@@ -40,6 +40,7 @@ class Bus:
         self.serial = serial
         self.ids = ids
         self.bus = None
+        self.port = None
         self.available = False
         self.torque_on = False
         self.error = None
@@ -48,18 +49,35 @@ class Bus:
         port = _port_for_serial(self.serial)
         if not port:
             self.available = False
+            self.port = None
             self.error = f"adapter {self.serial} not found"
             return
+        # close any stale handle first
+        if self.bus is not None:
+            try:
+                self.bus.disconnect()
+            except Exception:  # noqa: BLE001
+                pass
+            self.bus = None
         motors = {f"m{i}": Motor(i, "sts3215", MotorNormMode.RANGE_M100_100) for i in self.ids}
         try:
             b = FeetechMotorsBus(port=port, motors=motors)
             b.connect(handshake=False)
             self.bus = b
+            self.port = port
             self.available = True
+            self.torque_on = False
             self.error = None
         except Exception as e:  # noqa: BLE001
             self.available = False
             self.error = str(e)
+
+    def needs_reconnect(self):
+        """True if the adapter re-enumerated to a new port or we have no handle."""
+        p = _port_for_serial(self.serial)
+        if p is None:
+            return False  # device not present; nothing to do
+        return self.bus is None or p != self.port
 
     def read_all(self):
         out = {}
@@ -107,6 +125,16 @@ class Robot:
         with self.lock:
             self.arm.connect()
             self.base.connect()
+
+    def maintain(self):
+        """Re-resolve ports and reconnect any bus that re-enumerated."""
+        with self.lock:
+            for b in (self.arm, self.base):
+                try:
+                    if b.needs_reconnect():
+                        b.connect()
+                except Exception:  # noqa: BLE001
+                    pass
 
     def touch(self):
         self._last_cmd_ts = time.time()
