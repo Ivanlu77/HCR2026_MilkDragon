@@ -7,3 +7,5 @@ __pycache__/
 webctl/users.json
 webctl/.secret
 *.log
+teleop/calib.json
+teleop/snapshots.json
