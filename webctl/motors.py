@@ -25,6 +25,11 @@ POS_MIN, POS_MAX = 200, 3900     # safe absolute joint range (ticks, 0..4095)
 MAX_STEP = 500                   # max ticks a single joint command may jump
 BASE_MAX_VEL = 1500              # max wheel velocity magnitude
 
+# teleop streaming limits
+MAX_STEP_STREAM = 60             # max ticks per streamed update, per joint
+ENGAGE_TOLERANCE = 150           # follower must start within this of the leader pose
+GOAL_MATCH_TOLERANCE = 15        # goal/present agreement required before torque on
+
 
 def _port_for_serial(serial):
     """Resolve a CH340 adapter serial to its current /dev/ttyACM* path."""
@@ -83,18 +88,93 @@ class Bus:
         out = {}
         if not self.available:
             return out
+        live_torque = []
         for i in self.ids:
             m = f"m{i}"
             try:
+                te = self.bus.read("Torque_Enable", m, normalize=False)
+                live_torque.append(bool(te))
                 out[i] = {
                     "pos": self.bus.read("Present_Position", m, normalize=False),
                     "volt": self.bus.read("Present_Voltage", m, normalize=False) / 10.0,
                     "temp": self.bus.read("Present_Temperature", m, normalize=False),
                     "mode": self.bus.read("Operating_Mode", m, normalize=False),
+                    "torque": bool(te),
                 }
             except Exception as e:  # noqa: BLE001
                 out[i] = {"error": type(e).__name__}
+        # trust the hardware, not a flag we set earlier
+        if live_torque:
+            self.torque_on = any(live_torque)
         return out
+
+    def torque_preflight(self, tolerance=GOAL_MATCH_TOLERANCE):
+        """Report, without enabling anything, where each joint WOULD go.
+
+        A Feetech servo drives to its stored Goal_Position the instant torque is
+        enabled, and that value can be stale from an earlier session. This reads
+        present position and stored goal so the gap is visible first.
+        """
+        rep = {}
+        if not self.available:
+            return False, {"error": "bus unavailable"}
+        for i in self.ids:
+            m = f"m{i}"
+            try:
+                cur = self.bus.read("Present_Position", m, normalize=False)
+                goal = self.bus.read("Goal_Position", m, normalize=False)
+                te = self.bus.read("Torque_Enable", m, normalize=False)
+                rep[i] = {"present": cur, "stored_goal": goal,
+                          "torque_enable": bool(te),
+                          "would_move": goal - cur,
+                          "safe": abs(goal - cur) <= tolerance}
+            except Exception as e:  # noqa: BLE001
+                rep[i] = {"error": type(e).__name__, "safe": False}
+        return all(r.get("safe") for r in rep.values()), rep
+
+    def hold_current_pose(self, tolerance=GOAL_MATCH_TOLERANCE):
+        """Set goal=present and VERIFY by reading it back. Returns (ok, report).
+
+        Never trust the write: if the read-back does not match, the servo did
+        not take the new goal (they can ignore goal writes while torque is off)
+        and enabling torque would make it lunge to the old value.
+        """
+        rep = {}
+        if not self.available:
+            return False, {"error": "bus unavailable"}
+        for i in self.ids:
+            m = f"m{i}"
+            try:
+                cur = self.bus.read("Present_Position", m, normalize=False)
+                self.bus.write("Goal_Position", m, cur, normalize=False)
+                back = self.bus.read("Goal_Position", m, normalize=False)
+                rep[i] = {"present": cur, "goal_readback": back,
+                          "ok": abs(back - cur) <= tolerance}
+            except Exception as e:  # noqa: BLE001
+                rep[i] = {"error": type(e).__name__, "ok": False}
+        return all(r.get("ok") for r in rep.values()), rep
+
+    def enable_torque_verified(self, only=None):
+        """Enable torque one joint at a time, each only after goal==present.
+
+        Refuses any joint whose goal could not be pinned, so a stale target can
+        never swing the arm. Returns (ok, report).
+        """
+        ok, rep = self.hold_current_pose()
+        ids = [int(only)] if only is not None else list(self.ids)
+        enabled = []
+        for i in ids:
+            if rep.get(i, {}).get("ok"):
+                try:
+                    self.bus.enable_torque(f"m{i}")
+                    enabled.append(i)
+                except Exception as e:  # noqa: BLE001
+                    rep[i]["enable_error"] = type(e).__name__
+            else:
+                rep.setdefault(i, {})["skipped"] = "goal not pinned; torque left off"
+        if enabled:
+            self.torque_on = True
+        return (len(enabled) == len(ids)), {"enabled": enabled, "joints": rep}
 
     def enable_torque(self):
         if not self.available:
@@ -120,6 +200,7 @@ class Robot:
         self.arm = Bus("arm", ARM_SERIAL, ARM_IDS)
         self.base = Bus("base", BASE_SERIAL, BASE_IDS)
         self._last_cmd_ts = time.time()
+        self._last_targets = {}   # joint id -> last commanded tick (teleop step limiter)
 
     def connect(self):
         with self.lock:
@@ -168,8 +249,6 @@ class Robot:
         with self.lock:
             if not self.arm.available:
                 raise RuntimeError("arm bus unavailable")
-            if not self.arm.torque_on:
-                self.arm.enable_torque()
             m = f"m{jid}"
             cur = self.arm.bus.read("Present_Position", m, normalize=False)
             target = max(POS_MIN, min(POS_MAX, int(target)))
@@ -178,9 +257,74 @@ class Robot:
                 target = cur + MAX_STEP
             elif target < cur - MAX_STEP:
                 target = cur - MAX_STEP
+            if not self.arm.torque_on:
+                raise RuntimeError("torque is off - switch it on first (verified)")
             self.arm.bus.write("Goal_Position", m, target, normalize=False)
             self.touch()
             return target
+
+    # ---- teleop: stream a whole arm pose ----
+    def teleop_engage(self, targets, tolerance=ENGAGE_TOLERANCE):
+        """Check the follower is already close to the first commanded pose.
+
+        Prevents the arm snapping across its workspace when teleop starts.
+        Returns (ok, detail). On success the step limiter is seeded.
+        """
+        with self.lock:
+            if not self.arm.available:
+                return False, "arm bus unavailable"
+            bad = {}
+            for jid, t in targets.items():
+                m = f"m{int(jid)}"
+                try:
+                    cur = self.arm.bus.read("Present_Position", m, normalize=False)
+                except Exception as e:  # noqa: BLE001
+                    return False, f"cannot read joint {jid}: {type(e).__name__}"
+                if abs(int(t) - cur) > tolerance:
+                    bad[int(jid)] = {"follower": cur, "target": int(t)}
+            if bad:
+                return False, {"too_far": bad, "tolerance": tolerance}
+            # the pose is confirmed close, so pinning goals and enabling torque
+            # here cannot produce a large motion - and it is verified per joint
+            ok, rep = self.arm.enable_torque_verified()
+            if not ok:
+                return False, {"torque_refused": rep}
+            self._last_targets = {int(j): int(t) for j, t in targets.items()}
+            return True, {"engaged": True, "torque": rep}
+
+    def teleop_write(self, targets):
+        """Apply a streamed pose: absolute clamp + per-update step limit.
+
+        The step limit is applied against the previously *commanded* target, so
+        a laggy or jumpy stream cannot translate into a large sudden motion.
+        """
+        with self.lock:
+            if not self.arm.available:
+                raise RuntimeError("arm bus unavailable")
+            if not self._last_targets:
+                raise RuntimeError("not engaged")
+            out = {}
+            for jid, t in targets.items():
+                jid = int(jid)
+                if jid not in ARM_IDS:
+                    continue
+                prev = self._last_targets.get(jid)
+                if prev is None:
+                    continue
+                t = max(POS_MIN, min(POS_MAX, int(t)))
+                t = max(prev - MAX_STEP_STREAM, min(prev + MAX_STEP_STREAM, t))
+                out[f"m{jid}"] = t
+                self._last_targets[jid] = t
+            if not self.arm.torque_on:
+                raise RuntimeError("torque is off - re-engage before streaming")
+            if out:
+                self.arm.bus.sync_write("Goal_Position", out, normalize=False)
+            self.touch()
+            return {int(k[1:]): v for k, v in out.items()}
+
+    def teleop_release(self):
+        with self.lock:
+            self._last_targets = {}
 
     # ---- base ----
     def set_wheels(self, speeds):
@@ -227,6 +371,13 @@ class Robot:
         with self.lock:
             b = self.arm if bus_name == "arm" else self.base
             if on:
+                if bus_name == "arm":
+                    # verified: pin each goal to the present position and read it
+                    # back; any joint that will not pin keeps its torque off
+                    ok, rep = b.enable_torque_verified()
+                    if not ok:
+                        raise RuntimeError(f"refused to enable torque: {rep}")
+                    return rep
                 b.enable_torque()
             else:
                 if bus_name == "base":
@@ -239,6 +390,7 @@ class Robot:
             self.stop_base()
             self.arm.disable_torque()
             self.base.disable_torque()
+            self._last_targets = {}   # force teleop to re-engage deliberately
             self.touch()
 
     def close(self):
