@@ -126,4 +126,9 @@ def save(frames, out_dir):
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except dai.MessageQueue.QueueException:
+        cv2.destroyAllWindows()
+        raise SystemExit("\nOAK-D disconnected. Usually power: plug in the camera's own 5V adapter, "
+                         "or connect it directly to the computer with a USB 3 cable instead of via a hub.")
