@@ -7,3 +7,6 @@ __pycache__/
 webctl/users.json
 webctl/.secret
 *.log
+
+# External repository checkout
+/lerobot/
