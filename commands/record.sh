@@ -1,15 +1,18 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Usage: bash commands/record.sh your_name/dataset_name "Pick up the cube"
+# Usage: ./commands/record.sh [your_name/dataset_name] ["Task description"]
+# Edit the defaults below to name your dataset and describe the demonstrated task.
 # Override WRIST_CAMERA (OpenCV index/path) or OAK_PORT if needed.
 # Dependencies in lerobot/.venv: depthai>=3,<4 and pyzmq.
 PROJECT_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 source "$PROJECT_ROOT/lerobot/.venv/bin/activate"
 
-REPO_ID="${1:?Usage: bash commands/record.sh your_name/dataset_name 'Task description'}"
-TASK="${2:?Provide a task description as the second argument}"
-WRIST_CAMERA="${WRIST_CAMERA:-0}"
+REPO_ID="${1:-jay/recording}"
+TASK="${2:-Demonstrate the task}"
+# Keep datasets under the project's data folder, separated by repository ID.
+DATASET_ROOT="$PROJECT_ROOT/data/$REPO_ID"
+WRIST_CAMERA="${WRIST_CAMERA:-2}"
 WRIST_SOURCE="'$WRIST_CAMERA'"
 if [[ "$WRIST_CAMERA" =~ ^[0-9]+$ ]]; then
   WRIST_SOURCE="$WRIST_CAMERA"
@@ -95,10 +98,11 @@ lerobot-record \
   --robot.port=/dev/ttyACM0 \
   --robot.id=my_follower \
   --teleop.type=so101_leader \
-  --teleop.port=/dev/ttyACM1 \
+  --teleop.port=/dev/ttyACM2 \
   --teleop.id=my_leader \
   --robot.cameras="{wrist: {type: opencv, index_or_path: $WRIST_SOURCE, width: 640, height: 480, fps: 30}, head: {type: zmq, server_address: '127.0.0.1', port: $OAK_PORT, camera_name: head, width: 640, height: 480, fps: 30}}" \
   --dataset.repo_id="$REPO_ID" \
+  --dataset.root="$DATASET_ROOT" \
   --dataset.single_task="$TASK" \
   --dataset.fps=30 \
   --dataset.num_episodes=10 \
