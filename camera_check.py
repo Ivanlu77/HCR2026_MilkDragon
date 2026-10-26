@@ -1,5 +1,6 @@
 
 import cv2
+import sys
 
 MAX_CAMERAS = 10
 
@@ -85,9 +86,24 @@ def main():
             2,
         )
 
-        cv2.imshow("OpenCV Camera Switcher", frame)
-
-        key = cv2.waitKeyEx(1)
+        try:
+            cv2.imshow("OpenCV Camera Switcher", frame)
+            key = cv2.waitKeyEx(1)
+        except cv2.error as exc:
+            # Headless OpenCV builds (often installed via opencv-python-headless)
+            # can capture frames but do not implement GUI windows.
+            message = str(exc).lower()
+            if "function is not implemented" in message or "highgui" in message:
+                print(
+                    "\nCamera capture works, but this OpenCV installation has no GUI "
+                    "support, so a live preview cannot be shown.\n"
+                    "Install a GUI-enabled OpenCV build (opencv-python) and ensure "
+                    "GTK/display support is available, or use test/test_cameras.py "
+                    "for a terminal-only camera check."
+                )
+                cap.release()
+                return
+            raise
 
         if key in (ord("q"), ord("Q"), 27):
             break
@@ -133,7 +149,11 @@ def main():
             print(f"Available cameras: {cameras}")
 
     cap.release()
-    cv2.destroyAllWindows()
+    try:
+        cv2.destroyAllWindows()
+    except cv2.error:
+        # No GUI backend is available to destroy windows.
+        pass
 
 
 if __name__ == "__main__":
