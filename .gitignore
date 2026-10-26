@@ -10,3 +10,7 @@ webctl/.secret
 
 # External repository checkout
 /lerobot/
+/XLeRobot/
+
+# Recorded datasets
+/data/
