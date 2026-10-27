@@ -1,0 +1,7 @@
+openwakeword
+onnxruntime
+sounddevice
+numpy
+sherpa-onnx
+openai
+pydantic
