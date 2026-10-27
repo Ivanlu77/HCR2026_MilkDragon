@@ -1,4 +1,4 @@
-"""Wake word -> record one spoken command -> English speech-to-text.
+"""Wake word -> record one spoken command -> English speech-to-text -> LLM plan (command_parser.py).
 
 Run voice/download_models.py once first, then:
     python voice/voice_command.py --speaker default
@@ -14,6 +14,7 @@ import sherpa_onnx
 import sounddevice as sd
 from openwakeword.model import Model
 
+import command_parser
 from wake_test import (BLOCK_SIZE, DEVICE_HINT, MODEL_PATHS, MUTE_TAIL, SAMPLE_RATE, SOUND_DIR, THRESHOLD,
                        VOICE_DIR, find_device, load_wav, make_beep, output_rate)
 
@@ -78,7 +79,10 @@ def main():
                                           "(default: reSpeaker output, else system default)")
     parser.add_argument("--threshold", type=float, default=THRESHOLD)
     parser.add_argument("--no-save", action="store_true", help="don't keep recordings in voice/recordings/")
+    parser.add_argument("--no-llm", action="store_true", help="only transcribe, don't turn the command into a plan")
+    parser.add_argument("--llm", choices=command_parser.PROVIDERS, default="gemini")
     args = parser.parse_args()
+    command_parser.provider = args.llm
 
     def resolve(arg, kind):
         if arg == "default":
@@ -164,6 +168,8 @@ def main():
                 if not args.no_save:
                     print(f"  saved {save_recording(command).relative_to(VOICE_DIR.parent)}")
                 print(f'  >>> "{text}"' if text else "  >>> (nothing recognised)")
+                if text and not args.no_llm:
+                    command_parser.handle(text)
 
                 mode = "wake"
                 wake_model.reset()
