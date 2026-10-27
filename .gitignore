@@ -7,3 +7,7 @@ __pycache__/
 webctl/users.json
 webctl/.secret
 *.log
+
+# voice: downloaded models (voice/download_models.py) and saved command recordings
+voice/models/
+voice/recordings/
