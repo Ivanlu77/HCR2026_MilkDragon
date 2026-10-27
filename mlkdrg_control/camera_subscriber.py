@@ -1,12 +1,11 @@
-
 #!/usr/bin/env python3
 
 import cv2
+from cv_bridge import CvBridge
 import rclpy
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import Image
-from cv_bridge import CvBridge
 
 
 class CameraSubscriber(Node):

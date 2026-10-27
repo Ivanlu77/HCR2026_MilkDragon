@@ -1,10 +1,46 @@
-build/
-install/
-log/
+# ROS 2 / colcon build output
+/build/
+/install/
+/log/
+.ros/
+*.log
+
+# Recorded ROS data
+rosbag2_*/
+*.bag
+*.db3
+*.mcap
+
+# Python build and test output
 __pycache__/
-*.pyc
+*.py[cod]
+*.egg
 *.egg-info/
+.eggs/
+/dist/
 .pytest_cache/
-.venv/
-env/
+.mypy_cache/
+.ruff_cache/
+.tox/
+.nox/
+.coverage
+.coverage.*
+htmlcov/
+
+# Local environments and sibling source checkouts
+/venv/
+/.venv/
+/env/
+/lerobot/
+
+# Local credentials and machine settings
 .env
+.env.*
+!.env.example
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db

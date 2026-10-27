@@ -1,23 +1,11 @@
-
 import math
 import time
 
+from geometry_msgs.msg import Twist
 import rclpy
 from rclpy.node import Node
-from geometry_msgs.msg import Twist
+from scservo_sdk import COMM_SUCCESS, PortHandler, sms_sts
 from std_msgs.msg import Int32MultiArray
-
-from scservo_sdk import PortHandler, sms_sts, COMM_SUCCESS
-
-#terminal commands
-
-#change port if necessary
-#ros2 run mlkdrg_control omni_drive --ros-args   -p enable_hardware:=true   -p port:=/dev/ttyACM2   -p 'wheel_ids:=[7,8,9]'   -p max_raw_speed:=100
-
-
-#teleop
-#ros2 run teleop_twist_keyboard teleop_twist_keyboard   --ros-args   -p speed:=10.0   -p turn:=10.0
-
 
 
 class OmniDrive(Node):
@@ -29,7 +17,11 @@ class OmniDrive(Node):
         self.declare_parameter('base_radius', 0.125)
 
         # Configure these from your actual hardware
-        self.declare_parameter('port', '/dev/ttyACM0')
+        self.declare_parameter(
+            'port',
+            '/dev/serial/by-id/'
+            'usb-1a86_USB_Single_Serial_58CD176774-if00',
+        )
         self.declare_parameter('baudrate', 1000000)
         self.declare_parameter('wheel_ids', [0, 0, 0])
         self.declare_parameter('wheel_signs', [1, 1, 1])
@@ -37,6 +29,7 @@ class OmniDrive(Node):
         # Conservative initial speed limit
         self.declare_parameter('max_raw_speed', 100)
         self.declare_parameter('timeout', 0.5)
+        self.declare_parameter('control_rate_hz', 50.0)
 
         # No hardware writes unless explicitly enabled
         self.declare_parameter('enable_hardware', False)
@@ -57,6 +50,9 @@ class OmniDrive(Node):
         self.timeout = float(
             self.get_parameter('timeout').value
         )
+        self.control_rate_hz = float(
+            self.get_parameter('control_rate_hz').value
+        )
         self.enabled = bool(
             self.get_parameter('enable_hardware').value
         )
@@ -67,6 +63,11 @@ class OmniDrive(Node):
             raise ValueError('Invalid max_raw_speed')
         if self.timeout <= 0:
             raise ValueError('Timeout must be positive')
+        if (
+            not math.isfinite(self.control_rate_hz)
+            or self.control_rate_hz <= 0
+        ):
+            raise ValueError('control_rate_hz must be positive and finite')
         if len(self.signs) != 3 or any(
             s not in (-1, 1) for s in self.signs
         ):
@@ -94,14 +95,14 @@ class OmniDrive(Node):
             )
 
         self.sub = self.create_subscription(
-            Twist, '/cmd_vel', self.cmd_callback, 10
+            Twist, '/cmd_vel', self.cmd_callback, 100
         )
 
         self.pub = self.create_publisher(
-            Int32MultiArray, '/wheel_speeds', 10
+            Int32MultiArray, '/wheel_speeds', 100
         )
 
-        self.timer = self.create_timer(0.1, self.update)
+        self.timer = self.create_timer(1.0 / self.control_rate_hz, self.update)
 
         self.get_logger().info('Omni drive ready')
 
