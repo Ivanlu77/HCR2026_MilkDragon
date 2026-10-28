@@ -9,10 +9,10 @@ PROJECT_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 source "$PROJECT_ROOT/lerobot/.venv/bin/activate"
 
 REPO_ID="${1:-jay/recording}"
-TASK="${2:-Demonstrate the task}"
+TASK="Pick and place the vial from the table to the platform."
 # Keep datasets under the project's data folder, separated by repository ID.
 DATASET_ROOT="$PROJECT_ROOT/data/$REPO_ID"
-WRIST_CAMERA="${WRIST_CAMERA:-2}"
+WRIST_CAMERA="${WRIST_CAMERA:-/dev/v4l/by-id/usb-EMEET_HD_Webcam_eMeet_C950_SN0001-video-index0}"
 WRIST_SOURCE="'$WRIST_CAMERA'"
 if [[ "$WRIST_CAMERA" =~ ^[0-9]+$ ]]; then
   WRIST_SOURCE="$WRIST_CAMERA"
@@ -95,10 +95,10 @@ fi
 
 lerobot-record \
   --robot.type=so101_follower \
-  --robot.port=/dev/ttyACM0 \
+  --robot.port=/dev/serial/by-id/usb-1a86_USB_Single_Serial_58CD176748-if00 \
   --robot.id=my_follower \
   --teleop.type=so101_leader \
-  --teleop.port=/dev/ttyACM2 \
+  --teleop.port=/dev/serial/by-id/usb-1a86_USB_Single_Serial_5A46084459-if00 \
   --teleop.id=my_leader \
   --robot.cameras="{wrist: {type: opencv, index_or_path: $WRIST_SOURCE, width: 640, height: 480, fps: 30}, head: {type: zmq, server_address: '127.0.0.1', port: $OAK_PORT, camera_name: head, width: 640, height: 480, fps: 30}}" \
   --dataset.repo_id="$REPO_ID" \
@@ -107,5 +107,7 @@ lerobot-record \
   --dataset.fps=30 \
   --dataset.num_episodes=10 \
   --dataset.episode_time_s=60 \
-  --dataset.reset_time_s=10 \
-  --dataset.push_to_hub=false
+  --dataset.reset_time_s=30 \
+  --dataset.push_to_hub=false \
+  --resume=true \
+  --display_data=true
