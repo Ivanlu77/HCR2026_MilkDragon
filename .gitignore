@@ -1,0 +1,9 @@
+# Model files are downloaded by download_models.py, not stored in the repo.
+models/
+
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.prof
+.DS_Store
