@@ -23,13 +23,51 @@ can change between boots, so identify a bus by its **stable serial number** unde
 > and report position but **cannot drive the motor** (they brown out and drop off
 > the bus the moment torque is enabled). Give the bus a proper 7.4 V / 12 V supply.
 
-## Requirements
+## Data collection setup (Jetson/Linux)
 
-- Python in the `lerobot` conda env (lerobot 0.4.x, `scservo_sdk`, `pyserial`).
+Install Git and Python 3.12 with `venv`, then clone this project and LeRobot.
+The recording scripts expect the LeRobot checkout and its virtual environment at
+`lerobot/.venv` inside this project. The commit below matches the LeRobot version
+used with these scripts.
 
 ```bash
-conda activate lerobot
+git clone https://github.com/Ivanlu77/HCR2026_MilkDragon.git
+cd HCR2026_MilkDragon
+git clone https://github.com/huggingface/lerobot.git
+cd lerobot
+git checkout d3793b7e
+python3.12 -m venv .venv
+source .venv/bin/activate
+python -m pip install --upgrade pip
+python -m pip install -e ".[core_scripts,feetech,pyzmq-dep]" "depthai>=3,<4"
+cd ..
 ```
+
+This installs LeRobot's recording tools and Feetech motor support, plus ZeroMQ
+and DepthAI for the OAK-D head camera. The wrist camera uses OpenCV, which LeRobot
+installs. For robot assembly and calibration, see the
+[XLeRobot guide](https://xlerobot.readthedocs.io/en/latest/).
+
+Before recording, connect and calibrate the SO-101 leader and follower arms,
+the OAK-D head camera, and the USB wrist camera. Check the serial ports with
+`ls -l /dev/serial/by-id/` and the wrist camera with `ls -l /dev/v4l/by-id/`.
+Update the device paths in `commands/record.sh` if they differ from your setup.
+Then, from this project's root, run:
+
+```bash
+./commands/record.sh your_name/my_dataset
+```
+
+Recordings are saved under `data/your_name/my_dataset/`; the script does not
+upload them. To use a different wrist camera device path, run for example:
+
+```bash
+WRIST_CAMERA=/dev/video2 ./commands/record.sh your_name/my_dataset
+```
+
+The motor test scripts below use an older LeRobot 0.4.x conda environment with
+`scservo_sdk` and `pyserial`. Activate it with `conda activate lerobot` when
+running those scripts.
 
 ## Scripts
 
