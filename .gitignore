@@ -16,6 +16,7 @@ rosbag2_*/
 *.db-journal
 *.db-shm
 *.db-wal
+*.db.back
 
 # Python build and test output
 __pycache__/

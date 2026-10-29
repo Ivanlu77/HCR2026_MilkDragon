@@ -6,7 +6,7 @@ from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription
 from launch.launch_description_sources import PythonLaunchDescriptionSource
-from launch.substitutions import LaunchConfiguration
+from launch.substitutions import LaunchConfiguration, PythonExpression
 from launch_ros.actions import Node
 
 
@@ -94,6 +94,13 @@ def generate_launch_description():
         'rtabmap.launch.py',
         {
             'localization': LaunchConfiguration('localization'),
+            # Recheck the saved map while stationary. RTAB-Map otherwise skips
+            # new visual comparisons until base_link moves 0.1 m or 0.1 rad.
+            'args': PythonExpression([
+                "'--RGBD/LinearUpdate 0 --RGBD/AngularUpdate 0' if '",
+                LaunchConfiguration('localization'),
+                "' == 'true' else ''",
+            ]),
             'database_path': LaunchConfiguration('database_path'),
             'frame_id': 'base_link',
             'map_frame_id': 'map',
