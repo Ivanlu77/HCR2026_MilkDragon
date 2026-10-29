@@ -11,6 +11,12 @@ rosbag2_*/
 *.db3
 *.mcap
 
+# RTAB-Map databases and SQLite temporary files
+*.db
+*.db-journal
+*.db-shm
+*.db-wal
+
 # Python build and test output
 __pycache__/
 *.py[cod]

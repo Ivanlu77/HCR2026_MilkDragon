@@ -14,10 +14,11 @@ setup(
             ['resource/' + package_name]),
         ('share/' + package_name, ['package.xml']),
         (join('share', package_name, 'launch'), glob('launch/*.launch.py')),
+        (join('share', package_name, 'config'), glob('config/*.yaml')),
         (join('share', package_name, 'scripts'),
             ['scripts/teleop_terminal.sh']),
     ],
-    install_requires=['setuptools'],
+    install_requires=['setuptools', 'numpy', 'depthai>=3.6,<4'],
     zip_safe=True,
     maintainer='santos',
     maintainer_email='santosgarciavalls@gmail.com',
@@ -31,6 +32,8 @@ setup(
     entry_points={
         'console_scripts': [
             'camera_subscriber = mlkdrg_control.camera_subscriber:main',
+            'oakd_pointcloud = mlkdrg_control.oakd_pointcloud:main',
+            'oakd_imu_relay = mlkdrg_control.oakd_imu_relay:main',
             'omni_drive = mlkdrg_control.omni_drive:main'
         ],
     },

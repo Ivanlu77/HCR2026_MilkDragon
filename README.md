@@ -237,3 +237,172 @@ ros2 run mlkdrg_control camera_subscriber --ros-args \
 ~~~
 
 Replace /dev/video0 with the actual camera device if needed.
+
+## 8. OAK-D point cloud
+
+The `oakd_pointcloud` node opens the OAK-D stereo cameras directly with
+[DepthAI v3](https://docs.luxonis.com/software-v3/depthai/examples/pointcloud/point_cloud).
+Install DepthAI 3.6 or newer in the Python environment that runs the node:
+
+~~~bash
+source "$HOME/HCR_ws/venv/bin/activate"
+python -m pip install 'depthai>=3.6,<4'
+~~~
+
+After building and sourcing the ROS workspace, use `ros2 run --prefix` to
+run the node with the venv's Python:
+
+~~~bash
+source /opt/ros/jazzy/setup.bash
+source "$HOME/HCR_ws/install/setup.bash"
+ros2 run --prefix "$HOME/HCR_ws/venv/bin/python" \
+  mlkdrg_control oakd_pointcloud
+~~~
+
+The node publishes `sensor_msgs/PointCloud2` on
+`/mlkdrg_control/oakd/points` with finite XYZ coordinates in metres. It
+filters invalid depth points and labels the cloud
+`oak_left_camera_optical_frame` (the OAK-D left camera optical frame).
+The OAK-D IMU supplies the up direction for a camera-centred frame named
+`oak_world`. Its +X axis is the camera's forward direction projected onto
+the horizontal plane, +Y points left, and +Z points up. The node
+broadcasts the changing `oak_world` to `oak_left_camera_optical_frame`
+transform on `/tf`, with zero translation. It uses the camera's IMU
+calibration to align accelerometer measurements with the point cloud.
+For older OAK-D BW1098OBC boards with a BNO086 IMU and no stored IMU
+extrinsics, it uses the [Luxonis board-design rotation](https://github.com/luxonis/depthai-boards/blob/main/boards/OAK-D.json)
+plus the device's camera-to-camera calibration.
+The nominal downward mounting angle is about 20 degrees; the transform
+uses the measured tilt instead of a fixed angle. Accelerometer readings
+can briefly shift during robot acceleration, and this frame does not
+provide a global position or compass heading.
+
+The topic, optical frame, and gravity frame can be changed with ROS
+parameters, for example:
+
+~~~bash
+ros2 run --prefix "$HOME/HCR_ws/venv/bin/python" \
+  mlkdrg_control oakd_pointcloud --ros-args \
+  -p output_topic:=/oak/points \
+  -p frame_id:=oak_left_camera_optical_frame -p world_frame:=oak_world
+~~~
+
+Check the stream in another sourced terminal:
+
+~~~bash
+ros2 topic hz /mlkdrg_control/oakd/points
+ros2 topic info /mlkdrg_control/oakd/points
+~~~
+
+In RViz, add a PointCloud2 display for the selected topic. Expand its
+**Topic** settings and set **Reliability Policy** to **Best Effort** to
+match the node's sensor-data QoS. Set **Fixed Frame** to
+`oak_world` to see the cloud with gravity pointing upward.
+
+Stop other applications using the OAK-D before starting this node. The
+`--prefix` option selects the venv Python without activating the venv.
+
+## 9. Build a 3D map and localize in it
+
+This workflow uses the OAK-D RGB image, aligned stereo depth, and IMU with
+[DepthAI ROS v3](https://docs.luxonis.com/software-v3/depthai/ros/driver) and
+[RTAB-Map](https://github.com/introlab/rtabmap_ros). The driver publishes the
+live RGB-D point cloud; RTAB-Map supplies visual odometry, map building,
+loop closure, and localization. Run only this launch for the camera: stop
+`oakd_pointcloud` and any other program that has the OAK-D open first.
+
+### Step 1: Install and build
+
+In a terminal, leave the venv and install the Jazzy packages:
+
+~~~bash
+if declare -F deactivate >/dev/null; then deactivate; fi
+sudo apt update
+sudo apt install ros-jazzy-depthai-ros-v3 ros-jazzy-rtabmap-ros
+cd "$HOME/HCR_ws"
+source /opt/ros/jazzy/setup.bash
+colcon build --base-paths src --symlink-install --packages-select mlkdrg_control
+source install/setup.bash
+~~~
+
+The launch file uses ROS's system Python; the LeRobot venv is not needed for
+this workflow. Open a new terminal for each check below and source
+`/opt/ros/jazzy/setup.bash` and `$HOME/HCR_ws/install/setup.bash` there too.
+
+### Step 2: Check the mount and camera streams
+
+The launch defaults to the camera center at `(x, y, z) = (0, 0, 1.0)` metres
+relative to `base_link`. It points the camera down by 0.5323 radians
+(30.5 degrees), based on the earlier stationary IMU measurement. The mount
+is fixed; the live IMU still measures motion and supplies gravity to visual
+odometry. This old BW1098OBC OAK-D needs its measured IMU axis correction
+and a Madgwick gravity filter. Change the launch arguments if the physical
+mount differs:
+
+~~~bash
+ros2 launch mlkdrg_control oakd_slam.launch.py rtabmap_viz:=false \
+  cam_pos_x:=0.0 cam_pos_y:=0.0 cam_pos_z:=1.0 cam_pitch:=0.5323
+~~~
+
+In another terminal, check that the RGB, depth, IMU, point cloud, and
+odometry are updating, and that the frame tree connects:
+
+~~~bash
+ros2 topic hz /oak/rgb/image_raw
+ros2 topic hz /oak/stereo/image_raw
+ros2 topic hz /oak/imu/data_filtered
+ros2 topic hz /oak/rgbd/points
+ros2 topic hz /rtabmap/odom
+ros2 run tf2_ros tf2_echo base_link oak
+ros2 run tf2_ros tf2_echo base_link oak_imu_corrected
+ros2 run tf2_ros tf2_echo odom base_link
+~~~
+
+Run each `topic hz` command for a few seconds, then press Ctrl+C before the
+next. With the robot stationary on level ground, `odom -> base_link` should
+have roll and pitch near zero. If it is strongly tilted, or RTAB-Map reports
+missing transforms or no odometry, save the launch log and the output of
+`ros2 topic list` before mapping.
+
+### Step 3: Make the map
+
+Restart the launch with its default visualizer:
+
+~~~bash
+ros2 launch mlkdrg_control oakd_slam.launch.py
+~~~
+
+Keep the camera rigidly mounted on the robot. Slowly move the robot through
+the area, with textured objects visible and adequate light. Pause at turns,
+observe the growing map in RTAB-Map, then return through a previously seen
+area so it can close a loop. Keep the camera's view away from featureless
+walls and close moving objects. Stop with Ctrl+C and wait for RTAB-Map to
+finish writing `$HOME/.ros/mlkdrg_oakd_map.db`.
+
+Use `database_path:=/absolute/path/to/another_map.db` when starting a new
+map, so an existing one remains available. RTAB-Map resumes mapping when
+launched with an existing database in mapping mode.
+
+### Step 4: Localize in the saved map
+
+After a map exists, launch with the same database and localization mode:
+
+~~~bash
+ros2 launch mlkdrg_control oakd_slam.launch.py localization:=true
+~~~
+
+Start where the camera sees parts of the mapped area. Move slowly until
+RTAB-Map matches the live images to the database. Check the estimated robot
+pose and the complete frame chain:
+
+~~~bash
+ros2 run tf2_ros tf2_echo map base_link
+ros2 topic echo /rtabmap/odom --once
+~~~
+
+The map frame is persistent through the database. `odom` follows visual
+odometry and can drift; RTAB-Map corrects `map -> odom` when it recognizes a
+place. The live point cloud is `/oak/rgbd/points`; in RViz, set its PointCloud2
+display reliability to **Best Effort** if the display reports a QoS mismatch.
+There is no measured wheel odometry in this package yet, so tracking can be
+lost during fast motion, poor lighting, or when the camera sees few features.

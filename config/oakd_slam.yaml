@@ -1,0 +1,17 @@
+/oak:
+  ros__parameters:
+    pipeline_gen:
+      i_nn_type: none
+      i_pipeline_type: rgbd
+      i_enable_rgbd: true
+      i_enable_imu: true
+    rgb:
+      i_synced: true
+    stereo:
+      i_synced: true
+      i_depth_preset: DEFAULT
+    imu:
+      i_batch_report_threshold: 1
+      i_max_batch_reports: 10
+      i_message_type: IMU
+      i_enable_rotation: false
