@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OAK-D Head Pose</title>
+<style>
+  :root { --bg: #111; --card: #1b1b1b; --line: #2c2c2c; --text: #e6e6e6; --muted: #9a9a9a;
+          --x: #ff4d4d; --y: #3cc83c; --z: #2896ff; }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 16px; background: var(--bg); color: var(--text);
+         font: 14px/1.5 system-ui, "Microsoft YaHei", "PingFang SC", sans-serif; }
+  header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin: 0 0 12px; }
+  h1 { font-size: 18px; margin: 0; font-weight: 600; }
+  #status { color: var(--muted); }
+  main { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 12px; }
+  @media (max-width: 900px) { main { grid-template-columns: minmax(0, 1fr); } }
+  .col { display: grid; gap: 12px; align-content: start; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+  .card h2 { font-size: 13px; font-weight: 600; margin: 0; padding: 8px 12px; border-bottom: 1px solid var(--line); }
+  .card h2 span { color: var(--muted); font-weight: 400; }
+  img { display: block; width: 100%; background: #000; }
+  .info { padding: 10px 12px; }
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  td { padding: 3px 0; vertical-align: top; }
+  td:first-child { color: var(--muted); width: 8em; }
+  .face + .face { border-top: 1px solid var(--line); margin-top: 8px; padding-top: 8px; }
+  .legend { color: var(--muted); padding: 10px 12px; border-top: 1px solid var(--line); }
+  .legend b { font-weight: 600; }
+  .muted { color: var(--muted); }
+</style>
+</head>
+<body>
+<header>
+  <h1>OAK-D Head Pose</h1>
+  <span id="status">Connecting…</span>
+</header>
+<main>
+  <div class="col">
+    <section class="card">
+      <h2>Camera <span id="mirror-note"></span></h2>
+      <img src="/stream/camera" alt="Camera image with head axes">
+      <div class="legend">
+        Head frame, origin on the nose bridge between the eyes:
+        <b style="color:var(--x)">X</b> toward the person’s left ear ·
+        <b style="color:var(--y)">Y</b> toward the top of the head ·
+        <b style="color:var(--z)">Z</b> the way the face points (where the head points)
+      </div>
+    </section>
+  </div>
+  <div class="col">
+    <section class="card">
+      <h2>Hit point <span>· where the Z-axis ray meets the vertical plane through the camera (from the person’s view, 20 cm grid)</span></h2>
+      <img src="/stream/wall" alt="Hit point chart">
+    </section>
+    <section class="card">
+      <h2>Top view <span>· looking down from above</span></h2>
+      <img src="/stream/top" alt="Top view">
+    </section>
+    <section class="card">
+      <h2>Values <span>· camera frame: x toward image right, y down, z away from the lens</span></h2>
+      <div class="info" id="faces"><span class="muted">Waiting for data…</span></div>
+    </section>
+  </div>
+</main>
+<script>
+  const MIRROR = {{MIRROR}};
+  document.getElementById("mirror-note").textContent = MIRROR ? "· mirrored, like looking in a mirror" : "";
+  const fmt = (v, d = 1) => (v >= 0 ? "+" : "") + v.toFixed(d);
+  const vec = (v, d = 1) => "(" + v.map(x => fmt(x, d)).join(", ") + ")";
+
+  function hitText(hit) {
+    if (!hit) return "not pointing toward the camera’s side";
+    // Camera +x is the person's left when they face the camera; +y is down.
+    const [x, y] = hit;
+    const side = Math.abs(x) < 3 ? "at the camera" : `${Math.abs(x).toFixed(0)} cm ${x > 0 ? "left" : "right"} of the camera`;
+    const height = Math.abs(y) < 3 ? "same height" : `${Math.abs(y).toFixed(0)} cm ${y < 0 ? "above" : "below"}`;
+    return `${side}, ${height}`;
+  }
+
+  function render(data) {
+    document.getElementById("status").textContent = `${data.fps} fps`;
+    const box = document.getElementById("faces");
+    if (!data.faces || !data.faces.length) { box.innerHTML = '<span class="muted">No face detected</span>'; return; }
+    box.innerHTML = data.faces.map((f, i) => `
+      <div class="face"><table>
+        ${data.faces.length > 1 ? `<tr><td>Person</td><td>#${i + 1}</td></tr>` : ""}
+        <tr><td>Head position</td><td>${vec(f.position_cm)} cm</td></tr>
+        <tr><td>Distance to camera</td><td>${f.distance_cm.toFixed(0)} cm <span class="muted">(${f.depth_source === "stereo" ? "stereo depth" : "estimated from average face size"})</span></td></tr>
+        <tr><td>Yaw</td><td>${fmt(f.yaw)}° <span class="muted">(positive = toward the person’s left)</span></td></tr>
+        <tr><td>Pitch</td><td>${fmt(f.pitch)}° <span class="muted">(positive = head up)</span></td></tr>
+        <tr><td>Roll</td><td>${fmt(f.roll)}° <span class="muted">(positive = tilted toward the left shoulder)</span></td></tr>
+        <tr><td>Direction Z</td><td>${vec(f.axes.z, 2)}</td></tr>
+        <tr><td>Hit point</td><td>${hitText(f.hit_cm)}</td></tr>
+      </table></div>`).join("");
+  }
+
+  async function poll() {
+    try {
+      const r = await fetch("/pose", { cache: "no-store" });
+      render(await r.json());
+    } catch (e) {
+      document.getElementById("status").textContent = "Disconnected";
+    }
+    setTimeout(poll, 150);
+  }
+  poll();
+</script>
+</body>
+</html>
