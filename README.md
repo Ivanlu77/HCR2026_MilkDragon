@@ -117,6 +117,11 @@ See `webctl/` — a FastAPI server plus browser UI with logins and roles, a
 single-driver control lock, an E-stop, dead-man base driving and arm joint
 sliders. Start it on the Jetson with `bash webctl/run.sh` (listens on :8000).
 
+## Windows policy inference (single SO-101 follower)
+
+See [local_inference_windows/README.md](local_inference_windows/README.md) for the
+Windows ROS2 inference node and the Linux robot bridge interface.
+
 ## Safety notes
 
 - Ensure the base is on the floor (or wheels clear) and the arm has clearance
