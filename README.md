@@ -583,3 +583,143 @@ about 77–91 geometric inliers. A database backup and a subsequent restart
 loaded cleanly, without the earlier missing-visual-word warning. These are
 results for that local test map, not a guarantee that every new scene will
 have enough visual features.
+
+## 10. Run SO-101 arm inference on a Windows PC
+
+The `so101_bridge` node runs on the Linux robot computer. It owns the SO-101
+follower serial port, the OAK-D head camera, and the USB wrist camera. It
+publishes two JPEG images and six **LeRobot calibrated `.pos` values** to ROS 2.
+The Windows program on the `Local_Inference_Windows` branch subscribes to
+those observations and publishes target positions. This is ROS 2 DDS traffic
+over Ethernet; there is no separate TCP server address in the bridge.
+
+| Direction | Topic | ROS type |
+| --- | --- | --- |
+| Linux to Windows | `/so101/head/image/compressed` | `sensor_msgs/msg/CompressedImage` |
+| Linux to Windows | `/so101/wrist/image/compressed` | `sensor_msgs/msg/CompressedImage` |
+| Linux to Windows | `/so101/joint_states` | `sensor_msgs/msg/JointState` |
+| Windows to Linux | `/so101/policy_action` | `sensor_msgs/msg/JointState` |
+| Local safety input | `/so101/estop` | `std_msgs/msg/Bool` |
+
+The six joint names are `shoulder_pan.pos`, `shoulder_lift.pos`,
+`elbow_flex.pos`, `wrist_flex.pos`, `wrist_roll.pos`, and `gripper.pos`.
+The three observation messages from one read share a timestamp. Keep the
+training image orientation and resolution: `head` is OAK-D CAM_A and `wrist`
+is a 640×480 RGB image. The bridge converts both to JPEG for transport.
+
+### Connect the computers
+
+Connect the Linux computer and Windows PC by Ethernet cable (or a switch).
+For a direct link, assign, for example, `192.168.50.1/24` to Linux and
+`192.168.50.2/24` to Windows; no gateway is needed on this interface.
+Confirm they can ping each other. Install compatible ROS 2 versions and use
+the same `ROS_DOMAIN_ID` and RMW implementation on both computers. Permit DDS
+discovery and traffic through the Windows firewall. If either computer has
+Wi-Fi or a VPN, check that DDS uses the Ethernet interface. Verify ROS 2
+discovery with a talker/listener before starting the arm.
+
+### Prepare the Linux arm computer
+
+Use a LeRobot environment with the follower calibration for `my_follower`,
+the same `.pos` convention used for recording, OpenCV, and DepthAI v3. The
+workspace venv described above has these libraries. The Windows inference
+branch's `commands/record.sh` uses a different LeRobot revision (`d3793b7e`)
+from the older workspace instructions above; use the revision and calibration
+that produced the checkpoint when collecting data, and check the numeric
+joint values before enabling motion. The bridge defaults to that script's
+follower serial path, follower ID, and wrist camera path. Replace them for
+your robot. Only this bridge may open the follower serial port and cameras;
+stop `lerobot-record`, `lerobot-teleoperate`, `oakd_pointcloud`,
+`oakd_slam`, and other camera or arm processes first.
+
+~~~bash
+cd "$HOME/HCR_ws"
+source /opt/ros/jazzy/setup.bash
+colcon build --base-paths src --symlink-install --packages-select mlkdrg_control
+source install/setup.bash
+export ROS_DOMAIN_ID=42
+ros2 run --prefix "$HOME/HCR_ws/venv/bin/python" \
+  mlkdrg_control so101_bridge --ros-args \
+  -p port:=/dev/serial/by-id/usb-1a86_USB_Single_Serial_58CD176748-if00 \
+  -p robot_id:=my_follower \
+  -p wrist_camera:=/dev/v4l/by-id/usb-EMEET_HD_Webcam_eMeet_C950_SN0001-video-index0
+~~~
+
+Motor commands are **disabled by default**. In this mode the bridge disables
+follower torque and reads calibrated positions, so support the arm before
+starting it. It requires an existing LeRobot calibration file for the chosen
+`robot_id` and will not enter interactive calibration. Check the three
+streams from Windows or another ROS 2
+terminal. The images and joint states use sensor-data QoS; the Windows
+action publisher uses reliable QoS with depth 1.
+
+~~~bash
+ros2 topic hz /so101/joint_states
+ros2 topic echo /so101/joint_states --once
+ros2 topic hz /so101/head/image/compressed
+ros2 topic hz /so101/wrist/image/compressed
+~~~
+
+Run each `topic hz` separately and stop it with Ctrl+C. The default bridge
+rate is 10 Hz; after verifying throughput, set `-p hz:=30.0` to match the
+30 Hz recording setup. JPEG quality defaults to 90. A slow camera read
+reduces the actual rate, so measure it on Windows too.
+
+### Start Windows inference
+
+On the Windows computer, check out `Local_Inference_Windows` in a separate
+clone and follow `local_inference_windows/README.md` there. Use the matching
+checkpoint and dataset metadata. From that repository's root in a PowerShell
+with ROS 2 and LeRobot available:
+
+~~~powershell
+$env:ROS_DOMAIN_ID = '42'
+python -m local_inference_windows.server --checkpoint C:\models\so101\pretrained_model --dataset your_name/my_dataset --device cuda
+~~~
+
+If metadata is only local, add `--dataset-root C:\data\my_dataset`. Use
+`--device cpu` only if its measured inference time meets the task rate.
+Confirm `/so101/policy_action` contains six finite targets in the same
+calibrated units. The Windows server requires observations newer than its
+default 250 ms and timestamps within 100 ms of each other. Its action
+messages have `header.frame_id=policy_action`.
+
+### Enable motion after checking limits
+
+Set `joint_min` and `joint_max` to safe ranges for **your calibrated arm**.
+The defaults (`[-180,-180,-180,-180,-180,0]` and
+`[180,180,180,180,180,100]`) are only placeholders; confirm each joint's
+actual range from calibration and the dataset before turning on writes.
+With the arm in a safe pose, restart the bridge and add, for example:
+
+~~~bash
+ros2 run --prefix "$HOME/HCR_ws/venv/bin/python" \
+  mlkdrg_control so101_bridge --ros-args \
+  -p enable_hardware:=true \
+  '-p joint_min:=[-90.0,-90.0,-90.0,-90.0,-90.0,0.0]' \
+  '-p joint_max:=[90.0,90.0,90.0,90.0,90.0,100.0]' \
+  -p max_step:=2.0 -p action_timeout_s:=0.25
+~~~
+
+Use limits measured for your own arm and add `port`, `robot_id`, or
+`wrist_camera` overrides as needed. Commands outside the limits, with missing or repeated
+names, non-finite values, or the wrong frame ID are rejected. Each accepted
+target is capped to `max_step` calibrated units from the measured pose.
+Each action is used once. If no new action arrives within 0.25 seconds,
+the bridge sends one measured-pose hold command and stops applying the old
+target. The timeout uses the Linux monotonic clock, so Windows and Linux wall
+clocks need not be synchronized for this safety check. A loss of camera
+frames also expires pending actions. A bridge read or write error stops
+the node and disconnects the follower.
+
+To latch an emergency hold, publish `true` locally:
+
+~~~bash
+ros2 topic pub --once /so101/estop std_msgs/msg/Bool '{data: true}'
+~~~
+
+The latch rejects later policy actions and holds the measured pose on the
+next observation. Restart the bridge to clear it. ROS commands and software
+timeouts are not a physical emergency stop; keep a hardware power cutoff
+available for supervised tests. If the arm could fall when torque is removed,
+support it before stopping the node.

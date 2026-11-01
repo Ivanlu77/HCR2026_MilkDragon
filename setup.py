@@ -34,6 +34,7 @@ setup(
             'camera_subscriber = mlkdrg_control.camera_subscriber:main',
             'oakd_pointcloud = mlkdrg_control.oakd_pointcloud:main',
             'oakd_imu_relay = mlkdrg_control.oakd_imu_relay:main',
+            'so101_bridge = mlkdrg_control.so101_bridge:main',
             'omni_drive = mlkdrg_control.omni_drive:main'
         ],
     },
