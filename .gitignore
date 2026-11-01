@@ -13,3 +13,6 @@ webctl/.secret
 /XLeRobot/
 /outputs/
 /data/
+/trained_models/
+/dataset/
+/venv/

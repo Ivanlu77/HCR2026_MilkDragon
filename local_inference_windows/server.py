@@ -12,9 +12,10 @@ import rclpy
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import CompressedImage, JointState
+from trajectory_msgs.msg import JointTrajectory, JointTrajectoryPoint
 
-from .policy import LeRobotPolicy
-from .protocol import JOINT_NAMES, ordered_positions
+from .policy import Pi05Policy
+from .protocol import JOINT_NAMES, ordered_positions, timed_action_chunk
 
 
 def stamp_ns(message):
@@ -28,11 +29,16 @@ def decode_rgb(message):
 
 
 class InferenceServer(Node):
-    def __init__(self, policy, hz: float, max_age_ms: float, max_skew_ms: float):
+    def __init__(self, policy, task: str, infer_hz: float, control_hz: float,
+                 chunk_steps: int, max_age_ms: float, max_result_age_ms: float, max_skew_ms: float):
         super().__init__("so101_windows_inference")
         self.policy = policy
-        self.period = 1.0 / hz
+        self.task = task
+        self.period = 1.0 / infer_hz
+        self.control_hz = control_hz
+        self.chunk_steps = chunk_steps
         self.max_age = max_age_ms / 1000.0
+        self.max_result_age = max_result_age_ms / 1000.0
         self.max_skew_ns = int(max_skew_ms * 1_000_000)
         self.lock = threading.Lock()
         self.latest = {}
@@ -42,7 +48,7 @@ class InferenceServer(Node):
         self.create_subscription(CompressedImage, "/so101/head/image/compressed", lambda m: self.save("head", m), qos_profile_sensor_data)
         self.create_subscription(CompressedImage, "/so101/wrist/image/compressed", lambda m: self.save("wrist", m), qos_profile_sensor_data)
         self.create_subscription(JointState, "/so101/joint_states", lambda m: self.save("state", m), qos_profile_sensor_data)
-        self.publisher = self.create_publisher(JointState, "/so101/policy_action", 1)
+        self.publisher = self.create_publisher(JointTrajectory, "/so101/policy_trajectory", 1)
         self.worker = threading.Thread(target=self.run_loop, daemon=True)
         self.worker.start()
 
@@ -61,35 +67,44 @@ class InferenceServer(Node):
         stamps = [stamp_ns(message) for message in messages.values()]
         if min(stamps) <= 0 or max(stamps) - min(stamps) > self.max_skew_ns:
             return None
-        return messages
+        return messages, min(received for _, received in sample.values())
 
     def run_loop(self):
         while not self.stopped.is_set() and rclpy.ok():
             start = time.monotonic()
-            sample = self.snapshot()
-            if sample is None:
+            snapshot = self.snapshot()
+            if snapshot is None:
                 if self.last_good and start - self.last_good > self.max_age:
                     self.policy.reset()
                     self.last_good = 0.0
             else:
                 try:
+                    sample, oldest_received = snapshot
                     state_stamp = stamp_ns(sample["state"])
                     if state_stamp == self.last_state_stamp:
                         self.stopped.wait(max(0.0, self.period - (time.monotonic() - start)))
                         continue
                     positions = ordered_positions(sample["state"].name, sample["state"].position)
-                    action = self.policy.predict(
-                        decode_rgb(sample["head"]), decode_rgb(sample["wrist"]), positions
+                    actions = self.policy.predict_chunk(
+                        decode_rgb(sample["head"]), decode_rgb(sample["wrist"]),
+                        positions, self.task, self.chunk_steps,
                     )
-                    if time.monotonic() - start <= self.max_age:
-                        command = JointState()
-                        command.header.stamp = self.get_clock().now().to_msg()
-                        command.header.frame_id = "policy_action"
-                        command.name = list(JOINT_NAMES)
-                        command.position = action
-                        self.publisher.publish(command)
+                    if time.monotonic() - oldest_received <= self.max_result_age:
+                        trajectory = JointTrajectory()
+                        trajectory.header.frame_id = "policy_action"
+                        trajectory.joint_names = list(JOINT_NAMES)
+                        for action, offset_ns in timed_action_chunk(actions, self.control_hz):
+                            point = JointTrajectoryPoint()
+                            point.positions = action
+                            point.time_from_start.sec = offset_ns // 1_000_000_000
+                            point.time_from_start.nanosec = offset_ns % 1_000_000_000
+                            trajectory.points.append(point)
+                        # A zero stamp means playback begins on reception at the robot.
+                        self.publisher.publish(trajectory)
                         self.last_good = time.monotonic()
                         self.last_state_stamp = state_stamp
+                    else:
+                        self.get_logger().warning("Discarded inference from stale observations")
                 except Exception:
                     self.get_logger().error("Inference failed; no action published")
                     logging.exception("Inference traceback")
@@ -103,20 +118,29 @@ class InferenceServer(Node):
 
 def main():
     parser = argparse.ArgumentParser(description="SO-101 ROS 2 inference on Windows")
-    parser.add_argument("--checkpoint", required=True, help="local pretrained_model directory or Hub ID")
-    parser.add_argument("--dataset", required=True, help="training dataset ID, with metadata available locally or on Hub")
-    parser.add_argument("--dataset-root", help="local training dataset directory containing meta/")
+    parser.add_argument("--checkpoint", required=True, help="local fine-tuned pi05 checkpoint directory")
+    parser.add_argument("--dataset-root", required=True, help="local fine-tuning dataset directory containing meta/info.json")
+    parser.add_argument("--task", required=True, help="same task description used for fine-tuning")
     parser.add_argument("--device", default="cuda", choices=("cuda", "cpu"))
-    parser.add_argument("--hz", type=float, default=30.0)
+    parser.add_argument("--infer-hz", type=float, default=3.0)
+    parser.add_argument("--control-hz", type=float, default=30.0)
+    parser.add_argument("--chunk-steps", type=int, default=15)
     parser.add_argument("--max-age-ms", type=float, default=250.0)
+    parser.add_argument("--max-result-age-ms", type=float, default=500.0)
     parser.add_argument("--max-skew-ms", type=float, default=100.0)
     args = parser.parse_args()
-    if min(args.hz, args.max_age_ms, args.max_skew_ms) <= 0:
-        parser.error("hz and time limits must be positive")
+    if min(args.infer_hz, args.control_hz, args.chunk_steps,
+           args.max_age_ms, args.max_result_age_ms, args.max_skew_ms) <= 0:
+        parser.error("rates, chunk steps, and time limits must be positive")
+    if not args.task.strip():
+        parser.error("task description must not be empty")
     logging.basicConfig(level=logging.INFO)
-    policy = LeRobotPolicy(args.checkpoint, args.dataset, args.device, args.dataset_root)
+    policy = Pi05Policy(args.checkpoint, args.dataset_root, args.device)
+    if args.chunk_steps > policy.model.config.chunk_size:
+        parser.error(f"chunk-steps exceeds checkpoint chunk_size={policy.model.config.chunk_size}")
     rclpy.init()
-    node = InferenceServer(policy, args.hz, args.max_age_ms, args.max_skew_ms)
+    node = InferenceServer(policy, args.task, args.infer_hz, args.control_hz,
+                           args.chunk_steps, args.max_age_ms, args.max_result_age_ms, args.max_skew_ms)
     try:
         rclpy.spin(node)
     finally:

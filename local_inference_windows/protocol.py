@@ -29,3 +29,18 @@ def validate_action(values):
     if not all(math.isfinite(value) for value in result):
         raise ValueError("joint positions must be finite")
     return result
+
+
+def validate_action_chunk(steps, count):
+    if count <= 0:
+        raise ValueError("chunk step count must be positive")
+    if len(steps) < count:
+        raise ValueError("action chunk is shorter than requested")
+    return [validate_action(step) for step in steps[:count]]
+
+
+def timed_action_chunk(steps, control_hz):
+    if not math.isfinite(control_hz) or control_hz <= 0:
+        raise ValueError("control rate must be positive and finite")
+    return [(validate_action(step), round(index * 1_000_000_000 / control_hz))
+            for index, step in enumerate(steps)]
