@@ -1,6 +1,7 @@
-"""Publish SO-101 observations and execute fresh Windows policy actions."""
+"""Bridge SO-101 observations and timed Pi0.5 trajectories over ROS 2."""
 
 import math
+import threading
 import time
 from pathlib import Path
 
@@ -18,6 +19,8 @@ from sensor_msgs.msg import CompressedImage, JointState
 
 from std_msgs.msg import Bool
 
+from trajectory_msgs.msg import JointTrajectory
+
 
 JOINT_NAMES = (
     'shoulder_pan.pos', 'shoulder_lift.pos', 'elbow_flex.pos',
@@ -25,81 +28,142 @@ JOINT_NAMES = (
 )
 
 
-def action_positions(message):
-    """Return targets in follower order, rejecting malformed commands."""
+def parse_trajectory(message, count, control_hz, lower, upper):
+    """Validate the trajectory; return relative seconds and poses."""
     if message.header.frame_id != 'policy_action':
         raise ValueError('expected policy_action frame_id')
-    if len(message.name) != 6 or len(set(message.name)) != 6:
-        raise ValueError('expected six distinct joint names')
-    if set(message.name) != set(JOINT_NAMES) or len(message.position) != 6:
-        raise ValueError('missing or extra joint positions')
-    values = dict(zip(message.name, message.position))
-    result = [float(values[name]) for name in JOINT_NAMES]
-    if not all(math.isfinite(value) for value in result):
-        raise ValueError('non-finite joint target')
+    if message.header.stamp.sec or message.header.stamp.nanosec:
+        raise ValueError('trajectory stamp must be zero')
+    if list(message.joint_names) != list(JOINT_NAMES):
+        raise ValueError('unexpected joint order')
+    if len(message.points) != count:
+        raise ValueError('unexpected trajectory point count')
+
+    result = []
+    previous = -1.0
+    for index, point in enumerate(message.points):
+        if len(point.positions) != 6:
+            raise ValueError('expected six positions per point')
+        if point.velocities or point.accelerations or point.effort:
+            raise ValueError('only position targets are supported')
+        positions = [float(value) for value in point.positions]
+        if not all(math.isfinite(value) for value in positions):
+            raise ValueError('non-finite joint target')
+        if any(not low <= value <= high for value, low, high in
+               zip(positions, lower, upper)):
+            raise ValueError('joint target outside configured limits')
+        offset = (point.time_from_start.sec +
+                  point.time_from_start.nanosec / 1_000_000_000)
+        if (point.time_from_start.sec < 0 or
+                not 0 <= point.time_from_start.nanosec < 1_000_000_000 or
+                offset <= previous or
+                abs(offset - index / control_hz) > 0.002):
+            raise ValueError('invalid trajectory timing')
+        result.append((offset, positions))
+        previous = offset
     return result
 
 
-def safe_targets(target, current, lower, upper, max_step):
-    """Reject unsafe targets and cap each command relative to measured pose."""
-    if any(not low <= value <= high
-           for value, low, high in zip(target, lower, upper)):
-        raise ValueError('policy target outside configured joint limits')
-    if any(not low <= value <= high
-           for value, low, high in zip(current, lower, upper)):
-        raise ValueError('measured pose outside configured joint limits')
-    return [pose + max(-max_step, min(max_step, goal - pose))
-            for goal, pose in zip(target, current)]
+def safe_targets(target, current, lower, upper, max_step,
+                 last_command, max_speed, elapsed):
+    """Cap a point by joint limits, measured pose, step and speed."""
+    if any(not low <= value <= high for value, low, high in
+           zip(current, lower, upper)):
+        raise ValueError('measured pose outside configured limits')
+    if any(not low <= value <= high for value, low, high in
+           zip(target, lower, upper)):
+        raise ValueError('policy target outside configured limits')
+    step = min(max_step, max_speed * elapsed)
+    reference = current if last_command is None else last_command
+    result = []
+    for goal, pose, previous, low, high in zip(
+            target, current, reference, lower, upper):
+        candidate = pose + max(-max_step, min(max_step, goal - pose))
+        command = previous + max(-step, min(step, candidate - previous))
+        if abs(command - pose) > max_step + 1e-9:
+            raise ValueError('pose and speed limits cannot both be met')
+        result.append(max(low, min(high, command)))
+    return result
 
 
 class SO101Bridge(Node):
-    """Own the follower and both cameras in one ROS executor."""
+    """Own the follower and cameras and play Windows chunks at 30 Hz."""
 
     def __init__(self):
-        """Connect the arm and cameras and create ROS interfaces."""
+        """Connect devices, start ROS I/O and the independent control loop."""
         super().__init__('so101_bridge')
-        self.declare_parameter('port', '/dev/serial/by-id/'
-                               'usb-1a86_USB_Single_Serial_58CD176748-if00')
+        self.declare_parameter(
+            'port', '/dev/serial/by-id/'
+            'usb-1a86_USB_Single_Serial_58CD176748-if00')
         self.declare_parameter('robot_id', 'my_follower')
         self.declare_parameter(
             'wrist_camera', '/dev/v4l/by-id/'
             'usb-EMEET_HD_Webcam_eMeet_C950_SN0001-video-index0')
-        self.declare_parameter('hz', 10.0)
+        self.declare_parameter('observation_hz', 30.0)
+        self.declare_parameter('control_hz', 30.0)
+        self.declare_parameter('trajectory_points', 15)
+        self.declare_parameter('trajectory_timeout_s', 0.6)
+        self.declare_parameter('max_observation_age_s', 0.15)
         self.declare_parameter('jpeg_quality', 90)
-        self.declare_parameter('action_timeout_s', 0.25)
         self.declare_parameter('max_step', 2.0)
+        self.declare_parameter('max_speed', 60.0)
         self.declare_parameter('joint_min', [-180.0] * 5 + [0.0])
         self.declare_parameter('joint_max', [180.0] * 5 + [100.0])
         self.declare_parameter('enable_hardware', False)
 
         def param(name):
             return self.get_parameter(name).value
-        self.hz = float(param('hz'))
+
+        self.observation_hz = float(param('observation_hz'))
+        self.control_hz = float(param('control_hz'))
+        self.count = int(param('trajectory_points'))
+        self.timeout = float(param('trajectory_timeout_s'))
+        self.max_observation_age = float(param('max_observation_age_s'))
         self.quality = int(param('jpeg_quality'))
-        self.timeout = float(param('action_timeout_s'))
         self.max_step = float(param('max_step'))
+        self.max_speed = float(param('max_speed'))
         self.lower = [float(x) for x in param('joint_min')]
         self.upper = [float(x) for x in param('joint_max')]
         self.enabled = bool(param('enable_hardware'))
-        if not (math.isfinite(self.hz) and 0 < self.hz <= 30):
-            raise ValueError('hz must be in (0, 30]')
-        if not (1 <= self.quality <= 100):
+        if (not math.isfinite(self.observation_hz) or
+                not 0 < self.observation_hz <= 30):
+            raise ValueError('observation_hz must be in (0, 30]')
+        if not math.isfinite(self.control_hz) or self.control_hz <= 0:
+            raise ValueError('control_hz must be positive')
+        if not 2 <= self.count <= 50:
+            raise ValueError('trajectory_points must be in [2, 50]')
+        if (not math.isfinite(self.timeout) or
+                self.timeout <= (self.count - 1) / self.control_hz):
+            raise ValueError('trajectory timeout must cover all points')
+        if (not math.isfinite(self.max_observation_age) or
+                self.max_observation_age <= 0):
+            raise ValueError('max_observation_age_s must be positive')
+        if not 1 <= self.quality <= 100:
             raise ValueError('jpeg_quality must be in [1, 100]')
-        if not (math.isfinite(self.timeout) and self.timeout > 0 and
-                math.isfinite(self.max_step) and self.max_step > 0):
-            raise ValueError('timeout and max_step must be positive')
+        if (not math.isfinite(self.max_step) or self.max_step <= 0 or
+                not math.isfinite(self.max_speed) or self.max_speed <= 0):
+            raise ValueError('max_step and max_speed must be positive')
         if (len(self.lower) != 6 or len(self.upper) != 6 or
                 any(not math.isfinite(low) or not math.isfinite(high) or
                     low >= high for low, high in zip(self.lower, self.upper))):
             raise ValueError('joint limits must be six finite min/max pairs')
 
-        self.robot = None
-        self.pipeline = None
-        self.latest_action = None
-        self.action_received = None
-        self.action_used = True
+        self.state_lock = threading.Lock()
+        self.hardware_lock = threading.Lock()
+        self.control_stop = threading.Event()
+        self.control_thread = None
+        self.worker_error = None
+        self.current = None
+        self.current_at = None
+        self.chunk = None
+        self.received_at = None
+        self.next_index = 0
+        self.last_command = None
+        self.last_command_at = None
         self.holding = False
         self.estopped = False
+        self.robot = None
+        self.pipeline = None
         try:
             from lerobot.cameras.opencv import OpenCVCameraConfig
             from lerobot.robots.so_follower import (
@@ -123,8 +187,6 @@ class SO101Bridge(Node):
                 if not self.robot.is_calibrated:
                     raise RuntimeError('Follower calibration mismatch')
             else:
-                # Read-only startup avoids the follower's configure() call,
-                # which enables torque even when no action is sent.
                 self.robot.bus.connect()
                 self.robot.bus.disable_torque()
                 for camera in self.robot.cameras.values():
@@ -133,8 +195,8 @@ class SO101Bridge(Node):
             self.pipeline = dai.Pipeline()
             head = self.pipeline.create(dai.node.Camera).build(
                 dai.CameraBoardSocket.CAM_A)
-            output = head.requestOutput((640, 480),
-                                        type=dai.ImgFrame.Type.BGR888i, fps=30)
+            output = head.requestOutput(
+                (640, 480), type=dai.ImgFrame.Type.BGR888i, fps=30)
             self.head_queue = output.createOutputQueue(
                 maxSize=1, blocking=False)
             self.pipeline.start()
@@ -150,48 +212,67 @@ class SO101Bridge(Node):
             qos_profile_sensor_data)
         self.state_pub = self.create_publisher(
             JointState, '/so101/joint_states', qos_profile_sensor_data)
-        self.create_subscription(JointState, '/so101/policy_action',
-                                 self.on_action, 1)
+        self.create_subscription(
+            JointTrajectory, '/so101/policy_trajectory',
+            self.on_trajectory, 1)
         self.create_subscription(Bool, '/so101/estop', self.on_estop, 1)
-        self.create_timer(1.0 / self.hz, self.tick)
-        self.get_logger().info('SO-101 bridge ready; motor commands %s' %
-                               ('enabled' if self.enabled else 'disabled'))
+        self.create_timer(1.0 / self.observation_hz, self.publish_observation)
+        self.control_thread = threading.Thread(
+            target=self.control_loop, daemon=True)
+        self.control_thread.start()
+        self.get_logger().info(
+            'SO-101 Pi0.5 bridge ready; motor commands %s' %
+            ('enabled' if self.enabled else 'disabled'))
 
-    def on_action(self, message):
-        """Accept a complete, in-range policy action."""
+    def on_trajectory(self, message):
+        """Replace the unplayed tail with one valid incoming chunk."""
         try:
-            action = action_positions(message)
-            if any(not low <= goal <= high for goal, low, high in
-                   zip(action, self.lower, self.upper)):
-                raise ValueError('joint target outside configured limits')
+            chunk = parse_trajectory(
+                message, self.count, self.control_hz,
+                self.lower, self.upper)
         except ValueError as exc:
-            self.get_logger().warn(f'Rejected policy action: {exc}')
+            self.get_logger().warn(f'Rejected policy trajectory: {exc}')
             return
-        if self.estopped:
-            return
-        self.latest_action = action
-        self.action_received = time.monotonic()
-        self.action_used = False
+        with self.state_lock:
+            if self.estopped:
+                return
+            self.chunk = chunk
+            self.received_at = time.monotonic()
+            self.next_index = 0
+            self.holding = False
+        if not self.enabled:
+            self.get_logger().info(
+                f'DRY RUN: received {len(chunk)} points; '
+                f'first={chunk[0][1]} last={chunk[-1][1]}')
 
     def on_estop(self, message):
         """Latch emergency hold until process restart."""
         if message.data:
-            self.estopped = True
-            self.latest_action = None
-            self.holding = False
-            self.get_logger().error('E-stop latched; restart bridge to reset')
+            with self.state_lock:
+                self.estopped = True
+                self.chunk = None
+                self.received_at = time.monotonic()
+                self.holding = False
+            self.get_logger().error(
+                'E-stop latched; restart bridge to reset')
 
-    def tick(self):
-        """Publish one observation set and consume one fresh action."""
+    def publish_observation(self):
+        """Publish two JPEGs and six calibrated positions with one stamp."""
+        if self.worker_error is not None:
+            error = self.worker_error
+            raise RuntimeError('Arm control loop failed') from error
         try:
             frame = self.head_queue.tryGet()
             if frame is None:
-                self._hold_without_observation()
                 return
-            observation = self.robot.get_observation()
+            with self.hardware_lock:
+                observation = self.robot.get_observation()
             current = [float(observation[name]) for name in JOINT_NAMES]
             if not all(math.isfinite(value) for value in current):
                 raise ValueError('invalid follower joint observation')
+            with self.state_lock:
+                self.current = current
+                self.current_at = time.monotonic()
             wrist = np.asarray(observation['wrist'])
             head_bgr = frame.getCvFrame()
             if (head_bgr.shape != (480, 640, 3) or
@@ -206,11 +287,8 @@ class SO101Bridge(Node):
             state.name = list(JOINT_NAMES)
             state.position = current
             self.state_pub.publish(state)
-            self._execute(current)
         except Exception as exc:
-            self.get_logger().error(f'Bridge read or write failed: {exc}')
-            self.latest_action = None
-            self.holding = False
+            self.get_logger().error(f'Bridge observation failed: {exc}')
             raise
 
     def _image(self, bgr, stamp):
@@ -224,37 +302,93 @@ class SO101Bridge(Node):
         image.data = encoded.tobytes()
         return image
 
-    def _hold_without_observation(self):
-        if (self.enabled and self.latest_action is not None and
-                self.action_received is not None and
-                time.monotonic() - self.action_received > self.timeout):
-            self.latest_action = None
-            self.get_logger().warn('Observation missing; action expired')
+    def control_loop(self):
+        """Run timed arm playback independently from camera publishing."""
+        period = 1.0 / self.control_hz
+        next_tick = time.monotonic()
+        while not self.control_stop.is_set():
+            try:
+                self.execute_due()
+            except Exception as exc:
+                self.worker_error = exc
+                self.control_stop.set()
+                self.get_logger().error(f'Arm control failed: {exc}')
+                return
+            next_tick += period
+            delay = next_tick - time.monotonic()
+            if delay < -period:
+                next_tick = time.monotonic()
+                delay = 0
+            self.control_stop.wait(max(0.0, delay))
 
-    def _execute(self, current):
-        fresh = (self.latest_action is not None and
-                 self.action_received is not None and
-                 time.monotonic() - self.action_received <= self.timeout and
-                 not self.estopped)
-        if not fresh:
-            if (self.enabled and not self.holding and
-                    self.action_received is not None):
-                self.robot.send_action(dict(zip(JOINT_NAMES, current)))
-                self.holding = True
-                self.get_logger().warn('Action expired; holding pose')
-            self.latest_action = None
+    def execute_due(self):
+        """Send the latest due point once, or hold after exhaustion."""
+        with self.hardware_lock:
+            with self.state_lock:
+                now = time.monotonic()
+                if self.received_at is None:
+                    return
+                if self.estopped or self.chunk is None:
+                    self._hold(now)
+                    return
+                age = now - self.received_at
+                if (age > self.timeout or
+                        age >= self.chunk[-1][0] + 1 / self.control_hz):
+                    self.chunk = None
+                    self._hold(now)
+                    return
+                if (self.current is None or self.current_at is None or
+                        now - self.current_at > self.max_observation_age):
+                    self.chunk = None
+                    self._hold(now)
+                    return
+                due = self.next_index - 1
+                for index in range(self.next_index, len(self.chunk)):
+                    if self.chunk[index][0] > age:
+                        break
+                    due = index
+                if due < self.next_index:
+                    return
+                target = self.chunk[due][1]
+                elapsed = (1 / self.control_hz if
+                           self.last_command_at is None else
+                           min(now - self.last_command_at,
+                               1 / self.control_hz))
+                command = safe_targets(
+                    target, self.current, self.lower, self.upper,
+                    self.max_step, self.last_command,
+                    self.max_speed, max(0.0, elapsed))
+                if self.enabled:
+                    self.robot.send_action(dict(zip(JOINT_NAMES, command)))
+                self.last_command = command
+                self.last_command_at = now
+                self.next_index = due + 1
+                self.holding = False
+
+    def _hold(self, now):
+        """Send one measured-pose hold command and discard old targets."""
+        if self.holding:
             return
-        if self.action_used:
-            return
-        targets = safe_targets(self.latest_action, current, self.lower,
-                               self.upper, self.max_step)
         if self.enabled:
-            self.robot.send_action(dict(zip(JOINT_NAMES, targets)))
-        self.action_used = True
-        self.holding = False
+            if (self.current is not None and self.current_at is not None and
+                    now - self.current_at <= self.max_observation_age):
+                pose = self.current
+            else:
+                measured = self.robot.bus.sync_read('Present_Position')
+                pose = [float(measured[name.removesuffix('.pos')])
+                        for name in JOINT_NAMES]
+            self.robot.send_action(dict(zip(JOINT_NAMES, pose)))
+            self.last_command = pose
+            self.last_command_at = now
+            self.get_logger().warn(
+                'Trajectory ended or observations stale; holding pose')
+        self.holding = True
 
     def close(self):
-        """Release cameras and motor bus."""
+        """Stop playback and release cameras and motor bus."""
+        self.control_stop.set()
+        if self.control_thread is not None:
+            self.control_thread.join(timeout=2)
         if self.robot is not None:
             try:
                 for camera in self.robot.cameras.values():
@@ -263,7 +397,8 @@ class SO101Bridge(Node):
                 if self.robot.bus.is_connected:
                     self.robot.bus.disconnect()
             except Exception as exc:
-                self.get_logger().error(f'Follower disconnect failed: {exc}')
+                self.get_logger().error(
+                    f'Follower disconnect failed: {exc}')
         if self.pipeline is not None:
             try:
                 self.pipeline.stop()

@@ -584,13 +584,16 @@ loaded cleanly, without the earlier missing-visual-word warning. These are
 results for that local test map, not a guarantee that every new scene will
 have enough visual features.
 
-## 10. Run SO-101 arm inference on a Windows PC
+## 10. Run Pi0.5 SO-101 arm inference on a Windows PC
+
+For a detailed Chinese explanation of the two-computer data flow, see
+[SO101_PI05_SYSTEM_ZH.md](SO101_PI05_SYSTEM_ZH.md).
 
 The `so101_bridge` node runs on the Linux robot computer. It owns the SO-101
 follower serial port, the OAK-D head camera, and the USB wrist camera. It
 publishes two JPEG images and six **LeRobot calibrated `.pos` values** to ROS 2.
-The Windows program on the `Local_Inference_Windows` branch subscribes to
-those observations and publishes target positions. This is ROS 2 DDS traffic
+The Pi0.5 program on the `Local_Inference_Windows` branch subscribes to
+those observations and publishes timed target chunks. This is ROS 2 DDS traffic
 over Ethernet; there is no separate TCP server address in the bridge.
 
 | Direction | Topic | ROS type |
@@ -598,7 +601,7 @@ over Ethernet; there is no separate TCP server address in the bridge.
 | Linux to Windows | `/so101/head/image/compressed` | `sensor_msgs/msg/CompressedImage` |
 | Linux to Windows | `/so101/wrist/image/compressed` | `sensor_msgs/msg/CompressedImage` |
 | Linux to Windows | `/so101/joint_states` | `sensor_msgs/msg/JointState` |
-| Windows to Linux | `/so101/policy_action` | `sensor_msgs/msg/JointState` |
+| Windows to Linux | `/so101/policy_trajectory` | `trajectory_msgs/msg/JointTrajectory` |
 | Local safety input | `/so101/estop` | `std_msgs/msg/Bool` |
 
 The six joint names are `shoulder_pan.pos`, `shoulder_lift.pos`,
@@ -617,6 +620,55 @@ the same `ROS_DOMAIN_ID` and RMW implementation on both computers. Permit DDS
 discovery and traffic through the Windows firewall. If either computer has
 Wi-Fi or a VPN, check that DDS uses the Ethernet interface. Verify ROS 2
 discovery with a talker/listener before starting the arm.
+
+#### Test the ROS 2 link without the arm
+
+The standalone `scripts/ros2_link_test.py` needs only ROS 2 Python and
+`std_msgs`; it does not open the follower or either camera. The Windows IP
+`192.168.0.234` belongs to the network interface, not a ROS node parameter.
+First check basic IP reachability from Linux:
+
+~~~bash
+ping -c 4 192.168.0.234
+~~~
+
+Set the **same** `ROS_DOMAIN_ID` on both computers. On Windows, in a
+PowerShell with ROS 2 loaded, start the receiver first:
+
+~~~powershell
+$env:ROS_DOMAIN_ID = '42'
+ros2 topic echo /so101/link_test std_msgs/msg/String
+~~~
+
+Then on Linux, from this repository's root:
+
+~~~bash
+source /opt/ros/jazzy/setup.bash
+export ROS_DOMAIN_ID=42
+python3 scripts/ros2_link_test.py publish --label linux
+~~~
+
+Leave the Linux publisher running while checking from another terminal.
+Without `--count`, it publishes once per second until Ctrl+C. On the same
+Linux computer, source ROS 2 and set `ROS_DOMAIN_ID=42` in **each** terminal;
+`ros2 topic list` should show `/so101/link_test` while the publisher is
+alive. Windows should display `so101-link-test` messages with increasing
+`seq` values. To check the reverse direction, start the Linux listener:
+
+~~~bash
+python3 scripts/ros2_link_test.py listen --topic /so101/link_test_reply
+~~~
+
+In Windows PowerShell publish continuously, then stop with Ctrl+C:
+
+~~~powershell
+ros2 topic pub -r 1 /so101/link_test_reply std_msgs/msg/String "{data: windows-to-linux}"
+~~~
+
+The Linux listener should print the Windows messages. If ping works but the
+topics are invisible, check ROS domain, compatible DDS/RMW, Windows firewall,
+and which Ethernet interface DDS selected. The test confirms ROS 2 transport;
+the Pi0.5 model and arm control are separate checks.
 
 ### Prepare the Linux arm computer
 
@@ -649,9 +701,9 @@ Motor commands are **disabled by default**. In this mode the bridge disables
 follower torque and reads calibrated positions, so support the arm before
 starting it. It requires an existing LeRobot calibration file for the chosen
 `robot_id` and will not enter interactive calibration. Check the three
-streams from Windows or another ROS 2
-terminal. The images and joint states use sensor-data QoS; the Windows
-action publisher uses reliable QoS with depth 1.
+streams from Windows or another ROS 2 terminal. The images and joint states
+use sensor-data QoS; the Windows trajectory publisher uses reliable QoS with
+depth 1.
 
 ~~~bash
 ros2 topic hz /so101/joint_states
@@ -660,29 +712,48 @@ ros2 topic hz /so101/head/image/compressed
 ros2 topic hz /so101/wrist/image/compressed
 ~~~
 
-Run each `topic hz` separately and stop it with Ctrl+C. The default bridge
-rate is 10 Hz; after verifying throughput, set `-p hz:=30.0` to match the
-30 Hz recording setup. JPEG quality defaults to 90. A slow camera read
-reduces the actual rate, so measure it on Windows too.
+Run each `topic hz` separately and stop it with Ctrl+C. The bridge publishes
+observations at 30 Hz by default to match the recording setup. For an initial
+network test, use `-p observation_hz:=10.0`; raise it to 30 Hz before Pi0.5
+inference. JPEG quality defaults to 90. Measure the received rate on Windows.
+The independent control loop runs at 30 Hz even when image encoding takes
+longer than one cycle; it serializes follower bus access with observation
+reads.
 
 ### Start Windows inference
 
 On the Windows computer, check out `Local_Inference_Windows` in a separate
-clone and follow `local_inference_windows/README.md` there. Use the matching
-checkpoint and dataset metadata. From that repository's root in a PowerShell
-with ROS 2 and LeRobot available:
+clone and follow `local_inference_windows/README.md` and
+`local_inference_windows/PI05_LINUX_HANDOFF.md` there. The Windows server
+requires a **locally fine-tuned, six-joint Pi0.5 checkpoint**, its matching
+dataset metadata, and the training task text. It will reject the base Pi0.5
+model and unrelated 12- or 32-dimensional datasets. From that repository's
+root in PowerShell with ROS 2, `trajectory_msgs`, and LeRobot available:
 
 ~~~powershell
 $env:ROS_DOMAIN_ID = '42'
-python -m local_inference_windows.server --checkpoint C:\models\so101\pretrained_model --dataset your_name/my_dataset --device cuda
+python -m local_inference_windows.server `
+  --checkpoint C:\models\so101\pi05_finetuned `
+  --dataset-root C:\data\my_dataset `
+  --task "Pick and place the vial from the table to the platform." `
+  --device cuda --infer-hz 3 --control-hz 30 --chunk-steps 15
 ~~~
 
-If metadata is only local, add `--dataset-root C:\data\my_dataset`. Use
-`--device cpu` only if its measured inference time meets the task rate.
-Confirm `/so101/policy_action` contains six finite targets in the same
-calibrated units. The Windows server requires observations newer than its
-default 250 ms and timestamps within 100 ms of each other. Its action
-messages have `header.frame_id=policy_action`.
+The paths and task above are placeholders; use the matching checkpoint,
+dataset root, and task for your run. The fine-tuned checkpoint needs
+`config.json`, `model.safetensors`, `policy_preprocessor.json`, and
+`policy_postprocessor.json`; the dataset root needs `meta/info.json`.
+The Windows server defaults to three inference calls per second, each
+producing 15 absolute position targets at 30 Hz. It rejects observations
+older than 250 ms before inference, results based on observations older than
+500 ms after inference, and input timestamp skew above 100 ms.
+
+Confirm `/so101/policy_trajectory` appears on Linux and contains the six
+calibrated joint names in the documented order. Its header has
+`frame_id=policy_action` and a zero timestamp; point offsets are relative
+to Linux receipt time, so the two computer clocks need not match. Keep
+`enable_hardware:=false` during this check. The bridge logs the first and
+last targets of each accepted chunk without writing motor goals.
 
 ### Enable motion after checking limits
 
@@ -698,19 +769,31 @@ ros2 run --prefix "$HOME/HCR_ws/venv/bin/python" \
   -p enable_hardware:=true \
   '-p joint_min:=[-90.0,-90.0,-90.0,-90.0,-90.0,0.0]' \
   '-p joint_max:=[90.0,90.0,90.0,90.0,90.0,100.0]' \
-  -p max_step:=2.0 -p action_timeout_s:=0.25
+  -p max_step:=2.0 -p max_speed:=60.0 \
+  -p trajectory_timeout_s:=0.6
 ~~~
 
 Use limits measured for your own arm and add `port`, `robot_id`, or
-`wrist_camera` overrides as needed. Commands outside the limits, with missing or repeated
-names, non-finite values, or the wrong frame ID are rejected. Each accepted
-target is capped to `max_step` calibrated units from the measured pose.
-Each action is used once. If no new action arrives within 0.25 seconds,
-the bridge sends one measured-pose hold command and stops applying the old
-target. The timeout uses the Linux monotonic clock, so Windows and Linux wall
-clocks need not be synchronized for this safety check. A loss of camera
-frames also expires pending actions. A bridge read or write error stops
-the node and disconnects the follower.
+`wrist_camera` overrides as needed. The bridge expects 15 points at 30 Hz
+by default; if you change the Windows `--chunk-steps` or `--control-hz`, set
+matching Linux `trajectory_points` or `control_hz` parameters and keep
+`trajectory_timeout_s` longer than the final point offset. It rejects
+chunks with the wrong frame ID or joint order, a nonzero header timestamp,
+wrong point count, invalid 30 Hz offsets, non-finite values, or targets
+outside configured limits. It accepts position targets only. A valid new
+chunk replaces the unplayed tail of the old one. At each control tick, the
+bridge uses the latest point due by its **local monotonic clock**; late points
+are skipped, never replayed in a burst. Each command is capped by `max_step`
+from the latest measured pose and by `max_speed` calibrated units per second
+from the prior command.
+
+After the last point, after 0.6 seconds without a new chunk, or when
+observations are older than 0.15 seconds, the bridge discards the chunk and
+sends one measured-pose hold command. It does not repeatedly resend the last
+policy target. Read and write errors stop the node and disconnect the arm.
+These are software safeguards, not a substitute for calibrated limits and a
+physical emergency stop. Check the first and last targets in dry run before
+enabling motor writes.
 
 To latch an emergency hold, publish `true` locally:
 
@@ -718,8 +801,8 @@ To latch an emergency hold, publish `true` locally:
 ros2 topic pub --once /so101/estop std_msgs/msg/Bool '{data: true}'
 ~~~
 
-The latch rejects later policy actions and holds the measured pose on the
-next observation. Restart the bridge to clear it. ROS commands and software
+The latch rejects later policy trajectories and holds the measured pose on
+the next control tick. Restart the bridge to clear it. ROS commands and software
 timeouts are not a physical emergency stop; keep a hardware power cutoff
 available for supervised tests. If the arm could fall when torque is removed,
 support it before stopping the node.
