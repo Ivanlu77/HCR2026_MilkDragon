@@ -1,0 +1,4 @@
+cd D:\Programs\ros2\jazzy
+pixi shell
+. D:\Programs\ros2\jazzy\local_setup.ps1
+$env:ROS_DOMAIN_ID = "42"
