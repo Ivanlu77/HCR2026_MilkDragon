@@ -1,0 +1,20 @@
+{
+  "endpoint": "tcp://127.0.0.1:5560",
+  "operating_frequency_hz": 5.0,
+  "operating_interval_frames": 6,
+  "episodes": [
+    {
+      "episode_id": 0,
+      "mse": 8.589291536569055,
+      "scored_frames": 418,
+      "first_scored_frame": 6,
+      "last_scored_frame": 423,
+      "operating_interval_frames": 6,
+      "eagle_refreshes": 71,
+      "mean_service_round_trip_ms": 117.03796847948877,
+      "mean_action_head_ms": 136.1819399009359,
+      "plot": "/workspace/0.0.6.1/async_deploy/live_action_eval.png"
+    }
+  ],
+  "average_mse": 8.589291536569055
+}
