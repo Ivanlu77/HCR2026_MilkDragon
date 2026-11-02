@@ -37,6 +37,10 @@ class HeadPose:
     depth_source: str  # "stereo", or "face-size" when depth was missing and PnP assumed an average-sized face
     scale: float = 1.0  # this face's size relative to the canonical model, as measured by stereo depth
 
+    def to_camera(self, head_point):
+        """A point given in the canonical model's head frame (m), in camera coordinates for this face."""
+        return self.R @ (self.scale * np.asarray(head_point)) + self.position
+
     @property
     def forward(self):
         return self.R[:, 2]
