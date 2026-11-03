@@ -15,9 +15,11 @@ can change between boots, so identify a bus by its **stable serial number** unde
 
 | Bus   | Adapter serial     | Motor IDs | Model   | Typical voltage | Mode             |
 |-------|--------------------|-----------|---------|-----------------|------------------|
-| Base  | `58CD176774`       | 7, 8, 9   | STS3215 | ~12 V           | velocity (wheel) |
-| Arm   | `58CD176748`       | 1 – 6     | STS3215 | ~12 V           | position         |
-| (spare) | `5AE6085963`     | —         | —       | —               | no servos seen   |
+| Base | `58CD176774` | 7, 8, 9 | STS3215 | ~12 V | velocity (wheel) |
+| SO-101 follower | `58CD176748` | 1–6 | STS3215 | ~12 V | position |
+| SO-101 leader | `5A46084459` | 1–6 | STS3215 | ~5 V | read-only during teleop |
+| SO-100 follower | `5AE6085963` | 1–8 | STS3215 | ~12 V | position |
+| SO-100 leader | `58FA092587` | 1–8 | STS3215 | ~5 V | read-only during teleop |
 
 > STS3215 operating voltage is **6–12.6 V**. At ~5 V the servos will answer pings
 > and report position but **cannot drive the motor** (they brown out and drop off
@@ -64,6 +66,55 @@ upload them. To use a different wrist camera device path, run for example:
 ```bash
 WRIST_CAMERA=/dev/video2 ./commands/record.sh your_name/my_dataset
 ```
+
+### Two-arm data collection
+
+The mixed-arm scripts pair the SO-101 leader/follower with the SO-100
+leader/follower. The SO-101 contributes six motor actions. The SO-100 hardware
+connected here answers on motor IDs 1–8, so the project-owned
+`commands/mixed_so.py` device type records all eight (ID 8 is treated as the
+gripper), for a combined 14-value action. Dataset keys use `left_` for SO-100
+and `right_` for SO-101; camera keys are `left_wrist`, `right_wrist`, and `head`.
+
+```bash
+./commands/teleop_vision_dual.sh
+./commands/record_dual.sh your_name/two_arm_dataset "Pick and place the vial"
+```
+
+Calibrate each arm separately from the project root. Run one command, finish
+its prompts, then run the next. These commands use the calibration IDs in the
+dual scripts:
+
+```bash
+lerobot/.venv/bin/python -m commands.calibrate_arm so100-leader
+lerobot/.venv/bin/python -m commands.calibrate_arm so100-follower
+lerobot/.venv/bin/python -m commands.calibrate_arm so101-leader
+lerobot/.venv/bin/python -m commands.calibrate_arm so101-follower
+```
+
+If an arm already has a calibration file and you want to recalibrate it, type
+`c` at LeRobot's prompt. The helper closes the selected motor bus when the
+calibration ends or is interrupted. Calibration asks you to sweep every motor:
+eight on SO-100 and six on SO-101, including `wrist_roll` on both arms. Move
+`wrist_roll` through its full intended travel; it no longer receives the
+automatic full-encoder range during calibration.
+
+The dual recorder creates a new local dataset under `data/` or resumes one
+at the same path. It does not upload. Both wrist cameras report the same USB
+serial, so the scripts select them by USB port path: keep the USB cabling in
+the same ports, or set `SO101_WRIST_CAMERA` and `SO100_WRIST_CAMERA` to the
+new camera paths. The OAK-D supplies `head` video. Run
+`DRY_RUN=1 ./commands/record_dual.sh your_name/two_arm_dataset` to inspect
+the LeRobot command without connecting to the arms or cameras. You can set
+`SO100_MOTOR_IDS` to an ordered eight-ID list (seven joints, then gripper) if
+the SO-100 motor IDs change. A saved calibration with different IDs is rejected;
+set new `MIXED_FOLLOWER_ID` and `MIXED_LEADER_ID` values to calibrate a new map.
+Calibration prompts may appear on first use because the corrected left/right
+layout uses new calibration IDs.
+
+The original `commands/record.sh` and `commands/teleop_vision.sh` remain the
+SO-101-only path. Their default wrist camera now uses the SO-101 USB port path
+to avoid selecting the SO-100 wrist camera through the duplicate EMEET serial.
 
 The motor test scripts below use an older LeRobot 0.4.x conda environment with
 `scservo_sdk` and `pyserial`. Activate it with `conda activate lerobot` when

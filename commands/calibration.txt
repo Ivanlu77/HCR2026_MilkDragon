@@ -1,0 +1,4 @@
+python3 -m commands.calibrate_arm so100-leader
+python3 -m commands.calibrate_arm so100-follower
+python3 -m commands.calibrate_arm so101-leader
+python3 -m commands.calibrate_arm so101-follower

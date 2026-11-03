@@ -9,7 +9,7 @@ set -euo pipefail
 PROJECT_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 source "$PROJECT_ROOT/lerobot/.venv/bin/activate"
 
-WRIST_CAMERA="${WRIST_CAMERA:-/dev/v4l/by-id/usb-EMEET_HD_Webcam_eMeet_C950_SN0001-video-index0}"
+WRIST_CAMERA="${WRIST_CAMERA:-/dev/v4l/by-path/pci-0000:04:00.3-usb-0:2.2:1.0-video-index0}"
 WRIST_SOURCE="'$WRIST_CAMERA'"
 if [[ "$WRIST_CAMERA" =~ ^[0-9]+$ ]]; then
   WRIST_SOURCE="$WRIST_CAMERA"

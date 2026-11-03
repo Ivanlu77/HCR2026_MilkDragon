@@ -1,160 +1,185 @@
 
 import cv2
-import sys
-
-MAX_CAMERAS = 10
-
-
-def find_cameras(max_cameras=MAX_CAMERAS):
-    """Scan for available cameras."""
-    available = []
-
-    for index in range(max_cameras):
-        cap = cv2.VideoCapture(index)
-
-        if cap.isOpened():
-            ret, frame = cap.read()
-
-            if ret and frame is not None:
-                available.append(index)
-
-        cap.release()
-
-    return available
+import tkinter as tk
+from tkinter import ttk
+from PIL import Image, ImageTk
+import glob
+import re
 
 
-def open_camera(index):
-    """Open a camera by its index."""
-    cap = cv2.VideoCapture(index)
+class CameraViewer:
+    def __init__(self, root):
+        self.root = root
+        self.root.title("OpenCV Camera Viewer")
+        self.root.geometry("960x720")
 
-    if not cap.isOpened():
-        print(f"Failed to open camera {index}")
-        cap.release()
-        return None
+        self.cap = None
+        self.current_camera = None
+        self.running = True
 
-    return cap
+        # Camera selection menu
+        toolbar = ttk.Frame(root, padding=10)
+        toolbar.pack(fill=tk.X)
 
+        ttk.Label(toolbar, text="Camera:").pack(side=tk.LEFT, padx=5)
 
-def main():
-    print("Scanning for cameras...")
-    cameras = find_cameras()
-
-    if not cameras:
-        print("No cameras found.")
-        return
-
-    print(f"Available cameras: {cameras}")
-
-    current_pos = 0
-    cap = open_camera(cameras[current_pos])
-
-    if cap is None:
-        return
-
-    print("\nControls:")
-    print("  N / Right Arrow : Next camera")
-    print("  P / Left Arrow  : Previous camera")
-    print("  R               : Rescan cameras")
-    print("  Q / ESC         : Quit")
-
-    while True:
-        ret, frame = cap.read()
-
-        if not ret:
-            print("Failed to read frame.")
-            break
-
-        camera_index = cameras[current_pos]
-
-        cv2.putText(
-            frame,
-            f"Camera: {camera_index} ({current_pos + 1}/{len(cameras)})",
-            (20, 40),
-            cv2.FONT_HERSHEY_SIMPLEX,
-            1,
-            (0, 255, 0),
-            2,
+        self.camera_var = tk.StringVar()
+        self.camera_menu = ttk.Combobox(
+            toolbar,
+            textvariable=self.camera_var,
+            state="readonly",
+            width=25
+        )
+        self.camera_menu.pack(side=tk.LEFT, padx=5)
+        self.camera_menu.bind(
+            "<<ComboboxSelected>>",
+            self.on_camera_selected
         )
 
-        cv2.putText(
-            frame,
-            "N: Next | P: Previous | R: Rescan | Q: Quit",
-            (20, 80),
-            cv2.FONT_HERSHEY_SIMPLEX,
-            0.6,
-            (255, 255, 255),
-            2,
+        ttk.Button(
+            toolbar,
+            text="Refresh Cameras",
+            command=self.refresh_cameras
+        ).pack(side=tk.LEFT, padx=10)
+
+        self.status = ttk.Label(toolbar, text="Ready")
+        self.status.pack(side=tk.RIGHT, padx=10)
+
+        # Video display
+        self.video_label = ttk.Label(root)
+        self.video_label.pack(
+            fill=tk.BOTH,
+            expand=True,
+            padx=10,
+            pady=10
         )
 
-        try:
-            cv2.imshow("OpenCV Camera Switcher", frame)
-            key = cv2.waitKeyEx(1)
-        except cv2.error as exc:
-            # Headless OpenCV builds (often installed via opencv-python-headless)
-            # can capture frames but do not implement GUI windows.
-            message = str(exc).lower()
-            if "function is not implemented" in message or "highgui" in message:
-                print(
-                    "\nCamera capture works, but this OpenCV installation has no GUI "
-                    "support, so a live preview cannot be shown.\n"
-                    "Install a GUI-enabled OpenCV build (opencv-python) and ensure "
-                    "GTK/display support is available, or use test/test_cameras.py "
-                    "for a terminal-only camera check."
+        self.refresh_cameras()
+        self.update_frame()
+
+        self.root.protocol("WM_DELETE_WINDOW", self.close)
+
+    def detect_cameras(self):
+        """Find working Linux V4L2 camera devices."""
+        devices = glob.glob("/dev/video*")
+        cameras = []
+
+        for device in sorted(
+            devices,
+            key=lambda x: int(re.search(r"\d+$", x).group())
+        ):
+            index = int(re.search(r"\d+$", device).group())
+
+            cap = cv2.VideoCapture(index, cv2.CAP_V4L2)
+
+            if cap.isOpened():
+                success, frame = cap.read()
+
+                if success and frame is not None:
+                    cameras.append(index)
+
+            cap.release()
+
+        return cameras
+
+    def refresh_cameras(self):
+        cameras = self.detect_cameras()
+
+        self.camera_menu["values"] = [
+            f"Camera {i} (/dev/video{i})"
+            for i in cameras
+        ]
+
+        if not cameras:
+            self.camera_var.set("")
+            self.status.config(text="No cameras detected")
+            self.stop_camera()
+            return
+
+        # Preserve current camera when possible
+        selected = (
+            self.current_camera
+            if self.current_camera in cameras
+            else cameras[0]
+        )
+
+        self.camera_menu.current(cameras.index(selected))
+
+        if self.current_camera != selected:
+            self.switch_camera(selected)
+
+    def on_camera_selected(self, event=None):
+        selection = self.camera_var.get()
+        match = re.search(r"/dev/video(\d+)", selection)
+
+        if match:
+            self.switch_camera(int(match.group(1)))
+
+    def stop_camera(self):
+        if self.cap is not None:
+            self.cap.release()
+            self.cap = None
+
+        self.current_camera = None
+        self.video_label.config(image="")
+        self.video_label.image = None
+
+    def switch_camera(self, index):
+        self.stop_camera()
+
+        self.cap = cv2.VideoCapture(index, cv2.CAP_V4L2)
+
+        if not self.cap.isOpened():
+            self.status.config(text=f"Cannot open camera {index}")
+            self.cap.release()
+            self.cap = None
+            return
+
+        self.current_camera = index
+        self.status.config(text=f"Using /dev/video{index}")
+
+    def update_frame(self):
+        if not self.running:
+            return
+
+        if self.cap is not None and self.cap.isOpened():
+            ret, frame = self.cap.read()
+
+            if ret:
+                frame = cv2.cvtColor(
+                    frame, cv2.COLOR_BGR2RGB
                 )
-                cap.release()
-                return
-            raise
 
-        if key in (ord("q"), ord("Q"), 27):
-            break
+                # Resize to fit window while keeping aspect ratio
+                width = max(self.video_label.winfo_width(), 1)
+                height = max(self.video_label.winfo_height(), 1)
 
-        elif key in (ord("n"), ord("N"), 2555904, 65363):
-            current_pos = (current_pos + 1) % len(cameras)
+                if width > 1 and height > 1:
+                    h, w = frame.shape[:2]
+                    scale = min(width / w, height / h)
+                    frame = cv2.resize(
+                        frame,
+                        (max(1, int(w * scale)),
+                         max(1, int(h * scale)))
+                    )
 
-            cap.release()
-            cap = open_camera(cameras[current_pos])
+                image = Image.fromarray(frame)
+                photo = ImageTk.PhotoImage(image)
 
-            if cap is None:
-                break
+                self.video_label.config(image=photo)
+                self.video_label.image = photo
+            else:
+                self.status.config(text="Failed to read frame")
 
-            print(f"Switched to camera {cameras[current_pos]}")
+        self.root.after(30, self.update_frame)
 
-        elif key in (ord("p"), ord("P"), 2424832, 65361):
-            current_pos = (current_pos - 1) % len(cameras)
-
-            cap.release()
-            cap = open_camera(cameras[current_pos])
-
-            if cap is None:
-                break
-
-            print(f"Switched to camera {cameras[current_pos]}")
-
-        elif key in (ord("r"), ord("R")):
-            print("Rescanning cameras...")
-
-            cap.release()
-            cameras = find_cameras()
-
-            if not cameras:
-                print("No cameras found.")
-                break
-
-            current_pos = 0
-            cap = open_camera(cameras[current_pos])
-
-            if cap is None:
-                break
-
-            print(f"Available cameras: {cameras}")
-
-    cap.release()
-    try:
-        cv2.destroyAllWindows()
-    except cv2.error:
-        # No GUI backend is available to destroy windows.
-        pass
+    def close(self):
+        self.running = False
+        self.stop_camera()
+        self.root.destroy()
 
 
 if __name__ == "__main__":
-    main()
+    root = tk.Tk()
+    app = CameraViewer(root)
+    root.mainloop()
