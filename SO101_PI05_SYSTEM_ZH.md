@@ -40,7 +40,7 @@ wrist_flex.pos, wrist_roll.pos, gripper.pos
 
 ## 第一步：Linux 采集并发布观测
 
-`mlkdrg_control/so101_bridge.py` 中只有一个节点持有 follower 串口和两台相机，避免多个进程抢占设备。它用 LeRobot 的 `SO101Follower` 读取六个校准位置及腕部相机图像；用 DepthAI 读取 OAK-D CAM_A。相机配置为 640×480、30 fps。头部图像从 DepthAI 的 BGR 帧编码成 JPEG；腕部相机的 LeRobot RGB 数组先转为 OpenCV 所需的 BGR，再编码成 JPEG，因此 Windows 解码后得到 RGB 图像。
+`mlkdrg_control/so101_bridge.py` 中只有一个节点持有 follower 串口和两台相机，避免多个进程抢占设备。它用 LeRobot 的 `SO101Follower` 读取六个校准位置及腕部相机图像；优先用 DepthAI 读取 OAK-D CAM_A，未检测到 OAK-D 时改用 `/dev/video0`。腕部相机优先使用 `/dev/v4l/by-path/pci-0000:04:00.3-usb-0:2.2:1.0-video-index0`，该链接不存在时改用 `/dev/video2`。相机配置为 640×480、30 fps。头部图像从 BGR 帧编码成 JPEG；腕部相机的 LeRobot RGB 数组先转为 OpenCV 所需的 BGR，再编码成 JPEG，因此 Windows 解码后得到 RGB 图像。启用模型控制前应核对回退相机的实际画面与训练数据一致。
 
 bridge 默认每秒尝试发布 30 组观测（`observation_hz=30`）。每组有两张 `CompressedImage` 和一条 `JointState`；它们使用**同一个由 Linux ROS 时钟生成的 `header.stamp`**。当前代码在读取完观测后赋这个时间戳，并没有使用相机硬件曝光时间。因此，共用时间戳说明它们来自同一轮 bridge 读取，不能单凭它证明两台相机的曝光严格同步，也不能识别相机驱动内部缓存的旧帧。实际接收频率与图像延迟仍要实测。
 
@@ -67,7 +67,7 @@ bridge 有独立于相机发布回调的控制线程，默认以 `control_hz=30`
 ## 什么条件下两台电脑才真正连通
 
 1. 两端以太网互通，能相互 `ping`；ROS 2 使用相同 `ROS_DOMAIN_ID`、兼容的 DDS/RMW，并允许 Windows 防火墙中的 DDS 流量。Wi-Fi、VPN 或多网卡可能让 DDS 选错接口。
-2. Linux 已构建并启动 `so101_bridge`，且 follower、腕部相机、OAK-D 都可连接；**`enable_hardware=false` 只关闭目标位置写入，仍要求真实机械臂和相机在线**。没有机械臂时，先用独立的 ROS 2 测试 topic 检查双向网络，无法靠当前 bridge 完成完整观测链路测试。
+2. Linux 已构建并启动 `so101_bridge`。默认 `use_arm=true`；**`enable_hardware=false` 只关闭目标位置写入，仍要求真实机械臂和相机在线**。没有机械臂时可运行 `ros2 launch mlkdrg_control so101_bridge.launch.py use_arm:=false`：此模式不打开串口，发布两张图像和带 `simulated_no_arm` 标记的六关节模拟状态，只完整打印收到的动作块，不执行动作。它适合检查通讯和消息格式，模拟关节值不能证明真实控制有效。两种模式都需要两台相机在线；没有 OAK-D 时可使用上述视频回退。
 3. Windows 已安装与其 Python 匹配的 ROS 2，并能导入 `rclpy`、`sensor_msgs`、`trajectory_msgs`；微调 checkpoint、数据集元数据和任务文字都符合服务端要求；推理服务进程正在运行。
 4. 在 Windows 检查三个观测 topic 的实际接收频率，在 Linux 检查 `/so101/policy_trajectory` 的消息类型、关节名、15 个点及相对时间。先保持 `enable_hardware=false`，此时 bridge 会记录接收轨迹的首尾目标，但不会调用 `send_action()` 写目标。
 

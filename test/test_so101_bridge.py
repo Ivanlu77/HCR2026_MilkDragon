@@ -2,10 +2,14 @@
 
 import threading
 import time
+from types import SimpleNamespace
 
 from mlkdrg_control.so101_bridge import (
-    JOINT_NAMES, SO101Bridge, parse_trajectory, safe_targets,
+    JOINT_NAMES, parse_trajectory, safe_targets, select_camera_sources,
+    SO101Bridge,
 )
+
+import numpy as np
 
 import pytest
 
@@ -35,6 +39,137 @@ def test_parse_trajectory_accepts_windows_contract():
     assert len(parsed) == 15
     assert parsed[0] == (0.0, [0.0] * 6)
     assert parsed[1][0] == pytest.approx(1 / 30, abs=1e-9)
+
+
+def test_camera_sources_prefer_oak_and_wrist_link(tmp_path):
+    """A connected OAK-D and the stable wrist link beat video fallbacks."""
+    wrist = tmp_path / 'wrist'
+    wrist.touch()
+    head_fallback = tmp_path / 'video0'
+    head_fallback.touch()
+    wrist_fallback = tmp_path / 'video2'
+    wrist_fallback.touch()
+
+    head, selected_wrist = select_camera_sources(
+        True, str(wrist), str(head_fallback), str(wrist_fallback))
+
+    assert head is None
+    assert selected_wrist == wrist
+
+
+def test_camera_sources_fall_back_when_preferred_devices_are_absent(tmp_path):
+    """Missing OAK-D and wrist link use the two requested V4L devices."""
+    head_fallback = tmp_path / 'video0'
+    head_fallback.touch()
+    wrist_fallback = tmp_path / 'video2'
+    wrist_fallback.touch()
+
+    head, wrist = select_camera_sources(
+        False, str(tmp_path / 'missing'), str(head_fallback),
+        str(wrist_fallback))
+
+    assert head == head_fallback
+    assert wrist == wrist_fallback
+
+
+def test_camera_sources_reject_duplicate_or_missing_fallback(tmp_path):
+    """Two feeds cannot open the same device or a nonexistent fallback."""
+    video = tmp_path / 'video0'
+    video.touch()
+    alias = tmp_path / 'wrist'
+    alias.symlink_to(video)
+    with pytest.raises(ValueError, match='same camera'):
+        select_camera_sources(False, str(alias), str(video),
+                              str(tmp_path / 'video2'))
+    with pytest.raises(FileNotFoundError):
+        select_camera_sources(False, str(tmp_path / 'missing'),
+                              str(tmp_path / 'missing_head'), str(video))
+
+
+def test_no_arm_mode_displays_valid_chunks_without_queuing_motion():
+    """A received chunk is visible even when there is no follower bus."""
+    messages = []
+
+    class Bridge:
+        on_trajectory = SO101Bridge.on_trajectory
+
+        def get_logger(self):
+            return SimpleNamespace(info=messages.append)
+
+    bridge = Bridge()
+    bridge.use_arm = False
+    bridge.count = 15
+    bridge.control_hz = 30
+    bridge.lower = [-100] * 6
+    bridge.upper = [100] * 6
+    bridge.estopped = False
+    bridge.robot = None
+
+    bridge.on_trajectory(trajectory())
+
+    assert len(messages) == 1
+    assert '15 points' in messages[0]
+    assert 'points=' in messages[0]
+    assert '[7.0, 7.0, 7.0, 7.0, 7.0, 7.0]' in messages[0]
+    assert not hasattr(bridge, 'chunk')
+
+
+def test_no_arm_mode_displays_unexpected_chunks_without_motor_validation():
+    """Observer mode still shows a chunk with the wrong point count."""
+    messages = []
+
+    class Bridge:
+        on_trajectory = SO101Bridge.on_trajectory
+
+        def get_logger(self):
+            return SimpleNamespace(info=messages.append)
+
+    bridge = Bridge()
+    bridge.use_arm = False
+    bridge.robot = None
+    message = trajectory(count=1)
+
+    bridge.on_trajectory(message)
+
+    assert len(messages) == 1
+    assert 'received 1 points' in messages[0]
+    assert '[0.0, 0.0, 0.0, 0.0, 0.0, 0.0]' in messages[0]
+
+
+def test_no_arm_observation_publishes_images_and_marked_mock_state():
+    """Camera-only mode supplies an unmistakably simulated input to Windows."""
+    image = np.zeros((480, 640, 3), dtype=np.uint8)
+    head_messages = []
+    wrist_messages = []
+    state_messages = []
+
+    class Bridge:
+        publish_observation = SO101Bridge.publish_observation
+        _image = SO101Bridge._image
+
+        def get_clock(self):
+            return SimpleNamespace(now=lambda: SimpleNamespace(
+                to_msg=lambda: SimpleNamespace(sec=1, nanosec=2)))
+
+    bridge = Bridge()
+    bridge.use_arm = False
+    bridge.worker_error = None
+    bridge.head_camera = SimpleNamespace(read_latest=lambda: image)
+    bridge.wrist_camera = SimpleNamespace(read_latest=lambda: image)
+    bridge.head_pub = SimpleNamespace(publish=head_messages.append)
+    bridge.wrist_pub = SimpleNamespace(publish=wrist_messages.append)
+    bridge.state_pub = SimpleNamespace(publish=state_messages.append)
+    bridge.mock_joint_positions = [0.0] * 6
+    bridge.quality = 90
+
+    bridge.publish_observation()
+
+    assert len(head_messages) == len(wrist_messages) == 1
+    assert head_messages[0].format == wrist_messages[0].format == 'jpeg'
+    assert len(state_messages) == 1
+    assert state_messages[0].header.frame_id == 'simulated_no_arm'
+    assert list(state_messages[0].position) == [0.0] * 6
+    assert list(state_messages[0].name) == list(JOINT_NAMES)
 
 
 @pytest.mark.parametrize('change', [
@@ -99,6 +234,7 @@ def test_received_chunk_replaces_tail_and_estop_latches():
     bridge.lower = [-100] * 6
     bridge.upper = [100] * 6
     bridge.enabled = False
+    bridge.use_arm = True
     bridge.estopped = False
     bridge.chunk = [(0.0, [99.0] * 6)]
     bridge.next_index = 1

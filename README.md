@@ -595,6 +595,10 @@ publishes two JPEG images and six **LeRobot calibrated `.pos` values** to ROS 2.
 The Pi0.5 program on the `Local_Inference_Windows` branch subscribes to
 those observations and publishes timed target chunks. This is ROS 2 DDS traffic
 over Ethernet; there is no separate TCP server address in the bridge.
+The `so101_bridge.launch.py` launch file uses the arm by default with motor
+writes disabled. Set `use_arm:=false` to use both cameras and a marked simulated
+joint state without opening an arm. In that mode received trajectories are
+printed to the launch terminal and never executed.
 
 | Direction | Topic | ROS type |
 | --- | --- | --- |
@@ -636,7 +640,7 @@ Set the **same** `ROS_DOMAIN_ID` on both computers. On Windows, in a
 PowerShell with ROS 2 loaded, start the receiver first:
 
 ~~~powershell
-$env:ROS_DOMAIN_ID = '42'
+$env:ROS_DOMAIN_ID = '10'
 ros2 topic echo /so101/link_test std_msgs/msg/String
 ~~~
 
@@ -644,13 +648,13 @@ Then on Linux, from this repository's root:
 
 ~~~bash
 source /opt/ros/jazzy/setup.bash
-export ROS_DOMAIN_ID=42
+source ./set_ros_domain_10.bash
 python3 scripts/ros2_link_test.py publish --label linux
 ~~~
 
 Leave the Linux publisher running while checking from another terminal.
 Without `--count`, it publishes once per second until Ctrl+C. On the same
-Linux computer, source ROS 2 and set `ROS_DOMAIN_ID=42` in **each** terminal;
+Linux computer, source ROS 2 and set `ROS_DOMAIN_ID=10` in **each** terminal;
 `ros2 topic list` should show `/so101/link_test` while the publisher is
 alive. Windows should display `so101-link-test` messages with increasing
 `seq` values. To check the reverse direction, start the Linux listener:
@@ -679,8 +683,13 @@ branch's `commands/record.sh` uses a different LeRobot revision (`d3793b7e`)
 from the older workspace instructions above; use the revision and calibration
 that produced the checkpoint when collecting data, and check the numeric
 joint values before enabling motion. The bridge defaults to that script's
-follower serial path, follower ID, and wrist camera path. Replace them for
-your robot. Only this bridge may open the follower serial port and cameras;
+follower serial path and follower ID. It first tries the wrist link
+`/dev/v4l/by-path/pci-0000:04:00.3-usb-0:2.2:1.0-video-index0` and falls back
+to `/dev/video2` if the link is absent. For the head it first tries an OAK-D
+through DepthAI and falls back to `/dev/video0` if no OAK-D is detected.
+Check the selected devices in the startup log; video indices may refer to
+different cameras after reconnecting USB devices. Only this bridge may open
+the follower serial port and cameras;
 stop `lerobot-record`, `lerobot-teleoperate`, `oakd_pointcloud`,
 `oakd_slam`, and other camera or arm processes first.
 
@@ -689,13 +698,34 @@ cd "$HOME/HCR_ws"
 source /opt/ros/jazzy/setup.bash
 colcon build --base-paths src --symlink-install --packages-select mlkdrg_control
 source install/setup.bash
-export ROS_DOMAIN_ID=42
+source src/HCR2026_MilkDragon/set_ros_domain_10.bash
 ros2 run --prefix "$HOME/HCR_ws/venv/bin/python" \
   mlkdrg_control so101_bridge --ros-args \
   -p port:=/dev/serial/by-id/usb-1a86_USB_Single_Serial_58CD176748-if00 \
   -p robot_id:=my_follower \
-  -p wrist_camera:=/dev/v4l/by-id/usb-EMEET_HD_Webcam_eMeet_C950_SN0001-video-index0
+  -p wrist_camera:=/dev/v4l/by-path/pci-0000:04:00.3-usb-0:2.2:1.0-video-index0
 ~~~
+
+For a camera and network test **without an arm**, run the launch file from the
+workspace after building. `use_arm:=false` does not open the serial bus or
+start the motor control loop. It publishes the two images and a `JointState`
+whose `header.frame_id` is `simulated_no_arm`. The six mock positions default
+to zero and can be changed with `mock_joint_positions`; they are test inputs,
+not measurements. Every incoming `/so101/policy_trajectory` is printed in
+full, even if it would fail motor safety checks.
+
+~~~bash
+cd "$HOME/HCR_ws"
+source /opt/ros/jazzy/setup.bash
+source install/setup.bash
+source src/HCR2026_MilkDragon/set_ros_domain_10.bash
+ros2 launch mlkdrg_control so101_bridge.launch.py use_arm:=false
+~~~
+
+The launch defaults to `use_arm:=true` and `enable_hardware:=false`. With
+`use_arm:=true`, the arm must be connected even though motor writes are
+disabled. Set `enable_hardware:=true` only after checking calibrated joint
+limits and model outputs. It is rejected when `use_arm:=false`.
 
 Motor commands are **disabled by default**. In this mode the bridge disables
 follower torque and reads calibrated positions, so support the arm before
@@ -731,7 +761,7 @@ model and unrelated 12- or 32-dimensional datasets. From that repository's
 root in PowerShell with ROS 2, `trajectory_msgs`, and LeRobot available:
 
 ~~~powershell
-$env:ROS_DOMAIN_ID = '42'
+$env:ROS_DOMAIN_ID = '10'
 python -m local_inference_windows.server `
   --checkpoint C:\models\so101\pi05_finetuned `
   --dataset-root C:\data\my_dataset `

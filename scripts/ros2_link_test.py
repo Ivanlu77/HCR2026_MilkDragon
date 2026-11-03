@@ -2,8 +2,8 @@
 """Publish or receive a small ROS 2 message to check DDS connectivity."""
 
 import argparse
-import socket
 from datetime import datetime, timezone
+import socket
 
 import rclpy
 from rclpy.node import Node
