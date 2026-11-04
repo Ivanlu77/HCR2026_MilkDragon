@@ -1,4 +1,4 @@
-"""Panels for the head pose preview.
+"""Panels for the gaze preview.
 
 With mirror=True every panel is flipped left-right like a selfie, so turning your head to your left moves things
 to the left on screen. The numbers served at /pose always stay in the unmirrored camera frame.
@@ -12,7 +12,9 @@ FONT = cv2.FONT_HERSHEY_SIMPLEX
 AXIS_COLORS = [(60, 60, 255), (60, 200, 60), (255, 150, 40)]  # BGR: X red, Y green, Z blue
 FACE_COLORS = [(0, 220, 255), (255, 100, 255), (120, 255, 120)]
 BG, GRID, MUTED = (24, 24, 24), (58, 58, 58), (150, 150, 150)
+GAZE = (255, 255, 255)
 PANEL_W, PANEL_H = 480, 300
+EYES_W, EYES_H = 640, 200
 
 
 def _text(img, text, org, color=MUTED, scale=0.42):
@@ -33,7 +35,7 @@ def _ray_end(origin, direction, length):
     return origin + direction * length
 
 
-def camera_view(bgr, faces, poses, K, dist, mirror):
+def camera_view(bgr, faces, poses, K, dist, mirror, gaze=None):
     img = bgr.copy()
     h, w = img.shape[:2]
     labels = []
@@ -52,6 +54,10 @@ def camera_view(bgr, faces, poses, K, dist, mirror):
         for k in range(3):
             cv2.arrowedLine(img, tuple(px[0]), tuple(px[k + 1]), AXIS_COLORS[k], 2, cv2.LINE_AA, tipLength=0.12)
             labels.append((px[k + 1], "XYZ"[k], AXIS_COLORS[k]))
+    if gaze is not None:
+        px = project([gaze.origin, _ray_end(gaze.origin, gaze.direction, 0.3)])
+        cv2.arrowedLine(img, tuple(px[0]), tuple(px[1]), GAZE, 2, cv2.LINE_AA, tipLength=0.12)
+        labels.append((px[1], "gaze", GAZE))
     if mirror:
         img = cv2.flip(img, 1)
     for (u, v), name, color in labels:
@@ -59,8 +65,9 @@ def camera_view(bgr, faces, poses, K, dist, mirror):
     return img
 
 
-def wall_view(poses, hits, trails, mirror, half_width=1.0):
-    """The vertical plane through the camera, seen by the person facing it; a dot marks where each head points."""
+def wall_view(poses, hits, trails, mirror, gaze_hit=None, gaze_trail=(), half_width=1.0):
+    """The vertical plane through the camera, seen by the person facing it. A ring marks where each head points
+    and, for the first face, a white dot where the eyes look."""
     w, h = PANEL_W, PANEL_H
     img = np.full((h, w, 3), BG, np.uint8)
     s, cx, cy = w / (2 * half_width), w // 2, h // 2
@@ -87,14 +94,21 @@ def wall_view(poses, hits, trails, mirror, half_width=1.0):
             pts = np.array([_clip(to_px(p), w, h)[0] for p in trail], np.int32)
             cv2.polylines(img, [pts], False, tuple(c // 2 for c in color), 1, cv2.LINE_AA)
         if hit is not None:
-            pt, outside = _clip(to_px(hit), w, h)
-            cv2.circle(img, pt, 8, color, 2 if outside else -1, cv2.LINE_AA)
+            pt, _ = _clip(to_px(hit), w, h)
+            cv2.circle(img, pt, 10, color, 2, cv2.LINE_AA)
         elif pose is not None:
-            _text(img, "not facing this plane", (10, 20 + 18 * i), color)
+            _text(img, "head not facing this plane", (10, 20 + 18 * i), color)
+
+    if len(gaze_trail) > 1:
+        pts = np.array([_clip(to_px(p), w, h)[0] for p in gaze_trail], np.int32)
+        cv2.polylines(img, [pts], False, (140, 140, 140), 1, cv2.LINE_AA)
+    if gaze_hit is not None:
+        pt, outside = _clip(to_px(gaze_hit), w, h)
+        cv2.circle(img, pt, 6, GAZE, 2 if outside else -1, cv2.LINE_AA)
     return img
 
 
-def top_view(poses, K, image_width, mirror, max_depth=2.0):
+def top_view(poses, K, image_width, mirror, gaze=None, max_depth=2.0):
     """Looking down from above: camera at the top, each head as a circle with its pointing direction."""
     w, h = PANEL_W, PANEL_H
     img = np.full((h, w, 3), BG, np.uint8)
@@ -122,6 +136,8 @@ def top_view(poses, K, image_width, mirror, max_depth=2.0):
         center = o - f * 0.09  # the origin is on the nose bridge; the middle of the head is ~9 cm behind it
         cv2.circle(img, to_px(center[0], center[2]), max(int(0.09 * s), 4), color, 1, cv2.LINE_AA)
         _ray(img, to_px, o, f, color)
+    if gaze is not None:
+        _ray(img, to_px, gaze.origin, gaze.direction, GAZE)
     return img
 
 
@@ -130,3 +146,38 @@ def _ray(img, to_px, o, f, color):
     length = 1.0 if f[2] >= 0 else min(o[2] / -f[2], 3.0)
     end = o + f * length
     cv2.arrowedLine(img, to_px(o[0], o[2]), to_px(end[0], end[2]), color, 2, cv2.LINE_AA, tipLength=0.04)
+
+
+def eyes_view(gray, overlay, mirror):
+    """The full-resolution eye crop: eye outline, MediaPipe's iris guess (yellow), the fitted iris (green) and
+    where the eyeball centre projects (red)."""
+    img = cv2.cvtColor(gray, cv2.COLOR_GRAY2BGR)
+    h, w = img.shape[:2]
+    s = max(1, int(round(w / 640)))  # line width that stays visible after the panel is scaled down
+    labels = []
+    for name, o in overlay.items():
+        cv2.polylines(img, [np.round(o["contour"]).astype(np.int32)], True, (110, 110, 110), s, cv2.LINE_AA)
+        gx, gy = np.round(o["guess"]).astype(int)
+        cv2.drawMarker(img, (gx, gy), (0, 220, 255), cv2.MARKER_CROSS, 12 * s, s, cv2.LINE_AA)
+        ex, ey = np.round(o["eyeball"]).astype(int)
+        cv2.circle(img, (ex, ey), 3 * s, (60, 60, 255), -1, cv2.LINE_AA)
+        if o["found"] is not None:
+            (cx, cy), r = o["found"][0], o["found"][1]
+            # Drawn at 1/16 px precision so subpixel motion stays visible.
+            c16 = (int(round(cx * 16)), int(round(cy * 16)))
+            cv2.circle(img, c16, int(round(r * 16)), (60, 220, 60), s, cv2.LINE_AA, 4)
+            cv2.circle(img, c16, 2 * s * 16, (60, 220, 60), -1, cv2.LINE_AA, 4)
+        labels.append((o["contour"][:, 0].mean(), o["contour"][:, 1].min(), "R" if name == "right" else "L"))
+    if mirror:
+        img = cv2.flip(img, 1)
+
+    scale = min(EYES_W / w, EYES_H / h)
+    small = cv2.resize(img, (max(1, int(w * scale)), max(1, int(h * scale))), interpolation=cv2.INTER_AREA)
+    panel = np.full((EYES_H, EYES_W, 3), BG, np.uint8)
+    oy, ox = (EYES_H - small.shape[0]) // 2, (EYES_W - small.shape[1]) // 2
+    panel[oy:oy + small.shape[0], ox:ox + small.shape[1]] = small
+    for x, y, text in labels:
+        x = w - 1 - x if mirror else x
+        _text(panel, text, (int(ox + x * scale) - 4, max(12, int(oy + y * scale) - 8)), (220, 220, 220), 0.5)
+    _text(panel, f"full-res crop {w}x{h}", (8, EYES_H - 8))
+    return panel
