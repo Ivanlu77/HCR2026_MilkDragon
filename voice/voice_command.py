@@ -1,10 +1,13 @@
-"""Wake word -> record one spoken command -> English speech-to-text -> LLM plan (command_parser.py).
+"""Wake word -> answer and turn to the speaker -> record one spoken command -> English speech-to-text -> LLM plan.
 
 Run voice/download_models.py once first, then:
-    python voice/voice_command.py --speaker default
+    python voice/voice_command.py --speaker default                       # local mic, no direction, no turn
+    python voice/voice_command.py --audio-source xvf                      # mic and direction from sound_localization/server.py
 """
 import argparse
+import json
 import queue
+import sys
 import time
 import wave
 from datetime import datetime
@@ -15,8 +18,10 @@ import sounddevice as sd
 from openwakeword.model import Model
 
 import command_parser
+from wake_response import SimulatedTurn, WakeResponse, build_wake_event
 from wake_test import (BLOCK_SIZE, DEVICE_HINT, MODEL_PATHS, MUTE_TAIL, SAMPLE_RATE, SOUND_DIR, THRESHOLD,
                        VOICE_DIR, find_device, load_wav, make_beep, output_rate)
+from xvf_client import DirectionHistory, XvfClient, check_health
 
 ASR_DIR = VOICE_DIR / "models" / "sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8"
 VAD_MODEL = VOICE_DIR / "models" / "silero_vad.onnx"
@@ -24,6 +29,7 @@ RECORDINGS_DIR = VOICE_DIR / "recordings"
 END_SILENCE = 0.8     # seconds of silence that ends a command
 NO_SPEECH_TIMEOUT = 5.0
 MAX_COMMAND = 10.0
+CUE_TAIL = 0.1        # seconds to stay deaf after the "speak now" beep; short so the first word isn't cut off
 
 
 def make_recognizer():
@@ -81,8 +87,16 @@ def main():
     parser.add_argument("--no-save", action="store_true", help="don't keep recordings in voice/recordings/")
     parser.add_argument("--no-llm", action="store_true", help="only transcribe, don't turn the command into a plan")
     parser.add_argument("--llm", choices=command_parser.PROVIDERS, default="gemini")
+    parser.add_argument("--audio-source", choices=["local", "xvf"], default="local",
+                        help="xvf: audio and direction from sound_localization/server.py (--mic is then ignored)")
+    parser.add_argument("--xvf-url", default="http://127.0.0.1:8765")
+    parser.add_argument("--doa-sign", type=int, choices=[1, -1], default=1,
+                        help="-1 if the mounted mic array's angle runs clockwise")
+    parser.add_argument("--min-doa-confidence", type=float, default=0.5, help="below this the robot doesn't turn")
+    parser.add_argument("--turn-speed", type=float, default=60.0, help="deg/s of the simulated turn")
     args = parser.parse_args()
     command_parser.provider = args.llm
+    use_xvf = args.audio_source == "xvf"
 
     def resolve(arg, kind):
         if arg == "default":
@@ -91,11 +105,20 @@ def main():
             return int(arg)
         return find_device(arg or DEVICE_HINT, kind)
 
-    mic = resolve(args.mic, "input")
     speaker = resolve(args.speaker, "output")
     rate = output_rate(speaker, SAMPLE_RATE)
-    mic_info = sd.query_devices(mic if mic is not None else sd.default.device[0])
-    print(f"Mic:     {mic_info['name']}")
+    if use_xvf:
+        try:
+            status = check_health(args.xvf_url)
+        except RuntimeError as e:
+            sys.exit(str(e))
+        print(f"Mic:     {args.xvf_url} ({status})")
+        if status != "ok":
+            print("         No direction telemetry right now: the robot won't turn until it comes back.")
+    else:
+        mic = resolve(args.mic, "input")
+        mic_info = sd.query_devices(mic if mic is not None else sd.default.device[0])
+        print(f"Mic:     {mic_info['name']}")
     print(f"Speaker: {sd.query_devices(speaker if speaker is not None else sd.default.device[1])['name']} @ {rate} Hz")
 
     t = time.time()
@@ -113,20 +136,35 @@ def main():
     def on_audio(indata, frames, time_info, status):
         blocks.put(indata[:, 0].copy())
 
+    directions = DirectionHistory(sign=args.doa_sign) if use_xvf else None
+    turner = SimulatedTurn(args.turn_speed)  # replace with the real base controller when it's connected
+    if use_xvf:
+        audio = XvfClient(args.xvf_url, blocks, BLOCK_SIZE, directions)
+    else:
+        audio = sd.InputStream(samplerate=SAMPLE_RATE, channels=min(2, mic_info["max_input_channels"]), dtype="int16",
+                               device=mic, blocksize=BLOCK_SIZE, callback=on_audio)
+
     print(f"\nSay a wake word ({', '.join(wake_model.models)}). Press Ctrl+C to stop.")
-    mode = "wake"         # wake -> (wake sound) -> command -> wake
-    muted_until = 0.0
+    mode = "wake"         # wake -> respond (answer + turn) -> (beep) -> command -> wake
+    response = None
     try:
-        with sd.InputStream(samplerate=SAMPLE_RATE, channels=min(2, mic_info["max_input_channels"]), dtype="int16",
-                            device=mic, blocksize=BLOCK_SIZE, callback=on_audio):
+        with audio:
             while True:
                 block = blocks.get()
                 now = time.monotonic()
-                # Ignore the mic while a wake sound plays so it can't trigger itself or end up in the command.
-                if now < muted_until:
-                    continue
-                if muted_until:
-                    muted_until = 0.0
+                if directions:
+                    directions.set_listening(mode == "wake")  # don't turn towards our own voice
+                # Ignore the mic during the answer, the turn and the beep so none of them can trigger the wake word
+                # or end up in the command. The beep tells the user the robot has finished and is listening.
+                if response is not None:
+                    if not response.done(now):
+                        continue
+                    response = None
+                    if mode == "respond":
+                        sd.play(beep, rate, device=speaker)
+                        response = WakeResponse(time.monotonic() + len(beep) / rate + CUE_TAIL)
+                        mode = "command"
+                        continue
                     if mode == "command":
                         vad.reset()
                         command_start = now
@@ -138,9 +176,17 @@ def main():
                     name, score = max(scores.items(), key=lambda kv: kv[1])
                     if score >= args.threshold:
                         print(f"\nWake word: {name} (score {score:.3f})")
+                        direction = directions.estimate(now) if directions else None
+                        frame_id = directions.frame_id if directions else ""
+                        print(f"  wake event: {json.dumps(build_wake_event(name, direction, frame_id))}")
+                        turn_to = direction.yaw_rad if direction and direction.confidence >= args.min_doa_confidence else None
+                        if use_xvf and turn_to is None:
+                            print("  [turn] skipped: no reliable direction")
                         sd.play(sounds[name], rate, device=speaker)
-                        muted_until = now + len(sounds[name]) / rate + MUTE_TAIL
-                        mode = "command"
+                        # sd.play can take ~0.5 s to open the device, so time the answer from when it returns.
+                        ack_end = time.monotonic() + len(sounds[name]) / rate + MUTE_TAIL
+                        response = WakeResponse(ack_end, turner, turn_to)
+                        mode = "respond"
                     continue
 
                 samples = block.astype(np.float32) / 32768

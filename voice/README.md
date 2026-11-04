@@ -56,7 +56,7 @@ Run from the repo root (`HCR2026_MilkDragon/`):
 python voice/voice_command.py --speaker default
 ```
 
-Say "Hi Milk Dragon", wait for "我是奶龙" to finish (the mic is ignored while it plays), then say the command.
+Say "Hi Milk Dragon", wait for "我是奶龙" and then the beep (the mic is ignored until the beep ends), then say the command.
 Ctrl+C to stop.
 
 | Option | Default | Meaning |
@@ -67,6 +67,37 @@ Ctrl+C to stop.
 | `--llm` | gemini | `gemini` / `deepseek` / `openai` |
 | `--no-llm` | off | Only transcribe, don't call the LLM. |
 | `--no-save` | off | Don't keep recordings in `voice/recordings/` (git-ignored). |
+
+### With sound direction (Linux)
+
+`sound_localization/server.py` owns the microphone, so voice reads audio and direction from it over HTTP instead of
+opening the mic itself. Start the server first (setup in `sound_localization/README.md`), then:
+
+```
+python3 sound_localization/server.py
+python3 voice/voice_command.py --audio-source xvf
+```
+
+Order of events: wake word heard while audio and direction are being received → the answer plays and the turn starts
+at the same time → a beep plays once both have finished → the command is recorded from the end of the beep. The mic
+is ignored until then, so anything said before the beep is lost, and direction readings are dropped until the robot
+is listening for a wake word again.
+
+The base is not connected yet: `SimulatedTurn` in `wake_response.py` only prints and waits as long as the turn would
+take (`--turn-speed`). Replace it with an object that has the same `turn(yaw_rad)` method, which returns when the
+turn has ended. `yaw_rad` is relative to the robot's current heading, in (-pi, pi].
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--audio-source` | `local` | `xvf` = audio and direction from the server. `local` = local mic, no direction, no turn. |
+| `--xvf-url` | `http://127.0.0.1:8765` | Where the server is. |
+| `--doa-sign` | `1` | `-1` if a speaker on the robot's left gives a negative yaw. Check on the mounted array before connecting a motor. |
+| `--min-doa-confidence` | `0.5` | Below this the robot answers without turning. Not yet tuned on hardware. |
+| `--turn-speed` | `60` | Deg/s of the simulated turn. |
+
+Each wake prints an `interaction.wake` event (fields as in the interface spec). `doa_confidence` is how much the
+direction readings from the last 1.5 s agree, scaled down when there are fewer than 3. It is a heuristic, not a
+probability. Run `python -m unittest discover -s tests` from `voice/` to test this without hardware.
 
 Device list: `python -m sounddevice`. On Windows the first run asks for microphone permission — allow it, or the
 mic records silence (Settings → Privacy & security → Microphone).
@@ -138,9 +169,8 @@ To add or change actions, edit `ACTIONS`, `Step`, `PLAN_SCHEMA` and the action l
       Navigation (`go_to_table`) and vision + arm (`pick_up`) are needed behind it.
 - [ ] **Chatbot.** Non-task speech currently returns `understood=False`. Plan: answer it conversationally and speak
       the reply (and the plan's `reply`) with offline TTS (sherpa-onnx). Needs a persona / prompt.
-- [ ] **Sound source localisation (DOA)** — handled by someone else. The XVF3800 reports the direction of arrival
-      over USB (`DOA_VALUE`, see the Seeed wiki "reSpeaker XVF3800 Control with Python"). Natural hook: read the
-      angle when the wake word fires and turn the base toward the speaker.
+- [ ] **Connect the base.** Replace `SimulatedTurn` and publish the printed wake event on the ROS topic once
+      `xlerobot_interfaces` exists.
 - [ ] **Switch the default LLM to DeepSeek** once there's a key (`--llm` default in both scripts + `provider` in
       `command_parser.py`).
 - [ ] Fix the object list when the hardware tasks are decided, and put it in `SYSTEM_PROMPT`.
