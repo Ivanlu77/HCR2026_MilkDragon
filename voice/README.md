@@ -135,6 +135,11 @@ Each command is saved to `voice/recordings/` — listen to it to tell a recordin
   "high demand" on the larger Flash models. A proxy helps from mainland China.
 - **ASR is English only.** Chinese commands come out empty.
 - **Two sentences with a short pause** can end up in one recording (silence threshold 0.8 s, `END_SILENCE`).
+- **`--audio-source xvf` has not been run with real audio on Linux.** It was tested on Linux with simulated hardware,
+  and with the real reSpeaker on Windows through a temporary bridge to the server's denoiser, tracker and HTTP code.
+  WSL is not a usable test bench: USB audio through `usbipd` arrives at half speed, even with plain `arecord`.
+- **"Stop" was once heard as "Yeah."** in a noisy lab, so it didn't trigger the instant stop. Cause not confirmed. Keep
+  a physical emergency stop once the base can move.
 
 ## Plan format (interface for other modules)
 
@@ -170,7 +175,16 @@ To add or change actions, edit `ACTIONS`, `Step`, `PLAN_SCHEMA` and the action l
 - [ ] **Chatbot.** Non-task speech currently returns `understood=False`. Plan: answer it conversationally and speak
       the reply (and the plan's `reply`) with offline TTS (sherpa-onnx). Needs a persona / prompt.
 - [ ] **Connect the base.** Replace `SimulatedTurn` and publish the printed wake event on the ROS topic once
-      `xlerobot_interfaces` exists.
+      `xlerobot_interfaces` exists. Not started and no owner yet. Notes from reading the `ros2_inference` branch (not run):
+      - Suggested shape: `SimulatedTurn` → action client → an `orient_to_user` node → `/cmd_vel` → `omni_drive`. The
+        interface spec (section 2.6, `OrientToUser.action`) says the voice module doesn't publish `/cmd_vel` itself.
+      - `omni_drive` stops after 0.5 s without a command, and `enable_hardware` defaults to false, so a dry run can
+        check `/wheel_speeds` without moving anything.
+      - Speed: raw 2500 (launch default cap) is about 88 deg/s. The node's own default of raw 100 is only 3.5 deg/s.
+      - Yaw feedback: wheels have no odometry. Options are `/oak/imu/data_filtered` and RTAB-Map's `/odom`.
+      - No `twist_mux` yet, so keyboard teleop and a turn would fight over `/cmd_vel`.
+      - The `ros2` branches have unrelated git history to this one, so check them out separately.
+      - On the robot: calibrate the mic's front (`POST /api/orientation`) and check left/right (`--doa-sign`).
 - [ ] **Switch the default LLM to DeepSeek** once there's a key (`--llm` default in both scripts + `provider` in
       `command_parser.py`).
 - [ ] Fix the object list when the hardware tasks are decided, and put it in `SYSTEM_PROMPT`.
