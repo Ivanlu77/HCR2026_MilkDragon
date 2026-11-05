@@ -82,10 +82,10 @@ def generate_launch_description():
         DeclareLaunchArgument('trajectory_timeout_s', default_value='0.6'),
         DeclareLaunchArgument(
             'joint_min',
-            default_value='[-180.0,-180.0,-180.0,-180.0,-180.0,0.0]'),
+            default_value='[0.0]'),
         DeclareLaunchArgument(
             'joint_max',
-            default_value='[180.0,180.0,180.0,180.0,180.0,100.0]'),
+            default_value='[0.0]'),
         DeclareLaunchArgument('max_step', default_value='2.0'),
         DeclareLaunchArgument('max_speed', default_value='60.0'),
         bridge,

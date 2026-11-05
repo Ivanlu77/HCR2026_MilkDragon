@@ -1,9 +1,12 @@
 """Validate Pi0.5 trajectory messages and timed playback."""
 
+import json
 import threading
 import time
 from types import SimpleNamespace
 
+from lerobot.robots.so_follower import SO101Follower, SO101FollowerConfig
+import mlkdrg_control.so101_bridge as so101_bridge
 from mlkdrg_control.so101_bridge import (
     JOINT_NAMES, parse_trajectory, safe_targets, select_camera_sources,
     SO101Bridge,
@@ -16,6 +19,55 @@ import pytest
 from std_msgs.msg import Bool
 
 from trajectory_msgs.msg import JointTrajectory, JointTrajectoryPoint
+
+
+@pytest.fixture
+def calibrated_follower(tmp_path):
+    """Load a follower calibration without connecting to servos."""
+    ranges = [(1000, 3000), (500, 3500), (0, 4095),
+              (100, 2100), (750, 3250), (700, 2300)]
+    calibration = {
+        name.removesuffix('.pos'): {
+            'id': index, 'drive_mode': 0, 'homing_offset': 0,
+            'range_min': low, 'range_max': high,
+        }
+        for index, (name, (low, high)) in enumerate(
+            zip(JOINT_NAMES, ranges), start=1)
+    }
+    (tmp_path / 'test.json').write_text(json.dumps(calibration))
+    return SO101Follower(SO101FollowerConfig(
+        port='/dev/null', id='test', calibration_dir=tmp_path))
+
+
+def test_automatic_joint_limits_follow_loaded_calibration(calibrated_follower):
+    """Omitted limits use calibrated degrees and normalized gripper units."""
+    lower, upper = so101_bridge.resolve_joint_limits(
+        calibrated_follower, [], [])
+
+    assert lower == pytest.approx([
+        -87.9120879, -131.8681319, -180.0, -87.9120879,
+        -109.8901099, 0.0])
+    assert upper == pytest.approx([
+        87.9120879, 131.8681319, 180.0, 87.9120879,
+        109.8901099, 100.0])
+
+
+def test_launch_sentinel_selects_calibration_limits(calibrated_follower):
+    """ROS requires nonempty array defaults; their sentinel still loads calibration."""
+    lower, upper = so101_bridge.resolve_joint_limits(
+        calibrated_follower, [0.0], [0.0])
+
+    assert lower[0] == pytest.approx(-87.9120879)
+    assert upper[-1] == 100.0
+
+
+def test_explicit_joint_limits_override_calibration(calibrated_follower):
+    """Narrower operator limits remain usable when both arrays are supplied."""
+    lower = [-50.0] * 5 + [10.0]
+    upper = [50.0] * 5 + [90.0]
+
+    assert so101_bridge.resolve_joint_limits(
+        calibrated_follower, lower, upper) == (lower, upper)
 
 
 def trajectory(count=15, hz=30):

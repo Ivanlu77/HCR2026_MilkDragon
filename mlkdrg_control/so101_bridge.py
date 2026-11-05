@@ -28,6 +28,35 @@ JOINT_NAMES = (
 )
 
 
+def resolve_joint_limits(robot, lower, upper):
+    """Use the follower's saved calibration unless both limits are supplied."""
+    if (lower or upper) and (lower, upper) != ([0.0], [0.0]):
+        return lower, upper
+
+    from lerobot.motors import MotorNormMode
+
+    if not robot.calibration:
+        raise ValueError('follower calibration has no joint limits')
+    lower, upper = [], []
+    for joint in JOINT_NAMES:
+        name = joint.removesuffix('.pos')
+        motor = robot.bus.motors[name]
+        calibration = robot.calibration[name]
+        if calibration.range_min >= calibration.range_max:
+            raise ValueError(f'invalid calibration range for {name}')
+        if motor.norm_mode is MotorNormMode.DEGREES:
+            half_range = (calibration.range_max - calibration.range_min) * 180 / (
+                robot.bus.resolution(motor.model) - 1)
+            low, high = -half_range, half_range
+        elif motor.norm_mode is MotorNormMode.RANGE_0_100:
+            low, high = 0.0, 100.0
+        else:
+            raise ValueError(f'unsupported normalization for {name}')
+        lower.append(low)
+        upper.append(high)
+    return lower, upper
+
+
 def select_camera_sources(oak_available, wrist_preferred,
                           head_fallback='/dev/video0',
                           wrist_fallback='/dev/video2'):
@@ -128,8 +157,8 @@ class SO101Bridge(Node):
         self.declare_parameter('jpeg_quality', 90)
         self.declare_parameter('max_step', 2.0)
         self.declare_parameter('max_speed', 60.0)
-        self.declare_parameter('joint_min', [-180.0] * 5 + [0.0])
-        self.declare_parameter('joint_max', [180.0] * 5 + [100.0])
+        self.declare_parameter('joint_min', [0.0])
+        self.declare_parameter('joint_max', [0.0])
         self.declare_parameter('enable_hardware', False)
 
         def param(name):
@@ -173,10 +202,13 @@ class SO101Bridge(Node):
         if (not math.isfinite(self.max_step) or self.max_step <= 0 or
                 not math.isfinite(self.max_speed) or self.max_speed <= 0):
             raise ValueError('max_step and max_speed must be positive')
-        if (len(self.lower) != 6 or len(self.upper) != 6 or
-                any(not math.isfinite(low) or not math.isfinite(high) or
-                    low >= high for low, high in zip(self.lower, self.upper))):
-            raise ValueError('joint limits must be six finite min/max pairs')
+        if (self.lower or self.upper) and (
+                self.lower, self.upper) != ([0.0], [0.0]):
+            if (len(self.lower) != 6 or len(self.upper) != 6 or
+                    any(not math.isfinite(low) or not math.isfinite(high) or
+                        low >= high for low, high in
+                        zip(self.lower, self.upper))):
+                raise ValueError('joint limits must be six finite min/max pairs')
 
         self.state_lock = threading.Lock()
         self.hardware_lock = threading.Lock()
@@ -224,6 +256,10 @@ class SO101Bridge(Node):
                 self.robot = SO101Follower(config)
                 if not self.robot.calibration_fpath.is_file():
                     raise RuntimeError('Missing follower calibration file')
+                self.lower, self.upper = resolve_joint_limits(
+                    self.robot, self.lower, self.upper)
+                self.get_logger().info(
+                    f'Joint limits: min={self.lower}, max={self.upper}')
                 if self.enabled:
                     self.robot.connect(calibrate=False)
                     if not self.robot.is_calibrated:
