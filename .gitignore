@@ -7,3 +7,10 @@ __pycache__/
 webctl/users.json
 webctl/.secret
 *.log
+
+# odometry: run logs and Android build outputs (build.py recreates the debug keystore)
+odometry/logs/
+odometry/phone_imu_app/build/
+*.apk
+*.apk.idsig
+*.keystore
