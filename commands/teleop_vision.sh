@@ -93,10 +93,10 @@ fi
 lerobot-teleoperate \
   --robot.type=so101_follower \
   --robot.port=/dev/serial/by-id/usb-1a86_USB_Single_Serial_58CD176748-if00 \
-  --robot.id=my_follower \
+  --robot.id=follower_arm_right \
   --teleop.type=so101_leader \
   --teleop.port=/dev/serial/by-id/usb-1a86_USB_Single_Serial_5A46084459-if00 \
-  --teleop.id=my_leader \
+  --teleop.id=leader_arm_right \
   --robot.cameras="{wrist: {type: opencv, index_or_path: $WRIST_SOURCE, width: 640, height: 480, fps: 30}, head: {type: zmq, server_address: '127.0.0.1', port: $OAK_PORT, camera_name: head, width: 640, height: 480, fps: 30}}" \
   --fps=30 \
   --display_data=true \

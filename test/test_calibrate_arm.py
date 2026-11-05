@@ -31,13 +31,12 @@ class CalibrateArmTest(unittest.TestCase):
                 pass
 
         with tempfile.TemporaryDirectory() as temp_dir:
-            for role in ("so101-follower", "so101-leader"):
+            for role in ("follower-left", "follower-right", "leader-left", "leader-right"):
                 with self.subTest(role=role):
                     arm = build_arm(
                         role,
                         follower_id="test_six_follower",
                         leader_id="test_six_leader",
-                        so100_motor_ids=(1, 2, 3, 4, 5, 6, 7, 8),
                     )
                     arm.calibration = {}
                     arm.calibration_fpath = Path(temp_dir, f"{role}.json")
@@ -50,18 +49,17 @@ class CalibrateArmTest(unittest.TestCase):
         from commands.calibrate_arm import build_arm
 
         cases = (
-            ("so100-follower", "5AE6085963", "mixed_follower_so100_left_left", 8),
-            ("so100-leader", "58FA092587", "mixed_leader_so100_left_left", 8),
-            ("so101-follower", "58CD176748", "mixed_follower_so100_left_right", 6),
-            ("so101-leader", "5A46084459", "mixed_leader_so100_left_right", 6),
+            ("follower-left", "5AE6085963", "follower_arm_left", 6),
+            ("leader-left", "58FA092587", "leader_arm_left", 6),
+            ("follower-right", "58CD176748", "follower_arm_right", 6),
+            ("leader-right", "5A46084459", "leader_arm_right", 6),
         )
         for role, serial, calibration_id, count in cases:
             with self.subTest(role=role):
                 arm = build_arm(
                     role,
-                    follower_id="mixed_follower_so100_left",
-                    leader_id="mixed_leader_so100_left",
-                    so100_motor_ids=(1, 2, 3, 4, 5, 6, 7, 8),
+                    follower_id="follower_arm",
+                    leader_id="leader_arm",
                 )
                 self.assertIn(serial, arm.bus.port)
                 self.assertEqual(arm.id, calibration_id)

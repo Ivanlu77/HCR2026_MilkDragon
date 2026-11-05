@@ -1,4 +1,4 @@
-"""Register the mixed SO robot and leader before starting LeRobot teleop."""
+"""Register the dual SO101 robot and leader before starting LeRobot teleop."""
 
 from commands import mixed_so  # noqa: F401
 from commands.mixed_entrypoint import run_with_cleanup

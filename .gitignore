@@ -13,3 +13,5 @@ webctl/.secret
 /XLeRobot/
 /outputs/
 /data/
+/models/
+/test/

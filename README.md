@@ -16,10 +16,10 @@ can change between boots, so identify a bus by its **stable serial number** unde
 | Bus   | Adapter serial     | Motor IDs | Model   | Typical voltage | Mode             |
 |-------|--------------------|-----------|---------|-----------------|------------------|
 | Base | `58CD176774` | 7, 8, 9 | STS3215 | ~12 V | velocity (wheel) |
-| SO-101 follower | `58CD176748` | 1–6 | STS3215 | ~12 V | position |
-| SO-101 leader | `5A46084459` | 1–6 | STS3215 | ~5 V | read-only during teleop |
-| SO-100 follower | `5AE6085963` | 1–8 | STS3215 | ~12 V | position |
-| SO-100 leader | `58FA092587` | 1–8 | STS3215 | ~5 V | read-only during teleop |
+| SO101 `follower_arm_right` | `58CD176748` | 1–6 | STS3215 | ~12 V | position |
+| SO101 `leader_arm_right` | `5A46084459` | 1–6 | STS3215 | ~5 V | read-only during teleop |
+| SO101 `follower_arm_left` | `5AE6085963` | 1–6 | STS3215 | ~12 V | position |
+| SO101 `leader_arm_left` | `58FA092587` | 1–6 | STS3215 | ~5 V | read-only during teleop |
 
 > STS3215 operating voltage is **6–12.6 V**. At ~5 V the servos will answer pings
 > and report position but **cannot drive the motor** (they brown out and drop off
@@ -69,12 +69,15 @@ WRIST_CAMERA=/dev/video2 ./commands/record.sh your_name/my_dataset
 
 ### Two-arm data collection
 
-The mixed-arm scripts pair the SO-101 leader/follower with the SO-100
-leader/follower. The SO-101 contributes six motor actions. The SO-100 hardware
-connected here answers on motor IDs 1–8, so the project-owned
-`commands/mixed_so.py` device type records all eight (ID 8 is treated as the
-gripper), for a combined 14-value action. Dataset keys use `left_` for SO-100
-and `right_` for SO-101; camera keys are `left_wrist`, `right_wrist`, and `head`.
+The dual-arm scripts pair two identical SO101 leader/follower sets. Each arm
+has five joints and one gripper, using motor IDs 1–6 (gripper ID 6), for a
+combined 12-value action. The original follower is `follower_arm_right` and
+the replacement is `follower_arm_left`; their leaders are `leader_arm_right`
+and `leader_arm_left`. Dataset keys use `left_` and `right_`; camera keys are
+`left_wrist`, `right_wrist`, and `head`. The project-owned
+`commands/mixed_so.py` retains its module and registered device type names
+for the existing launch scripts, with six-motor SO101 implementations on both sides.
+The left USB adapter paths are retained: verify them if adapters changed with the arm.
 
 ```bash
 ./commands/teleop_vision_dual.sh
@@ -86,35 +89,39 @@ its prompts, then run the next. These commands use the calibration IDs in the
 dual scripts:
 
 ```bash
-lerobot/.venv/bin/python -m commands.calibrate_arm so100-leader
-lerobot/.venv/bin/python -m commands.calibrate_arm so100-follower
-lerobot/.venv/bin/python -m commands.calibrate_arm so101-leader
-lerobot/.venv/bin/python -m commands.calibrate_arm so101-follower
+lerobot/.venv/bin/python -m commands.calibrate_arm follower-left
+lerobot/.venv/bin/python -m commands.calibrate_arm follower-right
+lerobot/.venv/bin/python -m commands.calibrate_arm leader-left
+lerobot/.venv/bin/python -m commands.calibrate_arm leader-right
 ```
 
 If an arm already has a calibration file and you want to recalibrate it, type
 `c` at LeRobot's prompt. The helper closes the selected motor bus when the
 calibration ends or is interrupted. Calibration asks you to sweep every motor:
-eight on SO-100 and six on SO-101, including `wrist_roll` on both arms. Move
+six on each SO101, including `wrist_roll` on both arms. Move
 `wrist_roll` through its full intended travel; it no longer receives the
 automatic full-encoder range during calibration.
 
 The dual recorder creates a new local dataset under `data/` or resumes one
 at the same path. It does not upload. Both wrist cameras report the same USB
 serial, so the scripts select them by USB port path: keep the USB cabling in
-the same ports, or set `SO101_WRIST_CAMERA` and `SO100_WRIST_CAMERA` to the
+the same ports, or set `RIGHT_WRIST_CAMERA` and `LEFT_WRIST_CAMERA` to the
 new camera paths. The OAK-D supplies `head` video. Run
 `DRY_RUN=1 ./commands/record_dual.sh your_name/two_arm_dataset` to inspect
-the LeRobot command without connecting to the arms or cameras. You can set
-`SO100_MOTOR_IDS` to an ordered eight-ID list (seven joints, then gripper) if
-the SO-100 motor IDs change. A saved calibration with different IDs is rejected;
-set new `MIXED_FOLLOWER_ID` and `MIXED_LEADER_ID` values to calibrate a new map.
-Calibration prompts may appear on first use because the corrected left/right
-layout uses new calibration IDs.
+the LeRobot command without connecting to the arms or cameras. Use a fresh
+dataset name for this 12-action layout; previous 14-action datasets are
+incompatible. The default dataset is now `jay/recording_dual_so101`.
+A saved calibration with different motor names or IDs is rejected. Calibrate
+the replacement arm before use; the new IDs also require calibration for the
+other arms. `FOLLOWER_ID` (default `follower_arm`) and `LEADER_ID` (default
+`leader_arm`) set the dual rig's calibration ID prefixes; use the same values
+for calibration, recording, teleoperation, and the GUI.
 
-The original `commands/record.sh` and `commands/teleop_vision.sh` remain the
-SO-101-only path. Their default wrist camera now uses the SO-101 USB port path
-to avoid selecting the SO-100 wrist camera through the duplicate EMEET serial.
+The original `commands/record.sh`, `commands/teleop.sh`, and
+`commands/teleop_vision.sh` use the right SO101 only, with calibration IDs
+`follower_arm_right` and `leader_arm_right`. `infer_so101.sh` also uses
+`follower_arm_right`. Their wrist camera uses the right USB port path to
+avoid selecting the left wrist camera through the duplicate EMEET serial.
 
 The motor test scripts below use an older LeRobot 0.4.x conda environment with
 `scservo_sdk` and `pyserial`. Activate it with `conda activate lerobot` when
@@ -147,6 +154,37 @@ delta and returns it, finally disabling all torque.
 python move_joints.py <PORT> <ID,ID,...> [DELTA]
 python move_joints.py /dev/ttyACM2 1,2,3,4,5 150
 ```
+
+### `motor_position_gui.py` — calibrated follower-arm position control
+
+Open the desktop GUI from a graphical session on the Jetson:
+
+```bash
+lerobot/.venv/bin/python motor_position_gui.py
+```
+
+Select `follower_arm_right` or `follower_arm_left` and a named motor, then click **Connect**.
+The GUI loads the arm's saved calibration from LeRobot's default calibration
+directory (`robots/so_follower/follower_arm_{left,right}.json` below
+`HF_LEROBOT_CALIBRATION`). If `FOLLOWER_ID` was set for calibration, set it
+to the same value before starting the GUI. A missing or mismatched calibration
+prevents connection. The serial port defaults to the bus's stable
+`/dev/serial/by-id/` path and can be edited before connecting.
+
+**Refresh** shows the present position and stored goal in calibrated degrees
+(and raw ticks), plus the operating mode and torque state. The gripper follows
+LeRobot's 0–100% convention instead of degrees. **Enable torque (verified)**
+first writes the present position as the goal and checks that the servo stored
+it. Set an angle or gripper percentage with the slider or number field and click
+**Move to target**. Targets must stay within the saved calibration range and
+within 500 raw ticks of the current position. Click **Disable torque** when
+finished; disconnecting or closing the window also disables torque if this GUI
+enabled it. The arm may become limp when torque is off.
+
+This GUI controls position-mode follower joints only. The base wheels use velocity
+commands and are not offered here. It uses the installed LeRobot 0.6.x
+`SerialMotorsBus`; the older move scripts above use a separate LeRobot 0.4.x
+environment.
 
 ## Leader arm (teleoperation) — from a Windows PC
 
