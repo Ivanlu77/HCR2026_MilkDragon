@@ -52,6 +52,8 @@ def generate_launch_description():
                 LaunchConfiguration('max_step'), value_type=float),
             'max_speed': ParameterValue(
                 LaunchConfiguration('max_speed'), value_type=float),
+            'max_gripper_torque': ParameterValue(
+                LaunchConfiguration('max_gripper_torque'), value_type=int),
         }],
         on_exit=[Shutdown(reason='SO-101 bridge exited')],
     )
@@ -88,5 +90,6 @@ def generate_launch_description():
             default_value='[0.0]'),
         DeclareLaunchArgument('max_step', default_value='2.0'),
         DeclareLaunchArgument('max_speed', default_value='60.0'),
+        DeclareLaunchArgument('max_gripper_torque', default_value='500'),
         bridge,
     ])

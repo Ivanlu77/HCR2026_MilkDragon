@@ -920,8 +920,17 @@ for the selected `robot_id` automatically:
 ros2 launch mlkdrg_control so101_bridge.launch.py \
   use_arm:=true enable_hardware:=true \
   trajectory_points:=25 control_hz:=30.0 trajectory_timeout_s:=1.0 \
-  max_step:=2.0 max_speed:=60.0
+  max_step:=2.0 max_speed:=60.0 max_gripper_torque:=300
 ~~~
+
+`max_gripper_torque` sets the SO-101 gripper servo's maximum output torque
+when the bridge connects with hardware enabled. It accepts an integer from
+`0` to `1000` in 0.1% units: `300` is approximately 30% of the servo's
+maximum, and the default `500` preserves the previous 50% setting. It changes
+only the gripper; the other five motors keep their existing torque settings.
+Restart the bridge after changing the launch argument. The gripper's separate
+current and overload protection settings are unchanged. `max_step` and
+`max_speed` limit position commands, not output torque.
 
 Pass both `joint_min` and `joint_max` only if you need a narrower operating
 range than the calibration file provides. The bridge still stops at startup

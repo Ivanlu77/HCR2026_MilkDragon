@@ -157,6 +157,7 @@ class SO101Bridge(Node):
         self.declare_parameter('jpeg_quality', 90)
         self.declare_parameter('max_step', 2.0)
         self.declare_parameter('max_speed', 60.0)
+        self.declare_parameter('max_gripper_torque', 500)
         self.declare_parameter('joint_min', [0.0])
         self.declare_parameter('joint_max', [0.0])
         self.declare_parameter('enable_hardware', False)
@@ -172,6 +173,7 @@ class SO101Bridge(Node):
         self.quality = int(param('jpeg_quality'))
         self.max_step = float(param('max_step'))
         self.max_speed = float(param('max_speed'))
+        self.max_gripper_torque = int(param('max_gripper_torque'))
         self.lower = [float(x) for x in param('joint_min')]
         self.upper = [float(x) for x in param('joint_max')]
         self.enabled = bool(param('enable_hardware'))
@@ -252,6 +254,7 @@ class SO101Bridge(Node):
                     id=str(param('robot_id')),
                     cameras={'wrist': wrist_config},
                     max_relative_target=self.max_step,
+                    max_gripper_torque=self.max_gripper_torque,
                 )
                 self.robot = SO101Follower(config)
                 if not self.robot.calibration_fpath.is_file():
