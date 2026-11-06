@@ -15,6 +15,9 @@ setup(
         ('share/' + package_name, ['package.xml']),
         (join('share', package_name, 'launch'), glob('launch/*.launch.py')),
         (join('share', package_name, 'config'), glob('config/*.yaml')),
+        (join('share', package_name, 'urdf'), glob('urdf/*.xacro')),
+        (join('share', package_name, 'config'), glob('config/*.rviz')),
+        (join('share', package_name, 'config'), glob('config/*.rules')),
         (join('share', package_name, 'scripts'),
             ['scripts/teleop_terminal.sh']),
     ],
@@ -35,7 +38,11 @@ setup(
             'oakd_pointcloud = mlkdrg_control.oakd_pointcloud:main',
             'oakd_imu_relay = mlkdrg_control.oakd_imu_relay:main',
             'so101_bridge = mlkdrg_control.so101_bridge:main',
-            'omni_drive = mlkdrg_control.omni_drive:main'
+            'omni_drive = mlkdrg_control.omni_drive:main',
+            'nav_goal = mlkdrg_control.nav_goal:main',
+            'mouse_odom = mlkdrg_control.mouse_odom:main',
+            'phone_compass = mlkdrg_control.phone_compass:main',
+            'mouse_distance_test = mlkdrg_control.mouse_distance_test:main',
         ],
     },
 )

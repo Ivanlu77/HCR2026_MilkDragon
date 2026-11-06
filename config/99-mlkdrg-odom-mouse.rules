@@ -1,0 +1,11 @@
+# Odometry mouse mounted under the MilkDragon chassis (HP 03F0:094A).
+#
+# - uaccess: the logged-in desktop user may read it (mouse_odom node).
+# - LIBINPUT_IGNORE_DEVICE: the desktop ignores it, so floor motion never
+#   moves the cursor. The mouse_odom node also grabs it exclusively.
+#
+# Install:
+#   sudo cp config/99-mlkdrg-odom-mouse.rules /etc/udev/rules.d/
+#   sudo udevadm control --reload-rules
+#   sudo udevadm trigger --subsystem-match=input --action=change
+SUBSYSTEM=="input", KERNEL=="event*", ATTRS{idVendor}=="03f0", ATTRS{idProduct}=="094a", MODE="0660", GROUP="plugdev", TAG+="uaccess", ENV{LIBINPUT_IGNORE_DEVICE}="1"

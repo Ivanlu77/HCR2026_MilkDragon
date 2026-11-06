@@ -18,6 +18,16 @@ rosbag2_*/
 *.db-wal
 *.db.back
 
+# Map exports (scripts/export_map.sh writes to ~/HCR_ws/maps/, but keep
+# copies made inside the repo out of git) and other recorded bags
+/maps/
+*.ply
+*.pcd
+*.las
+*_poses.txt
+*_bag/
+*.pid
+
 # Python build and test output
 __pycache__/
 *.py[cod]
@@ -51,3 +61,4 @@ htmlcov/
 *~
 .DS_Store
 Thumbs.db
+/HCR2026_MilkDragon/

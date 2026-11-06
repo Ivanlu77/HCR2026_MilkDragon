@@ -1,0 +1,232 @@
+"""
+Start the robot description, the omni drive, and the odometry EKF.
+
+This is the hardware half of the navigation stack and is included by
+both ``mapping.launch.py`` and ``navigation.launch.py``. It owns the
+``odom -> base_link`` transform through ``robot_localization``, so
+nothing else may publish it.
+
+The drive node runs under the workspace venv Python because the Feetech
+``scservo_sdk`` is installed there, not in the ROS system Python.
+"""
+
+import os
+from pathlib import Path
+import signal
+from typing import List
+from uuid import uuid4
+
+from ament_index_python.packages import (
+    get_package_prefix,
+    get_package_share_directory,
+)
+from launch import LaunchDescription
+from launch.actions import (
+    DeclareLaunchArgument,
+    OpaqueFunction,
+    RegisterEventHandler,
+)
+from launch.conditions import IfCondition
+from launch.event_handlers import OnShutdown
+from launch.substitutions import (
+    Command,
+    LaunchConfiguration,
+    PythonExpression,
+)
+from launch_ros.actions import Node
+from launch_ros.parameter_descriptions import ParameterValue
+
+
+def generate_launch_description():
+    """Declare arguments and start the base, description, and EKF."""
+    package_prefix = Path(get_package_prefix('mlkdrg_control'))
+    share = Path(get_package_share_directory('mlkdrg_control'))
+    # The workspace uses colcon's isolated install layout.
+    venv_python = package_prefix.parent.parent / 'venv' / 'bin' / 'python'
+    terminal_helper = share / 'scripts' / 'teleop_terminal.sh'
+    keyboard_pid_file = Path('/tmp') / f'mlkdrg_keyboard_{uuid4().hex}.pid'
+
+    def stop_keyboard(_context):
+        try:
+            pid = int(keyboard_pid_file.read_text())
+            command = Path(f'/proc/{pid}/cmdline').read_bytes()
+            if b'teleop_twist_keyboard' in command:
+                os.kill(pid, signal.SIGINT)
+        except (FileNotFoundError, PermissionError, ProcessLookupError,
+                ValueError):
+            pass
+        keyboard_pid_file.unlink(missing_ok=True)
+        return []
+
+    robot_description = ParameterValue(
+        Command([
+            'xacro ', str(share / 'urdf' / 'mlkdrg.urdf.xacro'),
+            ' base_height:=', LaunchConfiguration('base_height'),
+            ' base_radius:=', LaunchConfiguration('base_radius'),
+            ' wheel_radius:=', LaunchConfiguration('wheel_radius'),
+            ' mast_height:=', LaunchConfiguration('cam_pos_z'),
+        ]),
+        value_type=str,
+    )
+
+    state_publisher = Node(
+        package='robot_state_publisher',
+        executable='robot_state_publisher',
+        output='screen',
+        parameters=[{'robot_description': robot_description}],
+    )
+
+    drive = Node(
+        package='mlkdrg_control',
+        executable='omni_drive',
+        prefix=LaunchConfiguration('venv_python'),
+        output='screen',
+        parameters=[{
+            'enable_hardware': ParameterValue(
+                LaunchConfiguration('enable_hardware'), value_type=bool
+            ),
+            'port': LaunchConfiguration('port'),
+            'wheel_ids': ParameterValue(
+                LaunchConfiguration('wheel_ids'), value_type=List[int]
+            ),
+            'wheel_signs': ParameterValue(
+                LaunchConfiguration('wheel_signs'), value_type=List[int]
+            ),
+            'encoder_signs': ParameterValue(
+                LaunchConfiguration('encoder_signs'), value_type=List[int]
+            ),
+            'wheel_radius': ParameterValue(
+                LaunchConfiguration('wheel_radius'), value_type=float
+            ),
+            'base_radius': ParameterValue(
+                LaunchConfiguration('base_radius'), value_type=float
+            ),
+            'max_raw_speed': ParameterValue(
+                LaunchConfiguration('max_raw_speed'), value_type=int
+            ),
+            'control_rate_hz': ParameterValue(
+                LaunchConfiguration('control_rate_hz'), value_type=float
+            ),
+            'odom_source': LaunchConfiguration('odom_source'),
+            'odom_topic': '/wheel/odom',
+            # The EKF owns odom -> base_link; without it the drive does.
+            'publish_odom_tf': ParameterValue(
+                PythonExpression([
+                    'not ', "'", LaunchConfiguration('use_ekf'), "'",
+                    ".lower() in ('true', '1')",
+                ]),
+                value_type=bool,
+            ),
+        }],
+    )
+
+    # Fuses wheel odometry with the IMU and publishes odom -> base_link.
+    ekf = Node(
+        package='robot_localization',
+        executable='ekf_node',
+        name='ekf_filter_node',
+        condition=IfCondition(LaunchConfiguration('use_ekf')),
+        output='screen',
+        parameters=[str(share / 'config' / 'ekf.yaml')],
+        remappings=[('odometry/filtered', '/odometry/filtered')],
+    )
+
+    # Optical floor mouse: wheel-slip-free translation for the EKF.
+    mouse = Node(
+        package='mlkdrg_control',
+        executable='mouse_odom',
+        condition=IfCondition(LaunchConfiguration('use_mouse')),
+        output='screen',
+        parameters=[{'device': LaunchConfiguration('mouse_device')}],
+    )
+
+    # Phone compass over Wi-Fi: drift-free heading for the EKF.
+    compass = Node(
+        package='mlkdrg_control',
+        executable='phone_compass',
+        condition=IfCondition(LaunchConfiguration('use_compass')),
+        output='screen',
+        parameters=[{
+            'phone_ip': LaunchConfiguration('phone_ip'),
+            # Always use the compass, even when Android rates it low or the
+            # field looks disturbed: it is the turning reference.
+            'min_mag_accuracy': -1,
+            'field_range_ut': [0.0, 1000.0],
+            'yaw_stddev': 0.05,
+        }],
+    )
+
+    keyboard = Node(
+        package='teleop_twist_keyboard',
+        executable='teleop_twist_keyboard',
+        condition=IfCondition(LaunchConfiguration('teleop')),
+        prefix=(
+            f'gnome-terminal --wait -- {terminal_helper} '
+            f'{keyboard_pid_file}'
+        ),
+        output='screen',
+        parameters=[{
+            'speed': ParameterValue(
+                LaunchConfiguration('linear_speed'), value_type=float
+            ),
+            'turn': ParameterValue(
+                LaunchConfiguration('angular_speed'), value_type=float
+            ),
+        }],
+        remappings=[('cmd_vel', LaunchConfiguration('teleop_topic'))],
+    )
+
+    return LaunchDescription([
+        DeclareLaunchArgument('venv_python', default_value=str(venv_python)),
+        DeclareLaunchArgument('enable_hardware', default_value='false'),
+        DeclareLaunchArgument(
+            'port',
+            default_value=(
+                '/dev/serial/by-id/'
+                'usb-1a86_USB_Single_Serial_58CD176774-if00'
+            ),
+        ),
+        # The drive rejects [0, 0, 0] when enable_hardware is true, so the
+        # real servo IDs must always be supplied for a live run.
+        DeclareLaunchArgument('wheel_ids', default_value='[0, 0, 0]'),
+        DeclareLaunchArgument('wheel_signs', default_value='[1, 1, 1]'),
+        # 0 means "same direction as the drive sign for that wheel".
+        DeclareLaunchArgument('encoder_signs', default_value='[0, 0, 0]'),
+        # Tape-measured 2026-11-06: wheels read 1.346 m for 1.30 m.
+        DeclareLaunchArgument('wheel_radius', default_value='0.0483'),
+        # Measured by the base-odometry branch's spin calibration.
+        DeclareLaunchArgument('base_radius', default_value='0.12781'),
+        DeclareLaunchArgument('base_height', default_value='0.05'),
+        DeclareLaunchArgument('cam_pos_z', default_value='1.0'),
+        DeclareLaunchArgument('max_raw_speed', default_value='2500'),
+        DeclareLaunchArgument('control_rate_hz', default_value='50.0'),
+        DeclareLaunchArgument('odom_source', default_value='encoder'),
+        # false: skip robot_localization and let omni_drive publish
+        # odom -> base_link from the wheel encoders alone.
+        DeclareLaunchArgument('use_ekf', default_value='true'),
+        DeclareLaunchArgument('use_mouse', default_value='true'),
+        DeclareLaunchArgument(
+            'mouse_device',
+            default_value=(
+                '/dev/input/by-id/'
+                'usb-PixArt_HP_USB_Optical_Mouse-event-mouse'
+            ),
+        ),
+        DeclareLaunchArgument('use_compass', default_value='true'),
+        # Empty accepts compass packets from any sender.
+        DeclareLaunchArgument('phone_ip', default_value=''),
+        DeclareLaunchArgument('teleop', default_value='false'),
+        # navigation.launch.py sends the keyboard through twist_mux.
+        DeclareLaunchArgument('teleop_topic', default_value='/cmd_vel'),
+        DeclareLaunchArgument('linear_speed', default_value='0.15'),
+        DeclareLaunchArgument('angular_speed', default_value='0.8'),
+        RegisterEventHandler(OnShutdown(
+            on_shutdown=[OpaqueFunction(function=stop_keyboard)]
+        )),
+        state_publisher,
+        drive,
+        ekf,
+        mouse,
+        compass,
+        keyboard,
+    ])

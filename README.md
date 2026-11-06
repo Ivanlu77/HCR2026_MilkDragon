@@ -565,11 +565,22 @@ current camera view in the map frame once the transforms are connected.
 | `map -> base_link` exists but no place match is reported | Watch `/info` for a nonzero `proximity_detection_id` or `loop_closure_id`. Revisit a mapped view; the transform can initially use the last saved correction. |
 | The robot enters a new place and localization fails | Continue the map in mapping mode, survey that place, back up the database, then relaunch localization. |
 
-This setup uses camera visual odometry and IMU. The package does not yet
-publish measured wheel odometry, so fast turns, poor light, motion blur, or
-few visible features can still interrupt tracking. Madgwick runs without
-magnetometer data, so yaw is relative and may drift until visual map matches
-correct it.
+By default this launch uses camera visual odometry and the IMU, which is
+what the camera checks above assume. Fast turns, poor light, motion blur,
+or few visible features can interrupt tracking. Madgwick runs without
+magnetometer data, so yaw is relative and may drift until visual map
+matches correct it.
+
+For navigation, use `odom_source:=wheel` instead, which is what
+`mapping.launch.py` and `navigation.launch.py` pass. Odometry then comes
+from the wheel encoders fused with the IMU, and RTAB-Map only supplies
+`map -> odom`. See Section 11.
+
+This launch also constrains RTAB-Map to the floor plane
+(`Reg/Force3DoF`, `Optimizer/Slam2D`) and tunes its occupancy grid so the
+`/map` topic is usable as Nav2's static map. The grid height thresholds
+are derived from the `base_height` argument, which must match the real
+height of `base_link` above the floor.
 
 ### What was verified on the test robot
 
@@ -806,3 +817,294 @@ the next control tick. Restart the bridge to clear it. ROS commands and software
 timeouts are not a physical emergency stop; keep a hardware power cutoff
 available for supervised tests. If the arm could fall when torque is removed,
 support it before stopping the node.
+
+## 11. Navigate to a point in the map
+
+Sections 8 and 9 give the robot a map and a pose inside it. This section
+adds the rest: measured wheel odometry, an EKF that fuses it with the
+IMU, live obstacle detection, Nav2, and a command that sends the robot to
+a named point.
+
+### What is new
+
+| File | Job |
+| --- | --- |
+| `mlkdrg_control/omni_kinematics.py` | Shared three-wheel kinematics. The drive's inverse kinematics and the odometry's forward kinematics are the same matrix, so they cannot drift apart. Pose integration uses the closed-form SE(2) exponential, which is exact for a constant twist instead of accumulating a turn-rate error like a Euler step. |
+| `mlkdrg_control/omni_drive.py` | Now reads the three encoders with one sync-read per control cycle, integrates the measured body velocity, and publishes `nav_msgs/Odometry` on `/wheel/odom`. |
+| `config/ekf.yaml` | `robot_localization` EKF. Owns `odom -> base_link`. |
+| `urdf/mlkdrg.urdf.xacro` | Robot description: `base_link`, `base_footprint`, wheels, camera mast. |
+| `config/nav2.yaml` | Nav2 tuned for a holonomic base with a forward-only camera. |
+| `config/nav_mapping.rviz` | RViz layout: 2D and 3D map, camera, robot model, Nav2 plan and costmaps, goal tool. |
+| `config/waypoints.yaml` | Named goals in the `map` frame. |
+| `mlkdrg_control/nav_goal.py` | Sends one goal and waits for the result. |
+| `launch/base.launch.py` | Description + drive + EKF, optionally teleop. |
+| `launch/mapping.launch.py` | Base + SLAM in mapping mode + teleop. |
+| `launch/navigation.launch.py` | Base + SLAM localization + obstacles + Nav2 + RViz. |
+
+The frame tree and data flow:
+
+~~~text
+map ──> odom ──> base_link ──> base_footprint
+                     ├────────> oak ──> oak_rgb_camera_optical_frame
+                     └────────> wheels, camera mast
+
+RTAB-Map  ──> /map (OccupancyGrid) and map -> odom
+encoders  ──> /wheel/odom ─┬──> EKF ──> /odometry/filtered, odom -> base_link
+IMU       ─────────────────┘
+/oak/rgbd/points ──> obstacles_detection ──> /obstacles ──> Nav2 costmaps
+Nav2 ──> cmd_vel_nav ──> velocity_smoother ──> cmd_vel_smoothed
+     ──> collision_monitor ──> /cmd_vel ──> omni_drive
+~~~
+
+Exactly one node publishes each transform: `robot_state_publisher` the
+fixed links, the EKF `odom -> base_link`, RTAB-Map `map -> odom`, and the
+DepthAI driver the camera frames. Nav2 runs through
+`navigation_launch.py`, not `bringup_launch.py`, because AMCL and
+`map_server` would duplicate what RTAB-Map already provides.
+
+### Step 0: Fix the stale ROS packages first
+
+**This machine cannot run the EKF until its ROS packages are upgraded.**
+`ros-jazzy-diagnostic-updater` was updated to 4.2.7 without rebuilding
+the packages that link against it, so `robot_localization` and
+`twist_mux` abort at startup with:
+
+~~~text
+undefined symbol: _ZN18diagnostic_updater7UpdaterC1E...
+~~~
+
+Fixed rebuilds are already in the apt repository. Upgrade before going
+further:
+
+~~~bash
+sudo apt update
+sudo apt upgrade
+~~~
+
+Then confirm the EKF actually starts:
+
+~~~bash
+source /opt/ros/jazzy/setup.bash
+ros2 run robot_localization ekf_node --ros-args \
+  --params-file "$HOME/HCR_ws/install/mlkdrg_control/share/mlkdrg_control/config/ekf.yaml"
+~~~
+
+It should stay running instead of exiting with code 127. Press Ctrl+C.
+
+### Step 1: Build
+
+~~~bash
+if declare -F deactivate >/dev/null; then deactivate; fi
+cd "$HOME/HCR_ws"
+source /opt/ros/jazzy/setup.bash
+rosdep install --from-paths src --ignore-src --rosdistro jazzy -y
+colcon build --base-paths src --symlink-install --packages-select mlkdrg_control
+source install/setup.bash
+~~~
+
+### Step 2: Measure the robot
+
+The defaults are inherited from LeKiwi, not from this chassis. Every
+number below changes how far the robot thinks it has travelled, so
+measure them before trusting any of it:
+
+| Value | Default | What it is |
+| --- | --- | --- |
+| `wheel_radius` | 0.05 | Wheel radius in metres, loaded. |
+| `base_radius` | 0.125 | Centre of the base to each wheel contact. |
+| `base_height` | 0.05 | Height of `base_link` above the floor. |
+| `robot_radius` | 0.25 | In `config/nav2.yaml`. Must cover the widest part of the chassis, including the arm. |
+| `wheel_ids` | `[7, 8, 9]` | Servo IDs, left, back, right. |
+
+With `wheel_radius 0.05` and `max_raw_speed 2500` the drive tops out
+near **0.22 m/s** forward. The Nav2 velocity limits are set below that on
+purpose. If you raise them, the inverse kinematics silently scales all
+three wheels down and the robot moves slower than Nav2 believes.
+
+### Step 3: Check the drive and odometry on blocks
+
+Put the robot on blocks so the wheels spin free. Start the base with
+teleop and motor writes enabled:
+
+~~~bash
+ros2 launch mlkdrg_control base.launch.py \
+  enable_hardware:=true 'wheel_ids:=[7,8,9]' teleop:=true
+~~~
+
+In another sourced terminal:
+
+~~~bash
+ros2 topic echo /wheel/odom --field twist.twist
+ros2 run tf2_ros tf2_echo odom base_link
+~~~
+
+Press `i` to drive forward. Each wheel must turn the direction that moves
+the robot forward; flip any that do not with `wheel_signs`. Then check
+the sign of the **measurement**: driving forward must make
+`twist.twist.linear.x` positive, not negative. If a wheel reads
+backwards, flip its entry in `encoder_signs`, which defaults to following
+`wheel_signs`:
+
+~~~bash
+ros2 launch mlkdrg_control base.launch.py \
+  enable_hardware:=true 'wheel_ids:=[7,8,9]' \
+  'wheel_signs:=[1,-1,1]' 'encoder_signs:=[1,-1,1]' teleop:=true
+~~~
+
+Now put the robot on the floor and calibrate against a tape measure.
+Drive straight for a marked 1.0 m and compare `tf2_echo odom base_link`;
+if odometry reads 1.08 m over a true 1.00 m, scale `wheel_radius` by
+1.00/1.08. Then spin exactly one full turn and check the yaw returns to
+its starting value; a consistent error there is `base_radius`. Repeat
+until both are within a few percent. **Everything downstream depends on
+this step.**
+
+### Step 4: Build a navigation map
+
+Mapping now runs on wheel odometry, so tracking survives the moments the
+camera sees nothing useful:
+
+~~~bash
+ros2 launch mlkdrg_control mapping.launch.py \
+  enable_hardware:=true 'wheel_ids:=[7,8,9]'
+~~~
+
+A keyboard window opens. Drive slowly through the whole area the robot
+will need to navigate, keeping textured surfaces in view and returning
+through places you have already seen so RTAB-Map can close loops. Watch
+the `/map` topic fill in:
+
+~~~bash
+ros2 topic echo /map --field info --once
+ros2 topic hz /odometry/filtered
+~~~
+
+The map must cover everywhere you want to drive. The planner is
+configured with `allow_unknown: false`, so the robot will refuse to plan
+through space that was never surveyed. Back up the database before
+stopping:
+
+~~~bash
+ros2 service call /rtabmap/backup std_srvs/srv/Empty '{}'
+~~~
+
+Then Ctrl+C and wait for RTAB-Map to finish writing the database.
+
+### Step 5: Bring up navigation with the wheels off
+
+Always do this first. Motor writes are disabled by default:
+
+~~~bash
+ros2 launch mlkdrg_control navigation.launch.py
+~~~
+
+RViz opens with the map, costmaps, plans, and the obstacle cloud. Check
+each piece in another sourced terminal:
+
+~~~bash
+ros2 topic hz /obstacles
+ros2 topic echo /map --field info --once
+ros2 run tf2_ros tf2_echo map base_link
+ros2 topic echo /rtabmap/info --field proximity_detection_id
+ros2 lifecycle get /controller_server
+~~~
+
+`proximity_detection_id` must become nonzero: that is a live camera view
+matched against a saved map node, and it is the only real proof the robot
+knows where it is. `lifecycle get` should report `active` for the Nav2
+servers. If the costmaps are empty, check that `/obstacles` is publishing
+and that `/map` arrived.
+
+Now click **2D Goal Pose** in RViz. A green global plan and a magenta
+local plan should appear, and `/cmd_vel` should carry sensible values
+while the wheels stay still:
+
+~~~bash
+ros2 topic echo /cmd_vel
+~~~
+
+Confirm the magnitudes are below the limits in Step 2 and that the
+direction makes sense before enabling the motors.
+
+### Step 6: Navigate for real
+
+~~~bash
+ros2 launch mlkdrg_control navigation.launch.py \
+  enable_hardware:=true 'wheel_ids:=[7,8,9]'
+~~~
+
+Stand by with a hand on the power switch for the first run. Send a goal
+either from RViz, or by pose:
+
+~~~bash
+ros2 run mlkdrg_control nav_goal --ros-args -p 'pose:=[1.0, 0.0, 0.0]'
+~~~
+
+`pose` is `[x, y, yaw_degrees]` in the `map` frame. The node waits for
+RTAB-Map to confirm localization before sending anything, prints the
+remaining distance as it drives, cancels the goal on Ctrl+C rather than
+leaving the robot moving, and exits nonzero if the goal is not reached.
+
+To record a reusable point, drive there and read the pose:
+
+~~~bash
+ros2 run tf2_ros tf2_echo map base_link
+~~~
+
+Add it to `config/waypoints.yaml`, rebuild, and go there by name:
+
+~~~bash
+ros2 run mlkdrg_control nav_goal --ros-args -p waypoint:=bench
+~~~
+
+### Blind spots: what this robot cannot see
+
+The OAK-D is the only sensor. It looks forward through roughly a 70
+degree wedge, and mounted a metre up and pitched 30 degrees down it
+cannot see the floor immediately in front of the base. It sees **nothing
+to the sides or behind.**
+
+The configuration compensates in four ways, none of which is a
+substitute for watching the robot:
+
+- The local costmap keeps the surveyed static map, so mapped walls stay
+  in the costmap after they leave the camera's view.
+- `PreferForwardCritic` is weighted heavily and `vy_max` is half
+  `vx_max`, so the robot drives forward rather than strafing blind.
+- `nav2_collision_monitor` projects the commanded twist forward against
+  `/obstacles` and stops the robot before contact.
+- The planner refuses unknown space.
+
+A person stepping in from the side, a low obstacle below the camera's
+near edge, or anything behind the robot will not be detected. Add
+bumpers or short-range sensors before unsupervised operation.
+
+### Troubleshooting
+
+| Symptom | Check |
+| --- | --- |
+| `ekf_node` exits with code 127 | Stale packages; see Step 0. |
+| `/odometry/filtered` is silent | Is `/wheel/odom` publishing? With `enable_hardware:=false` the drive falls back to dead-reckoning the commanded velocity and logs a warning. |
+| Odometry drifts badly when turning | `base_radius` is wrong, or an `encoder_signs` entry is flipped. Redo Step 3. |
+| The robot reports moving but stands still | Wheels slipping, or `max_raw_speed` saturating. Compare `/wheel_speeds` against `/cmd_vel`. |
+| Planner says the goal is unreachable | The goal is in unknown space. Extend the map with `mapping.launch.py`. |
+| `/map` is empty or full of false obstacles | `base_height` does not match the real height of `base_link`; the grid height thresholds are derived from it. |
+| Nav2 never activates | `ros2 lifecycle get` each server. A missing parameter section in `config/nav2.yaml` blocks the whole lifecycle manager. |
+| Robot stops and will not move | `ros2 topic echo /collision_monitor_state`. Something is inside the stop polygon. |
+| Nothing moves but plans look right | Is `enable_hardware:=true` set, and does `/cmd_vel` have a subscriber? |
+
+### What was and was not verified
+
+Verified on this workstation without the robot connected: the package
+builds, all four launch files compose, `ament_flake8` and `ament_pep257`
+pass on the new files, and 27 unit tests pass. The odometry chain was run
+live in dry-run mode: commanding 0.10 m/s for 2.0 s produced exactly
+0.2000 m of integrated travel, commanding 0.5 rad/s for 2.0 s produced
+1.01 rad of yaw, and driving forward at a non-zero heading rotated into
+the odom frame correctly.
+
+Not yet verified, because it needs the hardware: encoder reads from the
+real servos, the kinematic constants, the EKF (blocked by Step 0),
+RTAB-Map's tuned occupancy grid against a real room, obstacle detection,
+and every Nav2 tuning value. Treat Steps 2 and 3 as mandatory rather
+than optional.

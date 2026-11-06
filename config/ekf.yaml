@@ -1,0 +1,126 @@
+# robot_localization EKF fusing wheel odometry with the OAK-D IMU.
+#
+# This node owns the odom -> base_link transform. omni_drive therefore
+# runs with publish_odom_tf:=false, and RTAB-Map runs with
+# visual_odometry:=false and subscribes to /odometry/filtered.
+#
+# What is fused, and why:
+#   * Wheel odometry contributes vx, vy and vyaw (velocities, not pose).
+#     Fusing velocity rather than absolute pose keeps a single integrator
+#     inside the filter and avoids fighting over an accumulated drift.
+#   * The IMU contributes vyaw only. Madgwick runs without a magnetometer,
+#     so its absolute yaw has an arbitrary origin and would be a bogus
+#     global heading reference; its gyro rate, however, is far better than
+#     the wheels over short horizons and corrects wheel slip during turns.
+#   * Linear acceleration is deliberately not fused. The OAK-D IMU is
+#     mounted a metre up on a mast, so angular motion injects large
+#     lever-arm accelerations that would be read as translation.
+ekf_filter_node:
+  ros__parameters:
+    frequency: 50.0
+    sensor_timeout: 0.2
+    two_d_mode: true
+    transform_time_offset: 0.0
+    transform_timeout: 0.0
+    print_diagnostics: true
+    debug: false
+    publish_tf: true
+    publish_acceleration: false
+    permit_corrected_publication: false
+
+    map_frame: map
+    odom_frame: odom
+    base_link_frame: base_link
+    world_frame: odom
+
+    # Order: x, y, z, roll, pitch, yaw,
+    #        vx, vy, vz, vroll, vpitch, vyaw,
+    #        ax, ay, az
+    odom0: /wheel/odom
+    # Wheel yaw rate is not fused: turning comes from the phone compass
+    # (absolute yaw) smoothed by the OAK-D gyro rate.
+    odom0_config: [false, false, false,
+                   false, false, false,
+                   true,  true,  false,
+                   false, false, false,
+                   false, false, false]
+    odom0_queue_size: 10
+    odom0_nodelay: true
+    odom0_differential: false
+    odom0_relative: false
+    odom0_twist_rejection_threshold: 3.0
+
+    # Optical floor mouse: body vx, vy only. It is immune to wheel slip
+    # and reports a much smaller covariance, so it dominates translation;
+    # if it loses the floor it stops publishing and odom0 takes over.
+    odom1: /mouse/odom
+    odom1_config: [false, false, false,
+                   false, false, false,
+                   true,  true,  false,
+                   false, false, false,
+                   false, false, false]
+    odom1_queue_size: 10
+    odom1_nodelay: true
+    odom1_differential: false
+    odom1_relative: false
+    odom1_twist_rejection_threshold: 3.0
+
+    imu0: /oak/imu/data_filtered
+    imu0_config: [false, false, false,
+                  false, false, false,
+                  false, false, false,
+                  false, false, true,
+                  false, false, false]
+    imu0_queue_size: 20
+    imu0_nodelay: true
+    imu0_differential: false
+    imu0_relative: false
+    imu0_remove_gravitational_acceleration: true
+    imu0_twist_rejection_threshold: 3.0
+
+    # Phone compass (phone_compass node): absolute yaw only. The gyros
+    # above drift; the magnetometer does not, so this anchors heading.
+    # relative: the first reading is zero, so yaw does not snap to north
+    # at startup while RTAB-Map is already building the map.
+    imu1: /phone/imu
+    imu1_config: [false, false, false,
+                  false, false, true,
+                  false, false, false,
+                  false, false, false,
+                  false, false, false]
+    imu1_queue_size: 20
+    imu1_nodelay: true
+    imu1_differential: false
+    imu1_relative: true
+    imu1_remove_gravitational_acceleration: false
+
+    # Wi-Fi delivers compass readings 50-250 ms late. They are stamped
+    # with their measurement time; rewind and replay to place them.
+    smooth_lagged_data: true
+    history_length: 1.0
+
+    use_control: false
+
+    # Diagonal 15x15, row-major. Values on the velocity states dominate
+    # because that is what the sensors observe; the pose states are driven
+    # almost entirely by integration.
+    process_noise_covariance: [
+      0.02, 0.0,  0.0,  0.0,  0.0,  0.0,  0.0,   0.0,   0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,
+      0.0,  0.02, 0.0,  0.0,  0.0,  0.0,  0.0,   0.0,   0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,
+      0.0,  0.0,  1e-6, 0.0,  0.0,  0.0,  0.0,   0.0,   0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,
+      0.0,  0.0,  0.0,  1e-6, 0.0,  0.0,  0.0,   0.0,   0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,
+      0.0,  0.0,  0.0,  0.0,  1e-6, 0.0,  0.0,   0.0,   0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,
+      0.0,  0.0,  0.0,  0.0,  0.0,  0.03, 0.0,   0.0,   0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,
+      0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.015, 0.0,   0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,
+      0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,   0.015, 0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,
+      0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,   0.0,   1e-6, 0.0,  0.0,  0.0,  0.0,  0.0,  0.0,
+      0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,   0.0,   0.0,  1e-6, 0.0,  0.0,  0.0,  0.0,  0.0,
+      0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,   0.0,   0.0,  0.0,  1e-6, 0.0,  0.0,  0.0,  0.0,
+      0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,   0.0,   0.0,  0.0,  0.0,  0.02, 0.0,  0.0,  0.0,
+      0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,   0.0,   0.0,  0.0,  0.0,  0.0,  0.01, 0.0,  0.0,
+      0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,   0.0,   0.0,  0.0,  0.0,  0.0,  0.0,  0.01, 0.0,
+      0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,   0.0,   0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.01]
+
+    initial_estimate_covariance: [1e-9, 1e-9, 1e-9, 1e-9, 1e-9, 1e-9,
+                                  1e-9, 1e-9, 1e-9, 1e-9, 1e-9, 1e-9,
+                                  1e-9, 1e-9, 1e-9]

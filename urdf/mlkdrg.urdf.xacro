@@ -1,0 +1,157 @@
+<?xml version="1.0"?>
+<!--
+  Minimal description of the MilkDragon three-wheel omni base.
+
+  Only the frames the navigation stack needs are defined here. The OAK-D
+  frames are NOT part of this file: the DepthAI driver publishes
+  base_link -> oak -> oak_*_optical_frame itself, using the cam_pos_* and
+  cam_pitch arguments of oakd_slam.launch.py. Describing the camera twice
+  would create a conflicting TF tree.
+
+  Measure base_height, base_radius, wheel_radius and body_radius on the
+  real robot before trusting the costmap footprint derived from them.
+-->
+<robot name="mlkdrg" xmlns:xacro="http://www.ros.org/wiki/xacro">
+
+  <!-- Height of base_link above the ground plane, metres. base_link sits
+       at the wheel axle, so this equals the wheel radius on a flat floor. -->
+  <xacro:arg name="base_height" default="0.05"/>
+  <!-- Distance from the base centre to each wheel contact, metres. -->
+  <xacro:arg name="base_radius" default="0.125"/>
+  <xacro:arg name="wheel_radius" default="0.05"/>
+  <xacro:arg name="wheel_width" default="0.025"/>
+  <!-- Radius of the widest part of the chassis, used for visualization.
+       Deliberately half the real 0.18 m to match Nav2's half-size robot
+       (config/nav2.yaml robot_radius 0.09). Height is unchanged. -->
+  <xacro:arg name="body_radius" default="0.09"/>
+  <xacro:arg name="body_height" default="0.12"/>
+  <!-- Height of the camera mast, metres; matches cam_pos_z in the launch. -->
+  <xacro:arg name="mast_height" default="1.0"/>
+  <!-- Camera downward pitch, radians; matches cam_pitch in the launch. -->
+  <xacro:arg name="cam_pitch" default="0.5323"/>
+
+  <xacro:property name="base_height" value="$(arg base_height)"/>
+  <xacro:property name="base_radius" value="$(arg base_radius)"/>
+  <xacro:property name="wheel_radius" value="$(arg wheel_radius)"/>
+  <xacro:property name="wheel_width" value="$(arg wheel_width)"/>
+  <xacro:property name="body_radius" value="$(arg body_radius)"/>
+  <xacro:property name="body_height" value="$(arg body_height)"/>
+  <xacro:property name="mast_height" value="$(arg mast_height)"/>
+  <xacro:property name="cam_pitch" value="$(arg cam_pitch)"/>
+  <!-- Wheels are drawn tucked under the (half-size) body, directly beneath
+       the camera, so the whole robot sits under the mast in RViz. This is
+       visual only: the drive's kinematics use its own base_radius
+       parameter (0.128 m, the real wheel-contact radius). -->
+  <xacro:property name="wheel_offset" value="${body_radius * 0.7}"/>
+
+  <!-- Bright colours so the model stands out against RViz's dark
+       background and the map cloud. -->
+  <material name="chassis"><color rgba="1.0 0.55 0.1 1.0"/></material>
+  <material name="rubber"><color rgba="0.85 0.85 0.85 1.0"/></material>
+  <material name="mast"><color rgba="0.95 0.95 0.95 1.0"/></material>
+  <material name="camera"><color rgba="0.1 0.5 1.0 1.0"/></material>
+  <material name="front"><color rgba="1.0 0.1 0.1 1.0"/></material>
+
+  <!-- base_link is the tree root here, because the EKF publishes
+       odom -> base_link. base_footprint hangs below it as the ground
+       projection; making it the root instead would give base_link two
+       parents and break TF. -->
+  <link name="base_link">
+    <visual>
+      <origin xyz="0 0 ${body_height/2}"/>
+      <geometry>
+        <cylinder radius="${body_radius}" length="${body_height}"/>
+      </geometry>
+      <material name="chassis"/>
+    </visual>
+    <collision>
+      <origin xyz="0 0 ${body_height/2}"/>
+      <geometry>
+        <cylinder radius="${body_radius}" length="${body_height}"/>
+      </geometry>
+    </collision>
+  </link>
+
+  <link name="base_footprint"/>
+
+  <joint name="base_footprint_joint" type="fixed">
+    <parent link="base_link"/>
+    <child link="base_footprint"/>
+    <origin xyz="0 0 ${-base_height}"/>
+  </joint>
+
+  <!-- Wheels are fixed joints: nothing consumes wheel angles, so this
+       avoids needing a joint_state_publisher just to silence warnings.
+       The angles match omni_drive's wheel_angles_deg default. -->
+  <xacro:macro name="omni_wheel" params="name angle">
+    <link name="${name}_wheel_link">
+      <visual>
+        <origin rpy="${pi/2} 0 ${angle}"/>
+        <geometry>
+          <cylinder radius="${wheel_radius}" length="${wheel_width}"/>
+        </geometry>
+        <material name="rubber"/>
+      </visual>
+    </link>
+    <joint name="${name}_wheel_joint" type="fixed">
+      <parent link="base_link"/>
+      <child link="${name}_wheel_link"/>
+      <origin xyz="${wheel_offset*cos(angle - pi/2)}
+                   ${wheel_offset*sin(angle - pi/2)} 0"/>
+    </joint>
+  </xacro:macro>
+
+  <xacro:omni_wheel name="left" angle="${radians(150)}"/>
+  <xacro:omni_wheel name="back" angle="${radians(-90)}"/>
+  <xacro:omni_wheel name="right" angle="${radians(30)}"/>
+
+  <!-- Visual stand-in for the camera mast. The actual oak frame is
+       published by the DepthAI driver, not by this link. -->
+  <link name="camera_mast_link">
+    <visual>
+      <origin xyz="0 0 ${mast_height/2}"/>
+      <geometry>
+        <cylinder radius="0.02" length="${mast_height}"/>
+      </geometry>
+      <material name="mast"/>
+    </visual>
+  </link>
+  <joint name="camera_mast_joint" type="fixed">
+    <parent link="base_link"/>
+    <child link="camera_mast_link"/>
+    <origin xyz="0 0 0"/>
+  </joint>
+
+  <!-- Visual-only OAK-D head at the top of the mast, pitched like the
+       real camera. Named camera_visual_link so it never collides with
+       the driver's own oak frames. -->
+  <link name="camera_visual_link">
+    <visual>
+      <geometry>
+        <box size="0.03 0.11 0.03"/>
+      </geometry>
+      <material name="camera"/>
+    </visual>
+  </link>
+  <joint name="camera_visual_joint" type="fixed">
+    <parent link="base_link"/>
+    <child link="camera_visual_link"/>
+    <origin xyz="0 0 ${mast_height}" rpy="0 ${cam_pitch} 0"/>
+  </joint>
+
+  <!-- Red nose on the chassis front, so the heading is easy to see. -->
+  <link name="front_marker_link">
+    <visual>
+      <geometry>
+        <box size="0.04 0.03 0.02"/>
+      </geometry>
+      <material name="front"/>
+    </visual>
+  </link>
+  <joint name="front_marker_joint" type="fixed">
+    <parent link="base_link"/>
+    <child link="front_marker_link"/>
+    <origin xyz="${body_radius + 0.02} 0 ${body_height}"/>
+  </joint>
+
+</robot>
