@@ -1,9 +1,9 @@
 """Bridge SO-101 observations and timed Pi0.5 trajectories over ROS 2."""
 
 import math
+from pathlib import Path
 import threading
 import time
-from pathlib import Path
 
 import cv2
 
@@ -26,6 +26,52 @@ JOINT_NAMES = (
     'shoulder_pan.pos', 'shoulder_lift.pos', 'elbow_flex.pos',
     'wrist_flex.pos', 'wrist_roll.pos', 'gripper.pos',
 )
+
+
+def resolve_joint_limits(robot, lower, upper):
+    """Use the follower's saved calibration unless both limits are supplied."""
+    if (lower or upper) and (lower, upper) != ([0.0], [0.0]):
+        return lower, upper
+
+    from lerobot.motors import MotorNormMode
+
+    if not robot.calibration:
+        raise ValueError('follower calibration has no joint limits')
+    lower, upper = [], []
+    for joint in JOINT_NAMES:
+        name = joint.removesuffix('.pos')
+        motor = robot.bus.motors[name]
+        calibration = robot.calibration[name]
+        if calibration.range_min >= calibration.range_max:
+            raise ValueError(f'invalid calibration range for {name}')
+        if motor.norm_mode is MotorNormMode.DEGREES:
+            half_range = (calibration.range_max - calibration.range_min) * 180 / (
+                robot.bus.resolution(motor.model) - 1)
+            low, high = -half_range, half_range
+        elif motor.norm_mode is MotorNormMode.RANGE_0_100:
+            low, high = 0.0, 100.0
+        else:
+            raise ValueError(f'unsupported normalization for {name}')
+        lower.append(low)
+        upper.append(high)
+    return lower, upper
+
+
+def select_camera_sources(oak_available, wrist_preferred,
+                          head_fallback='/dev/video0',
+                          wrist_fallback='/dev/video2'):
+    """Prefer OAK-D and the stable wrist link, then V4L fallbacks."""
+    head = None if oak_available else Path(head_fallback)
+    wrist = Path(wrist_preferred)
+    if not wrist.exists():
+        wrist = Path(wrist_fallback)
+    if head is not None and not head.exists():
+        raise FileNotFoundError(f'Head fallback camera is missing: {head}')
+    if not wrist.exists():
+        raise FileNotFoundError(f'Wrist camera and fallback are missing: {wrist}')
+    if head is not None and head.resolve() == wrist.resolve():
+        raise ValueError('Head and wrist resolve to the same camera')
+    return head, wrist
 
 
 def parse_trajectory(message, count, control_hz, lower, upper):
@@ -87,7 +133,7 @@ def safe_targets(target, current, lower, upper, max_step,
 
 
 class SO101Bridge(Node):
-    """Own the follower and cameras and play Windows chunks at 30 Hz."""
+    """Publish camera observations and optionally play arm chunks at 30 Hz."""
 
     def __init__(self):
         """Connect devices, start ROS I/O and the independent control loop."""
@@ -97,8 +143,12 @@ class SO101Bridge(Node):
             'usb-1a86_USB_Single_Serial_58CD176748-if00')
         self.declare_parameter('robot_id', 'my_follower')
         self.declare_parameter(
-            'wrist_camera', '/dev/v4l/by-id/'
-            'usb-EMEET_HD_Webcam_eMeet_C950_SN0001-video-index0')
+            'wrist_camera', '/dev/v4l/by-path/'
+            'pci-0000:04:00.3-usb-0:2.2:1.0-video-index0')
+        self.declare_parameter('head_camera_fallback', '/dev/video0')
+        self.declare_parameter('wrist_camera_fallback', '/dev/video2')
+        self.declare_parameter('use_arm', True)
+        self.declare_parameter('mock_joint_positions', [0.0] * 6)
         self.declare_parameter('observation_hz', 30.0)
         self.declare_parameter('control_hz', 30.0)
         self.declare_parameter('trajectory_points', 15)
@@ -107,8 +157,9 @@ class SO101Bridge(Node):
         self.declare_parameter('jpeg_quality', 90)
         self.declare_parameter('max_step', 2.0)
         self.declare_parameter('max_speed', 60.0)
-        self.declare_parameter('joint_min', [-180.0] * 5 + [0.0])
-        self.declare_parameter('joint_max', [180.0] * 5 + [100.0])
+        self.declare_parameter('max_gripper_torque', 500)
+        self.declare_parameter('joint_min', [0.0])
+        self.declare_parameter('joint_max', [0.0])
         self.declare_parameter('enable_hardware', False)
 
         def param(name):
@@ -122,9 +173,19 @@ class SO101Bridge(Node):
         self.quality = int(param('jpeg_quality'))
         self.max_step = float(param('max_step'))
         self.max_speed = float(param('max_speed'))
+        self.max_gripper_torque = int(param('max_gripper_torque'))
         self.lower = [float(x) for x in param('joint_min')]
         self.upper = [float(x) for x in param('joint_max')]
         self.enabled = bool(param('enable_hardware'))
+        self.use_arm = bool(param('use_arm'))
+        self.mock_joint_positions = [
+            float(value) for value in param('mock_joint_positions')]
+        if self.enabled and not self.use_arm:
+            raise ValueError('enable_hardware requires use_arm=true')
+        if (len(self.mock_joint_positions) != 6 or
+                not all(math.isfinite(value)
+                        for value in self.mock_joint_positions)):
+            raise ValueError('mock_joint_positions must contain six finite values')
         if (not math.isfinite(self.observation_hz) or
                 not 0 < self.observation_hz <= 30):
             raise ValueError('observation_hz must be in (0, 30]')
@@ -143,10 +204,13 @@ class SO101Bridge(Node):
         if (not math.isfinite(self.max_step) or self.max_step <= 0 or
                 not math.isfinite(self.max_speed) or self.max_speed <= 0):
             raise ValueError('max_step and max_speed must be positive')
-        if (len(self.lower) != 6 or len(self.upper) != 6 or
-                any(not math.isfinite(low) or not math.isfinite(high) or
-                    low >= high for low, high in zip(self.lower, self.upper))):
-            raise ValueError('joint limits must be six finite min/max pairs')
+        if (self.lower or self.upper) and (
+                self.lower, self.upper) != ([0.0], [0.0]):
+            if (len(self.lower) != 6 or len(self.upper) != 6 or
+                    any(not math.isfinite(low) or not math.isfinite(high) or
+                        low >= high for low, high in
+                        zip(self.lower, self.upper))):
+                raise ValueError('joint limits must be six finite min/max pairs')
 
         self.state_lock = threading.Lock()
         self.hardware_lock = threading.Lock()
@@ -164,42 +228,67 @@ class SO101Bridge(Node):
         self.estopped = False
         self.robot = None
         self.pipeline = None
+        self.head_camera = None
+        self.wrist_camera = None
         try:
-            from lerobot.cameras.opencv import OpenCVCameraConfig
-            from lerobot.robots.so_follower import (
-                SO101Follower, SO101FollowerConfig,
-            )
+            from lerobot.cameras.opencv import OpenCVCamera, OpenCVCameraConfig
 
-            wrist = str(param('wrist_camera'))
-            wrist = int(wrist) if wrist.isdecimal() else Path(wrist)
-            config = SO101FollowerConfig(
-                port=str(param('port')),
-                id=str(param('robot_id')),
-                cameras={'wrist': OpenCVCameraConfig(
-                    index_or_path=wrist, width=640, height=480, fps=30)},
-                max_relative_target=self.max_step,
+            head_path, wrist_path = select_camera_sources(
+                bool(dai.Device.getAllAvailableDevices()),
+                str(param('wrist_camera')),
+                str(param('head_camera_fallback')),
+                str(param('wrist_camera_fallback')),
             )
-            self.robot = SO101Follower(config)
-            if not self.robot.calibration_fpath.is_file():
-                raise RuntimeError('Missing follower calibration file')
-            if self.enabled:
-                self.robot.connect(calibrate=False)
-                if not self.robot.is_calibrated:
-                    raise RuntimeError('Follower calibration mismatch')
+            self.get_logger().info(
+                f'Head camera: {"OAK-D CAM_A" if head_path is None else head_path}; '
+                f'wrist camera: {wrist_path}')
+            wrist_config = OpenCVCameraConfig(
+                index_or_path=wrist_path, width=640, height=480, fps=30)
+            if self.use_arm:
+                from lerobot.robots.so_follower import (
+                    SO101Follower, SO101FollowerConfig,
+                )
+
+                config = SO101FollowerConfig(
+                    port=str(param('port')),
+                    id=str(param('robot_id')),
+                    cameras={'wrist': wrist_config},
+                    max_relative_target=self.max_step,
+                    max_gripper_torque=self.max_gripper_torque,
+                )
+                self.robot = SO101Follower(config)
+                if not self.robot.calibration_fpath.is_file():
+                    raise RuntimeError('Missing follower calibration file')
+                self.lower, self.upper = resolve_joint_limits(
+                    self.robot, self.lower, self.upper)
+                self.get_logger().info(
+                    f'Joint limits: min={self.lower}, max={self.upper}')
+                if self.enabled:
+                    self.robot.connect(calibrate=False)
+                    if not self.robot.is_calibrated:
+                        raise RuntimeError('Follower calibration mismatch')
+                else:
+                    self.robot.bus.connect()
+                    self.robot.bus.disable_torque()
+                    for camera in self.robot.cameras.values():
+                        camera.connect()
             else:
-                self.robot.bus.connect()
-                self.robot.bus.disable_torque()
-                for camera in self.robot.cameras.values():
-                    camera.connect()
+                self.wrist_camera = OpenCVCamera(wrist_config)
+                self.wrist_camera.connect()
 
-            self.pipeline = dai.Pipeline()
-            head = self.pipeline.create(dai.node.Camera).build(
-                dai.CameraBoardSocket.CAM_A)
-            output = head.requestOutput(
-                (640, 480), type=dai.ImgFrame.Type.BGR888i, fps=30)
-            self.head_queue = output.createOutputQueue(
-                maxSize=1, blocking=False)
-            self.pipeline.start()
+            if head_path is None:
+                self.pipeline = dai.Pipeline()
+                head = self.pipeline.create(dai.node.Camera).build(
+                    dai.CameraBoardSocket.CAM_A)
+                output = head.requestOutput(
+                    (640, 480), type=dai.ImgFrame.Type.BGR888i, fps=30)
+                self.head_queue = output.createOutputQueue(
+                    maxSize=1, blocking=False)
+                self.pipeline.start()
+            else:
+                self.head_camera = OpenCVCamera(OpenCVCameraConfig(
+                    index_or_path=head_path, width=640, height=480, fps=30))
+                self.head_camera.connect()
         except Exception:
             self.close()
             raise
@@ -217,15 +306,24 @@ class SO101Bridge(Node):
             self.on_trajectory, 1)
         self.create_subscription(Bool, '/so101/estop', self.on_estop, 1)
         self.create_timer(1.0 / self.observation_hz, self.publish_observation)
-        self.control_thread = threading.Thread(
-            target=self.control_loop, daemon=True)
-        self.control_thread.start()
+        if self.use_arm:
+            self.control_thread = threading.Thread(
+                target=self.control_loop, daemon=True)
+            self.control_thread.start()
         self.get_logger().info(
-            'SO-101 Pi0.5 bridge ready; motor commands %s' %
-            ('enabled' if self.enabled else 'disabled'))
+            'SO-101 bridge ready; %s' %
+            ('motor commands enabled' if self.enabled else
+             'arm observations only' if self.use_arm else
+             'no arm: publishing simulated joint state and logging chunks'))
 
     def on_trajectory(self, message):
-        """Replace the unplayed tail with one valid incoming chunk."""
+        """Log chunks without an arm, or validate and queue them for playback."""
+        if not self.use_arm:
+            self.get_logger().info(
+                f'NO ARM: received {len(message.points)} points; '
+                f'joints={list(message.joint_names)} '
+                f'points={[list(point.positions) for point in message.points]}')
+            return
         try:
             chunk = parse_trajectory(
                 message, self.count, self.control_hz,
@@ -262,19 +360,26 @@ class SO101Bridge(Node):
             error = self.worker_error
             raise RuntimeError('Arm control loop failed') from error
         try:
-            frame = self.head_queue.tryGet()
-            if frame is None:
-                return
-            with self.hardware_lock:
-                observation = self.robot.get_observation()
-            current = [float(observation[name]) for name in JOINT_NAMES]
-            if not all(math.isfinite(value) for value in current):
-                raise ValueError('invalid follower joint observation')
-            with self.state_lock:
-                self.current = current
-                self.current_at = time.monotonic()
-            wrist = np.asarray(observation['wrist'])
-            head_bgr = frame.getCvFrame()
+            if self.head_camera is None:
+                frame = self.head_queue.tryGet()
+                if frame is None:
+                    return
+                head_bgr = frame.getCvFrame()
+            else:
+                head_bgr = cv2.cvtColor(
+                    self.head_camera.read_latest(), cv2.COLOR_RGB2BGR)
+            if self.use_arm:
+                with self.hardware_lock:
+                    observation = self.robot.get_observation()
+                current = [float(observation[name]) for name in JOINT_NAMES]
+                if not all(math.isfinite(value) for value in current):
+                    raise ValueError('invalid follower joint observation')
+                with self.state_lock:
+                    self.current = current
+                    self.current_at = time.monotonic()
+                wrist = np.asarray(observation['wrist'])
+            else:
+                wrist = np.asarray(self.wrist_camera.read_latest())
             if (head_bgr.shape != (480, 640, 3) or
                     wrist.shape != (480, 640, 3)):
                 raise ValueError('camera shape differs from 640x480 RGB')
@@ -284,8 +389,11 @@ class SO101Bridge(Node):
                 cv2.cvtColor(wrist, cv2.COLOR_RGB2BGR), stamp))
             state = JointState()
             state.header.stamp = stamp
+            if not self.use_arm:
+                state.header.frame_id = 'simulated_no_arm'
             state.name = list(JOINT_NAMES)
-            state.position = current
+            state.position = (current if self.use_arm else
+                              self.mock_joint_positions)
             self.state_pub.publish(state)
         except Exception as exc:
             self.get_logger().error(f'Bridge observation failed: {exc}')
@@ -399,6 +507,10 @@ class SO101Bridge(Node):
             except Exception as exc:
                 self.get_logger().error(
                     f'Follower disconnect failed: {exc}')
+        if self.wrist_camera is not None and self.wrist_camera.is_connected:
+            self.wrist_camera.disconnect()
+        if self.head_camera is not None and self.head_camera.is_connected:
+            self.head_camera.disconnect()
         if self.pipeline is not None:
             try:
                 self.pipeline.stop()

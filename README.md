@@ -595,17 +595,32 @@ loaded cleanly, without the earlier missing-visual-word warning. These are
 results for that local test map, not a guarantee that every new scene will
 have enough visual features.
 
-## 10. Run Pi0.5 SO-101 arm inference on a Windows PC
+## 10. Run Pi0.5 inference with a Windows PC
 
+For first-time Linux setup, complete Sections 1–5 above (ROS 2 Jazzy, this
+package, the workspace virtual environment, LeRobot, and the build).
 For a detailed Chinese explanation of the two-computer data flow, see
 [SO101_PI05_SYSTEM_ZH.md](SO101_PI05_SYSTEM_ZH.md).
 
-The `so101_bridge` node runs on the Linux robot computer. It owns the SO-101
-follower serial port, the OAK-D head camera, and the USB wrist camera. It
-publishes two JPEG images and six **LeRobot calibrated `.pos` values** to ROS 2.
+The `so101_bridge` node runs on the Linux robot computer. In arm mode it owns
+the SO-101 follower serial port and both cameras, and publishes two JPEG
+images and six **LeRobot calibrated `.pos` values** to ROS 2. In no-arm mode it
+opens only the cameras and publishes a clearly marked simulated joint state.
 The Pi0.5 program on the `Local_Inference_Windows` branch subscribes to
 those observations and publishes timed target chunks. This is ROS 2 DDS traffic
 over Ethernet; there is no separate TCP server address in the bridge.
+The `so101_bridge.launch.py` launch file uses the arm by default with motor
+writes disabled. Set `use_arm:=false` to use both cameras and a marked simulated
+joint state without opening an arm. In that mode received trajectories are
+printed to the launch terminal and never executed.
+
+**Current 25-point model settings:** the code defaults to 15 points, so pass
+`--chunk-steps 25` to Windows and `trajectory_points:=25`
+and `trajectory_timeout_s:=1.0` to the Linux launch. Keep both control rates at
+30 Hz. A 25-point chunk has offsets from 0 to 0.8 seconds; the bridge requires
+the timeout to be greater than 0.8 seconds, so its 0.6-second default cannot
+be used with 25 points. In no-arm mode these settings are useful for matching
+the future arm run, although received chunks are logged regardless of length.
 
 | Direction | Topic | ROS type |
 | --- | --- | --- |
@@ -635,38 +650,43 @@ discovery with a talker/listener before starting the arm.
 #### Test the ROS 2 link without the arm
 
 The standalone `scripts/ros2_link_test.py` needs only ROS 2 Python and
-`std_msgs`; it does not open the follower or either camera. The Windows IP
-`192.168.0.234` belongs to the network interface, not a ROS node parameter.
-First check basic IP reachability from Linux:
+`std_msgs`; it does not open the follower or either camera. Use your actual
+Windows Ethernet IP in place of the example below. The IP belongs to the
+network interface, not a ROS node parameter. First check basic reachability
+from Linux:
 
 ~~~bash
-ping -c 4 192.168.0.234
+ping -c 4 192.168.50.2
 ~~~
 
 Set the **same** `ROS_DOMAIN_ID` on both computers. On Windows, in a
 PowerShell with ROS 2 loaded, start the receiver first:
 
 ~~~powershell
-$env:ROS_DOMAIN_ID = '42'
+$env:ROS_DOMAIN_ID = '10'
 ros2 topic echo /so101/link_test std_msgs/msg/String
 ~~~
 
 Then on Linux, from this repository's root:
 
 ~~~bash
+cd "$HOME/HCR_ws/src/HCR2026_MilkDragon"
 source /opt/ros/jazzy/setup.bash
-export ROS_DOMAIN_ID=42
+source ./set_ros_domain_10.bash
 python3 scripts/ros2_link_test.py publish --label linux
 ~~~
 
 Leave the Linux publisher running while checking from another terminal.
 Without `--count`, it publishes once per second until Ctrl+C. On the same
-Linux computer, source ROS 2 and set `ROS_DOMAIN_ID=42` in **each** terminal;
+Linux computer, source ROS 2 and set `ROS_DOMAIN_ID=10` in **each** terminal;
 `ros2 topic list` should show `/so101/link_test` while the publisher is
 alive. Windows should display `so101-link-test` messages with increasing
 `seq` values. To check the reverse direction, start the Linux listener:
 
 ~~~bash
+cd "$HOME/HCR_ws/src/HCR2026_MilkDragon"
+source /opt/ros/jazzy/setup.bash
+source ./set_ros_domain_10.bash
 python3 scripts/ros2_link_test.py listen --topic /so101/link_test_reply
 ~~~
 
@@ -690,22 +710,89 @@ branch's `commands/record.sh` uses a different LeRobot revision (`d3793b7e`)
 from the older workspace instructions above; use the revision and calibration
 that produced the checkpoint when collecting data, and check the numeric
 joint values before enabling motion. The bridge defaults to that script's
-follower serial path, follower ID, and wrist camera path. Replace them for
-your robot. Only this bridge may open the follower serial port and cameras;
-stop `lerobot-record`, `lerobot-teleoperate`, `oakd_pointcloud`,
-`oakd_slam`, and other camera or arm processes first.
+follower serial path and follower ID. It first tries the wrist link
+`/dev/v4l/by-path/pci-0000:04:00.3-usb-0:2.2:1.0-video-index0` and falls back
+to `/dev/video2` if the link is absent. For the head it first tries an OAK-D
+through DepthAI and falls back to `/dev/video0` if no OAK-D is detected.
+Check the selected devices in the startup log; video indices may refer to
+different cameras after reconnecting USB devices. The selection happens when
+the bridge starts, so restart it after changing cameras. The fallback images
+may not match the camera views used during training; verify the actual images
+before enabling motor writes. Only this bridge may open the follower serial
+port and cameras; stop `lerobot-record`, `lerobot-teleoperate`, `oakd_pointcloud`,
+`oakd_slam`, and other camera or arm processes first. Stop an already running
+`so101_bridge` with Ctrl+C before launching another copy.
 
 ~~~bash
 cd "$HOME/HCR_ws"
 source /opt/ros/jazzy/setup.bash
 colcon build --base-paths src --symlink-install --packages-select mlkdrg_control
 source install/setup.bash
-export ROS_DOMAIN_ID=42
-ros2 run --prefix "$HOME/HCR_ws/venv/bin/python" \
-  mlkdrg_control so101_bridge --ros-args \
-  -p port:=/dev/serial/by-id/usb-1a86_USB_Single_Serial_58CD176748-if00 \
-  -p robot_id:=my_follower \
-  -p wrist_camera:=/dev/v4l/by-id/usb-EMEET_HD_Webcam_eMeet_C950_SN0001-video-index0
+source src/HCR2026_MilkDragon/set_ros_domain_10.bash
+~~~
+
+Build once after source changes. In each new Linux ROS terminal, source the
+ROS setup, workspace setup, and domain script again. The launch file uses the
+workspace virtual environment automatically; you do not need to activate it
+for `ros2 launch`.
+
+For a camera and network test **without an arm**, run the launch file from the
+workspace after building. `use_arm:=false` does not open the serial bus or
+start the motor control loop. It publishes the two images and a `JointState`
+whose `header.frame_id` is `simulated_no_arm`. The six mock positions default
+to zero and can be changed with `mock_joint_positions`; they are test inputs,
+not measurements. Every incoming `/so101/policy_trajectory` is printed in
+full, even if it would fail motor safety checks.
+
+~~~bash
+cd "$HOME/HCR_ws"
+source /opt/ros/jazzy/setup.bash
+source install/setup.bash
+source src/HCR2026_MilkDragon/set_ros_domain_10.bash
+ros2 launch mlkdrg_control so101_bridge.launch.py \
+  use_arm:=false trajectory_points:=25 trajectory_timeout_s:=1.0
+~~~
+
+The launch defaults to `use_arm:=true` and `enable_hardware:=false`. With
+`use_arm:=true`, the arm must be connected even though motor writes are
+disabled. Set `enable_hardware:=true` only after checking calibrated joint
+limits and model outputs. It is rejected when `use_arm:=false`.
+
+While the no-arm launch is running, use another sourced Linux terminal to
+verify that both JPEG streams and the simulated state arrive:
+
+~~~bash
+source /opt/ros/jazzy/setup.bash
+source "$HOME/HCR_ws/install/setup.bash"
+source "$HOME/HCR_ws/src/HCR2026_MilkDragon/set_ros_domain_10.bash"
+ros2 topic echo --qos-reliability best_effort --once \
+  /so101/head/image/compressed sensor_msgs/msg/CompressedImage --field format
+ros2 topic echo --qos-reliability best_effort --once \
+  /so101/wrist/image/compressed sensor_msgs/msg/CompressedImage --field format
+ros2 topic echo --qos-reliability best_effort --once \
+  /so101/joint_states sensor_msgs/msg/JointState
+~~~
+
+Each image command should print `jpeg`; the state should show
+`frame_id: simulated_no_arm`. To test only the receiving callback without
+Windows, publish a one-point sample from another sourced Linux terminal.
+The no-arm launch prints it under `NO ARM`; **do not** use this sample to test
+arm execution, which requires a valid 25-point chunk and six joint names.
+
+~~~bash
+ros2 topic pub --once /so101/policy_trajectory \
+  trajectory_msgs/msg/JointTrajectory \
+  '{joint_names: [shoulder_pan.pos], points: [{positions: [1.0]}]}'
+~~~
+
+With the arm connected, start the same launch in observation and action
+dry-run mode. It reads the real arm and cameras and logs the first and last
+targets of each accepted chunk without sending motor goals:
+
+~~~bash
+ros2 launch mlkdrg_control so101_bridge.launch.py \
+  use_arm:=true enable_hardware:=false \
+  trajectory_points:=25 trajectory_timeout_s:=1.0
 ~~~
 
 Motor commands are **disabled by default**. In this mode the bridge disables
@@ -718,15 +805,16 @@ depth 1.
 
 ~~~bash
 ros2 topic hz /so101/joint_states
-ros2 topic echo /so101/joint_states --once
+ros2 topic echo --qos-reliability best_effort --once /so101/joint_states
 ros2 topic hz /so101/head/image/compressed
 ros2 topic hz /so101/wrist/image/compressed
 ~~~
 
 Run each `topic hz` separately and stop it with Ctrl+C. The bridge publishes
 observations at 30 Hz by default to match the recording setup. For an initial
-network test, use `-p observation_hz:=10.0`; raise it to 30 Hz before Pi0.5
-inference. JPEG quality defaults to 90. Measure the received rate on Windows.
+network test, add `observation_hz:=10.0` to the launch command; raise it to
+30 Hz before Pi0.5 inference. JPEG quality defaults to 90. Measure the
+received rate on Windows.
 The independent control loop runs at 30 Hz even when image encoding takes
 longer than one cycle; it serializes follower bus access with observation
 reads.
@@ -738,59 +826,136 @@ clone and follow `local_inference_windows/README.md` and
 `local_inference_windows/PI05_LINUX_HANDOFF.md` there. The Windows server
 requires a **locally fine-tuned, six-joint Pi0.5 checkpoint**, its matching
 dataset metadata, and the training task text. It will reject the base Pi0.5
-model and unrelated 12- or 32-dimensional datasets. From that repository's
-root in PowerShell with ROS 2, `trajectory_msgs`, and LeRobot available:
+model and unrelated 12- or 32-dimensional datasets. The checkpoint must be
+able to output at least 25 steps; the server rejects a `--chunk-steps` value
+above its configured `chunk_size`. To make a separate Windows clone:
 
 ~~~powershell
-$env:ROS_DOMAIN_ID = '42'
+git clone --branch Local_Inference_Windows `
+  https://github.com/Ivanlu77/HCR2026_MilkDragon.git `
+  HCR2026_MilkDragon_Inference
+Set-Location HCR2026_MilkDragon_Inference
+~~~
+
+If you already have a separate Windows clone on that branch, use it instead.
+Follow its README to load the installed Windows ROS 2 environment before
+starting the server. From that clone's root in PowerShell, use a Python
+environment that can import ROS 2, LeRobot and CUDA PyTorch together. Replace
+the example checkpoint, dataset and task values with those used to train your
+25-step model:
+
+First confirm the three Linux observations reach Windows. Run each rate check
+separately and stop it with Ctrl+C:
+
+~~~powershell
+$env:ROS_DOMAIN_ID = '10'
+ros2 topic hz /so101/head/image/compressed
+ros2 topic hz /so101/wrist/image/compressed
+ros2 topic hz /so101/joint_states
+~~~
+
+Then start the server from the same PowerShell environment:
+
+~~~powershell
+python -c "import torch, lerobot, rclpy, sensor_msgs, trajectory_msgs; print(torch.cuda.is_available())"
 python -m local_inference_windows.server `
   --checkpoint C:\models\so101\pi05_finetuned `
   --dataset-root C:\data\my_dataset `
   --task "Pick and place the vial from the table to the platform." `
-  --device cuda --infer-hz 3 --control-hz 30 --chunk-steps 15
+  --device cuda --infer-hz 3 --control-hz 30 --chunk-steps 25
 ~~~
 
-The paths and task above are placeholders; use the matching checkpoint,
-dataset root, and task for your run. The fine-tuned checkpoint needs
-`config.json`, `model.safetensors`, `policy_preprocessor.json`, and
+The import check should print `True` for CUDA when using `--device cuda`.
+The fine-tuned checkpoint needs `config.json`, `model.safetensors`,
+`policy_preprocessor.json`, and
 `policy_postprocessor.json`; the dataset root needs `meta/info.json`.
-The Windows server defaults to three inference calls per second, each
-producing 15 absolute position targets at 30 Hz. It rejects observations
-older than 250 ms before inference, results based on observations older than
-500 ms after inference, and input timestamp skew above 100 ms.
+The command requests three inference calls per second, each producing 25
+absolute position targets at 30 Hz. Windows can publish a new chunk before
+the bridge finishes the previous one; the new chunk replaces its unplayed
+tail. The server rejects observations older than 250 ms before inference,
+results based on observations older than 500 ms after inference, and input
+timestamp skew above 100 ms.
+
+Start the Linux bridge first, then the Windows server. In no-arm mode the
+Windows model receives **simulated zero joint positions** by default, so its
+predictions are for checking the transport and message format only. If the
+training data requires a representative initial pose, pass six calibrated
+values with the Linux launch argument
+`mock_joint_positions:='[v1,v2,v3,v4,v5,v6]'` after replacing each `v` with a
+numeric value. No-arm mode never sends motor commands.
 
 Confirm `/so101/policy_trajectory` appears on Linux and contains the six
 calibrated joint names in the documented order. Its header has
 `frame_id=policy_action` and a zero timestamp; point offsets are relative
-to Linux receipt time, so the two computer clocks need not match. Keep
-`enable_hardware:=false` during this check. The bridge logs the first and
-last targets of each accepted chunk without writing motor goals.
+to Linux receipt time, so the two computer clocks need not match for playback.
+Check the endpoint and one returned chunk in a sourced Linux terminal:
+
+~~~bash
+ros2 topic info -v /so101/policy_trajectory
+ros2 topic echo /so101/policy_trajectory trajectory_msgs/msg/JointTrajectory --once
+~~~
+
+The trajectory should contain 25 points with six positions each. Keep
+`enable_hardware:=false` while checking the real arm; it logs the first and
+last targets of each accepted chunk without writing motor goals. The no-arm
+mode logs every point regardless of whether the trajectory would pass arm
+validation.
 
 ### Enable motion after checking limits
 
-Set `joint_min` and `joint_max` to safe ranges for **your calibrated arm**.
-The defaults (`[-180,-180,-180,-180,-180,0]` and
-`[180,180,180,180,180,100]`) are only placeholders; confirm each joint's
-actual range from calibration and the dataset before turning on writes.
-With the arm in a safe pose, restart the bridge and add, for example:
+The bridge reads `joint_min` and `joint_max` from the follower calibration
+file when both launch arguments are omitted. Confirm the recorded range and
+the dataset match your arm before turning on writes.
+For the default `robot_id:=my_follower`, the calibration file at
+`$HOME/.cache/huggingface/lerobot/calibration/robots/so_follower/my_follower.json`
+gives these limits in the bridge's joint order:
+
+| Joint | Minimum | Maximum | Unit |
+| --- | ---: | ---: | --- |
+| `shoulder_pan.pos` | -113.58 | 113.58 | degrees |
+| `shoulder_lift.pos` | -108.00 | 108.00 | degrees |
+| `elbow_flex.pos` | -95.69 | 95.69 | degrees |
+| `wrist_flex.pos` | -102.81 | 102.81 | degrees |
+| `wrist_roll.pos` | -180.00 | 180.00 | degrees |
+| `gripper.pos` | 0 | 100 | normalized units |
+
+LeRobot centers each arm joint's calibrated raw range at 0 degrees. For the
+STS3215's 4096-position resolution, each angular limit is half the raw range
+width multiplied by `360 / 4095`; the values above are rounded to two decimal
+places. The gripper is normalized to 0–100 rather than degrees. These are
+calibration limits for this follower, not verified collision-free limits.
+With the arm in a safe pose, restart the bridge; it uses the cached limits
+for the selected `robot_id` automatically:
 
 ~~~bash
-ros2 run --prefix "$HOME/HCR_ws/venv/bin/python" \
-  mlkdrg_control so101_bridge --ros-args \
-  -p enable_hardware:=true \
-  '-p joint_min:=[-90.0,-90.0,-90.0,-90.0,-90.0,0.0]' \
-  '-p joint_max:=[90.0,90.0,90.0,90.0,90.0,100.0]' \
-  -p max_step:=2.0 -p max_speed:=60.0 \
-  -p trajectory_timeout_s:=0.6
+ros2 launch mlkdrg_control so101_bridge.launch.py \
+  use_arm:=true enable_hardware:=true \
+  trajectory_points:=25 control_hz:=30.0 trajectory_timeout_s:=1.0 \
+  max_step:=2.0 max_speed:=60.0 max_gripper_torque:=300
 ~~~
 
-Use limits measured for your own arm and add `port`, `robot_id`, or
-`wrist_camera` overrides as needed. The bridge expects 15 points at 30 Hz
-by default; if you change the Windows `--chunk-steps` or `--control-hz`, set
-matching Linux `trajectory_points` or `control_hz` parameters and keep
-`trajectory_timeout_s` longer than the final point offset. It rejects
+`max_gripper_torque` sets the SO-101 gripper servo's maximum output torque
+when the bridge connects with hardware enabled. It accepts an integer from
+`0` to `1000` in 0.1% units: `300` is approximately 30% of the servo's
+maximum, and the default `500` preserves the previous 50% setting. It changes
+only the gripper; the other five motors keep their existing torque settings.
+Restart the bridge after changing the launch argument. The gripper's separate
+current and overload protection settings are unchanged. `max_step` and
+`max_speed` limit position commands, not output torque.
+
+Pass both `joint_min` and `joint_max` only if you need a narrower operating
+range than the calibration file provides. The bridge still stops at startup
+if the saved calibration differs from the values stored in the servos; using
+its limits automatically does not resolve that mismatch. Add `port`,
+`robot_id`, or `wrist_camera` overrides as needed. The receiver's code
+defaults to 15 points at 30 Hz and allows 2–50 points. For your model, keep Windows
+`--chunk-steps 25` matched with Linux `trajectory_points:=25`; keep Windows
+`--control-hz 30` matched with Linux `control_hz:=30.0`. If you change either
+number later, set `trajectory_timeout_s` greater than
+`(trajectory_points - 1) / control_hz`. It rejects
 chunks with the wrong frame ID or joint order, a nonzero header timestamp,
-wrong point count, invalid 30 Hz offsets, non-finite values, or targets
+wrong point count, offsets that do not match the configured control rate,
+non-finite values, or targets
 outside configured limits. It accepts position targets only. A valid new
 chunk replaces the unplayed tail of the old one. At each control tick, the
 bridge uses the latest point due by its **local monotonic clock**; late points
@@ -798,9 +963,10 @@ are skipped, never replayed in a burst. Each command is capped by `max_step`
 from the latest measured pose and by `max_speed` calibrated units per second
 from the prior command.
 
-After the last point, after 0.6 seconds without a new chunk, or when
-observations are older than 0.15 seconds, the bridge discards the chunk and
-sends one measured-pose hold command. It does not repeatedly resend the last
+After the last point, after the configured trajectory timeout without a new
+chunk, or when observations are older than 0.15 seconds, the bridge discards
+the chunk and sends one measured-pose hold command. It does not repeatedly
+resend the last
 policy target. Read and write errors stop the node and disconnect the arm.
 These are software safeguards, not a substitute for calibrated limits and a
 physical emergency stop. Check the first and last targets in dry run before
