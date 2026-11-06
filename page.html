@@ -3,9 +3,9 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>OAK-D Head Pose</title>
+<title>OAK-D Head and Gaze</title>
 <style>
-  :root { --bg: #111; --card: #1b1b1b; --line: #2c2c2c; --text: #e6e6e6; --muted: #9a9a9a;
+  :root { --bg: #111; --card: #1b1b1b; --line: #2c2c2c; --text: #e6e6e6; --muted: #9a9a9a; --accent: #4c8dff;
           --x: #ff4d4d; --y: #3cc83c; --z: #2896ff; }
   * { box-sizing: border-box; }
   body { margin: 0; padding: 16px; background: var(--bg); color: var(--text);
@@ -13,6 +13,9 @@
   header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin: 0 0 12px; }
   h1 { font-size: 18px; margin: 0; font-weight: 600; }
   #status { color: var(--muted); }
+  button { background: var(--accent); color: #fff; border: 0; border-radius: 6px; padding: 7px 14px; font: inherit; cursor: pointer; }
+  button:disabled { opacity: .6; cursor: default; }
+  #calib-note { color: var(--muted); }
   main { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 12px; }
   @media (max-width: 900px) { main { grid-template-columns: minmax(0, 1fr); } }
   .col { display: grid; gap: 12px; align-content: start; }
@@ -28,12 +31,20 @@
   .legend { color: var(--muted); padding: 10px 12px; border-top: 1px solid var(--line); }
   .legend b { font-weight: 600; }
   .muted { color: var(--muted); }
+  .sub { font-size: 12px; color: var(--muted); margin: 6px 0 0; }
+  .rec { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .rec input { background: #111; color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; font: inherit; }
+  #rec-label { flex: 1 1 12em; min-width: 0; }
+  #rec-seconds { width: 4.5em; }
+  #rec-status.live { color: #ffd34d; font-weight: 600; }
 </style>
 </head>
 <body>
 <header>
-  <h1>OAK-D Head Pose</h1>
+  <h1>OAK-D Head and Gaze</h1>
   <span id="status">Connecting…</span>
+  <button id="calib">Look at the lens, then click to calibrate</button>
+  <span id="calib-note">Not calibrated: eye gaze has a fixed offset of a few degrees</span>
 </header>
 <main>
   <div class="col">
@@ -44,18 +55,40 @@
         Head frame, origin on the nose bridge between the eyes:
         <b style="color:var(--x)">X</b> toward the person’s left ear ·
         <b style="color:var(--y)">Y</b> toward the top of the head ·
-        <b style="color:var(--z)">Z</b> the way the face points (where the head points)
+        <b style="color:var(--z)">Z</b> the way the face points ·
+        <b>White</b> eye gaze
       </div>
+    </section>
+    <section class="card">
+      <h2>Eyes (full-resolution crop) <span>· yellow cross = MediaPipe iris, green circle = full-resolution iris fit, red dot = eyeball centre</span></h2>
+      <img src="/stream/eyes" alt="Full-resolution eye crops">
     </section>
   </div>
   <div class="col">
     <section class="card">
-      <h2>Hit point <span>· where the Z-axis ray meets the vertical plane through the camera (from the person’s view, 20 cm grid)</span></h2>
+      <h2>Hit point <span>· on the vertical plane through the camera, from the person’s view, 20 cm grid. Circle = head direction, white dot = eye gaze</span></h2>
       <img src="/stream/wall" alt="Hit point chart">
     </section>
     <section class="card">
-      <h2>Top view <span>· looking down from above</span></h2>
+      <h2>Top view <span>· looking down from above, white line = gaze</span></h2>
       <img src="/stream/top" alt="Top view">
+    </section>
+    <section class="card">
+      <h2>Jitter <span>· RMS deviation over the last second while head and eyes hold still on one point; lower is steadier</span></h2>
+      <div class="info"><table id="jitter"><tr><td class="muted">Waiting for data…</td></tr></table>
+        <p class="sub">All three rows use the same frames. Full resolution only improves left/right; for up/down both eye paths use MediaPipe’s estimate.</p></div>
+    </section>
+    <section class="card">
+      <h2>Record <span>· look steadily at a target to record head and eye data, for measuring accuracy or training a classifier</span></h2>
+      <div class="info">
+        <form id="rec-form" class="rec">
+          <input id="rec-label" placeholder="Target name, e.g. lens, left sticky note" maxlength="40" required>
+          <input id="rec-seconds" type="number" min="1" max="60" step="1" value="5" aria-label="Seconds"> s
+          <button type="submit" id="rec-btn">Start</button>
+        </form>
+        <p class="sub" id="rec-status">After you click Start you have 1.5 s to look at the target; then keep your head and eyes still.</p>
+        <p class="sub" id="rec-counts"></p>
+      </div>
     </section>
     <section class="card">
       <h2>Values <span>· camera frame: x toward image right, y down, z away from the lens</span></h2>
@@ -68,32 +101,72 @@
   document.getElementById("mirror-note").textContent = MIRROR ? "· mirrored, like looking in a mirror" : "";
   const fmt = (v, d = 1) => (v >= 0 ? "+" : "") + v.toFixed(d);
   const vec = (v, d = 1) => "(" + v.map(x => fmt(x, d)).join(", ") + ")";
+  const JITTER = [["head", "Head direction"], ["eyes_lowres", "Eyes · 640×360 iris"], ["eyes_fullres", "Eyes · full-res iris"]];
 
-  function hitText(hit) {
-    if (!hit) return "not pointing toward the camera’s side";
+  function hitText(hit, what) {
+    if (!hit) return `${what} not pointing toward the camera’s side`;
     // Camera +x is the person's left when they face the camera; +y is down.
     const [x, y] = hit;
     const side = Math.abs(x) < 3 ? "at the camera" : `${Math.abs(x).toFixed(0)} cm ${x > 0 ? "left" : "right"} of the camera`;
     const height = Math.abs(y) < 3 ? "same height" : `${Math.abs(y).toFixed(0)} cm ${y < 0 ? "above" : "below"}`;
     return `${side}, ${height}`;
   }
+  const eyeText = a => a ? `left/right ${fmt(a[0])}°, up/down ${fmt(a[1])}°` : "—";
 
   function render(data) {
     document.getElementById("status").textContent = `${data.fps} fps`;
+    const note = document.getElementById("calib-note"), btn = document.getElementById("calib");
+    if (data.calibrating !== null) {
+      note.textContent = `Calibrating, keep looking at the lens… ${Math.round(data.calibrating * 100)}%`;
+      btn.disabled = true;
+    } else {
+      btn.disabled = false;
+      note.textContent = data.calibrated ? "Calibrated (recalibrate after a new person, a new position, or putting on or taking off glasses)" : "Not calibrated: eye gaze has a fixed offset of a few degrees";
+    }
+
+    const rec = data.recording, recStatus = document.getElementById("rec-status");
+    document.getElementById("rec-btn").disabled = !!rec.state;
+    recStatus.classList.toggle("live", !!rec.state);
+    recStatus.textContent = rec.state === "waiting" ? `Get ready… starting in ${rec.remaining} s, look at “${rec.label}”`
+      : rec.state === "recording" ? `Recording “${rec.label}”… ${rec.remaining} s left`
+      : "After you click Start you have 1.5 s to look at the target; then keep your head and eyes still.";
+    const counts = Object.entries(rec.counts);
+    document.getElementById("rec-counts").textContent = counts.length
+      ? "Recorded: " + counts.map(([k, n]) => `${k} ${n} frames`).join(", ") + ` (saved to ${rec.file})` : "";
+
+    const j = data.jitter_deg || {};
+    document.getElementById("jitter").innerHTML = '<tr><td></td><td class="muted">left/right</td><td class="muted">up/down</td></tr>' +
+      JITTER.map(([k, label]) => `<tr><td>${label}</td>${k in j ? j[k].map(v => `<td>${v.toFixed(2)}°</td>`).join("") : "<td>—</td><td>—</td>"}</tr>`).join("");
+
     const box = document.getElementById("faces");
     if (!data.faces || !data.faces.length) { box.innerHTML = '<span class="muted">No face detected</span>'; return; }
-    box.innerHTML = data.faces.map((f, i) => `
+    box.innerHTML = data.faces.map((f, i) => {
+      const g = f.gaze;
+      const gazeRows = g ? `
+        <tr><td>Gaze hit point</td><td><b>${hitText(g.hit_cm, "Gaze")}</b></td></tr>
+        <tr><td>Gaze direction</td><td>left/right ${fmt(g.yaw)}°, up/down ${fmt(g.pitch)}° <span class="muted">(relative to facing the camera)</span></td></tr>
+        <tr><td>Right / left eye</td><td>${eyeText(g.eyes.right)} / ${eyeText(g.eyes.left)} <span class="muted">(relative to the head)</span></td></tr>
+        <tr><td>Full-res iris</td><td>right eye ${g.refined.right ? "✓" : "✗ low-res used instead"}, left eye ${g.refined.left ? "✓" : "✗ low-res used instead"}
+          <span class="muted">· crop ${g.crop.length ? g.crop[2] + "×" + g.crop[3] : "—"}</span></td></tr>` : "";
+      return `
       <div class="face"><table>
         ${data.faces.length > 1 ? `<tr><td>Person</td><td>#${i + 1}</td></tr>` : ""}
+        ${gazeRows}
+        <tr><td>Head hit point</td><td>${hitText(f.hit_cm, "Head")}</td></tr>
         <tr><td>Head position</td><td>${vec(f.position_cm)} cm</td></tr>
         <tr><td>Distance to camera</td><td>${f.distance_cm.toFixed(0)} cm <span class="muted">(${f.depth_source === "stereo" ? "stereo depth" : "estimated from average face size"})</span></td></tr>
-        <tr><td>Yaw</td><td>${fmt(f.yaw)}° <span class="muted">(positive = toward the person’s left)</span></td></tr>
-        <tr><td>Pitch</td><td>${fmt(f.pitch)}° <span class="muted">(positive = head up)</span></td></tr>
-        <tr><td>Roll</td><td>${fmt(f.roll)}° <span class="muted">(positive = tilted toward the left shoulder)</span></td></tr>
-        <tr><td>Direction Z</td><td>${vec(f.axes.z, 2)}</td></tr>
-        <tr><td>Hit point</td><td>${hitText(f.hit_cm)}</td></tr>
-      </table></div>`).join("");
+        <tr><td>Head yaw / pitch / roll</td><td>${fmt(f.yaw)}° / ${fmt(f.pitch)}° / ${fmt(f.roll)}°</td></tr>
+      </table></div>`;
+    }).join("");
   }
+
+  document.getElementById("calib").addEventListener("click", () => fetch("/calibrate", { method: "POST" }));
+  document.getElementById("rec-form").addEventListener("submit", e => {
+    e.preventDefault();
+    const label = document.getElementById("rec-label").value.trim();
+    const seconds = Number(document.getElementById("rec-seconds").value) || 5;
+    if (label) fetch("/record", { method: "POST", body: JSON.stringify({ label, seconds }) });
+  });
 
   async function poll() {
     try {
