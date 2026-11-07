@@ -25,7 +25,7 @@ setup(
     zip_safe=True,
     maintainer='santos',
     maintainer_email='santosgarciavalls@gmail.com',
-    description='TODO: Package description',
+    description='MilkDragon omni drive, sensor fusion, RGB-D mapping and navigation',
     license='Apache-2.0',
     extras_require={
         'test': [

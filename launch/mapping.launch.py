@@ -3,9 +3,9 @@ Drive the robot manually while RTAB-Map builds the navigation map.
 
 This runs the base (drive + EKF + description) together with the OAK-D
 SLAM stack in mapping mode, and opens a keyboard teleop window so the
-area can be surveyed. Odometry comes from the wheel encoders fused with
-the IMU, so mapping survives the moments when the camera sees nothing
-it can track.
+area can be surveyed. The EKF fuses wheel and mouse translation with
+phone compass heading and the OAK-D gyro. A standalone costmap displays
+obstacle inflation without starting navigation controllers.
 
 Use ``navigation.launch.py`` afterwards to localize in the saved map and
 drive to a goal.
@@ -22,11 +22,12 @@ from launch.substitutions import LaunchConfiguration, PythonExpression
 from launch_ros.actions import Node
 
 
-def _include(launch_file, arguments):
+def _include(launch_file, arguments, condition=None):
     path = Path(get_package_share_directory('mlkdrg_control')) / 'launch'
     return IncludeLaunchDescription(
         PythonLaunchDescriptionSource(str(path / launch_file)),
         launch_arguments=arguments.items(),
+        condition=condition,
     )
 
 
@@ -48,6 +49,7 @@ def generate_launch_description():
         'teleop': LaunchConfiguration('teleop'),
         'use_ekf': LaunchConfiguration('use_ekf'),
         'use_mouse': LaunchConfiguration('use_mouse'),
+        'mouse_device': LaunchConfiguration('mouse_device'),
         'use_compass': LaunchConfiguration('use_compass'),
         'phone_ip': LaunchConfiguration('phone_ip'),
         'linear_speed': LaunchConfiguration('linear_speed'),
@@ -72,6 +74,11 @@ def generate_launch_description():
         'rviz': 'false',
     })
 
+    costmap = _include(
+        'mapping_costmap.launch.py', {},
+        condition=IfCondition(LaunchConfiguration('mapping_costmap')),
+    )
+
     # Map, trajectory, odometry and TF while surveying. Not named 'rviz':
     # that would be overwritten by the include's own rviz:=false argument.
     rviz_config = (
@@ -84,12 +91,6 @@ def generate_launch_description():
         arguments=['-d', str(rviz_config)],
         condition=IfCondition(LaunchConfiguration('mapping_rviz')),
         output='log',
-        # RViz's Map display fails on this laptop's Intel/Mesa GPU (shader
-        # link error), so render on the NVIDIA GPU via PRIME offload.
-        additional_env={
-            '__NV_PRIME_RENDER_OFFLOAD': '1',
-            '__GLX_VENDOR_LIBRARY_NAME': 'nvidia',
-        },
     )
 
     return LaunchDescription([
@@ -118,6 +119,13 @@ def generate_launch_description():
         DeclareLaunchArgument('teleop', default_value='true'),
         DeclareLaunchArgument('use_ekf', default_value='true'),
         DeclareLaunchArgument('use_mouse', default_value='true'),
+        DeclareLaunchArgument(
+            'mouse_device',
+            default_value=(
+                '/dev/input/by-id/'
+                'usb-PixArt_HP_USB_Optical_Mouse-event-mouse'
+            ),
+        ),
         DeclareLaunchArgument('use_compass', default_value='true'),
         # Empty accepts any sender: a phone acting as the Wi-Fi hotspot
         # sends from a different address than its hotspot IP.
@@ -128,7 +136,9 @@ def generate_launch_description():
         DeclareLaunchArgument('angular_speed', default_value='0.6'),
         DeclareLaunchArgument('rtabmap_viz', default_value='true'),
         DeclareLaunchArgument('mapping_rviz', default_value='true'),
+        DeclareLaunchArgument('mapping_costmap', default_value='true'),
         base,
         slam,
+        costmap,
         rviz,
     ])

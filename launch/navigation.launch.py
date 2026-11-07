@@ -152,12 +152,6 @@ def generate_launch_description():
         # Live 2D + 3D map, camera, trajectory, Nav2 plan and goal tool.
         arguments=['-d', str(share / 'config' / 'nav_mapping.rviz')],
         output='log',
-        # RViz's Map display fails on this laptop's Intel/Mesa GPU (shader
-        # link error), so render on the NVIDIA GPU via PRIME offload.
-        additional_env={
-            '__NV_PRIME_RENDER_OFFLOAD': '1',
-            '__GLX_VENDOR_LIBRARY_NAME': 'nvidia',
-        },
     )
 
     return LaunchDescription([

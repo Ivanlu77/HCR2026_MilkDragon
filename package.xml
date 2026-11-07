@@ -3,7 +3,7 @@
 <package format="3">
   <name>mlkdrg_control</name>
   <version>0.0.0</version>
-  <description>TODO: Package description</description>
+  <description>MilkDragon omni drive, sensor fusion, RGB-D mapping and navigation.</description>
   <maintainer email="santosgarciavalls@gmail.com">santos</maintainer>
   <license>Apache-2.0</license>
 
@@ -20,6 +20,9 @@
   <exec_depend>python3-numpy</exec_depend>
   <exec_depend>geometry_msgs</exec_depend>
   <exec_depend>std_msgs</exec_depend>
+  <exec_depend>std_srvs</exec_depend>
+  <exec_depend>cv_bridge</exec_depend>
+  <exec_depend>twist_mux</exec_depend>
   <exec_depend>ament_index_python</exec_depend>
   <exec_depend>launch</exec_depend>
   <exec_depend>launch_ros</exec_depend>
@@ -36,6 +39,9 @@
   <exec_depend>action_msgs</exec_depend>
   <exec_depend>nav2_msgs</exec_depend>
   <exec_depend>nav2_bringup</exec_depend>
+  <exec_depend>nav2_costmap_2d</exec_depend>
+  <exec_depend>nav2_lifecycle_manager</exec_depend>
+  <exec_depend>rtabmap_rviz_plugins</exec_depend>
   <exec_depend>rtabmap_msgs</exec_depend>
   <exec_depend>rtabmap_util</exec_depend>
   <exec_depend>robot_localization</exec_depend>

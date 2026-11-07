@@ -20,6 +20,23 @@ SO-101 arm and Pi0.5 inference subsystem is unrelated and untouched; see
 
 ---
 
+## Update 2026-11-07 — portable mapping setup and RViz
+
+The current setup entry point is [docs/MAPPING_SETUP.md](docs/MAPPING_SETUP.md).
+Manual mapping now includes a standalone display costmap and red collision
+footprint, without starting navigation controllers. RViz reconstructs the
+RGB-D scene with `MapCloud` on `/mapData`, alongside the coloured costmap
+on `/mapping_costmap/costmap`. Navigation's separate close-approach costmap
+settings are unchanged.
+
+Mouse and phone calibration live in `config/odometry_sensors.yaml`. The
+launch files no longer force NVIDIA rendering; GPU selection is optional
+and device-specific. The NVIDIA workaround described in the dated hardware
+session below is historical. The README also replaces its old EKF-blocker
+and geometry claims with the current setup instructions.
+
+---
+
 ## Update 2026-11-06 — first hardware session
 
 Resolved / changed since the snapshot below:

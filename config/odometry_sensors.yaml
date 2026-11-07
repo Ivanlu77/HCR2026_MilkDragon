@@ -1,0 +1,16 @@
+# Calibration for the current robot. Re-measure when replacing or moving sensors.
+mouse_odom:
+  ros__parameters:
+    counts_per_inch: 587.9
+    mount_yaw_deg: -1.21
+    mount_xy: [0.0034, 0.0017]
+
+phone_compass:
+  ros__parameters:
+    mount_yaw_deg: 0.0
+    declination_deg: 0.0
+    yaw_stddev: 0.05
+    # Preserve the existing robot's permissive compass settings. To reject
+    # magnetically disturbed readings use min_mag_accuracy: 2 and [25.0, 65.0].
+    min_mag_accuracy: -1
+    field_range_ut: [0.0, 1000.0]

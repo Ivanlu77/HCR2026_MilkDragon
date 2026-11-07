@@ -120,7 +120,7 @@ def generate_launch_description():
         }],
     )
 
-    # Fuses wheel odometry with the IMU and publishes odom -> base_link.
+    # Fuses wheel/mouse translation, phone heading and the OAK-D gyro.
     ekf = Node(
         package='robot_localization',
         executable='ekf_node',
@@ -137,7 +137,10 @@ def generate_launch_description():
         executable='mouse_odom',
         condition=IfCondition(LaunchConfiguration('use_mouse')),
         output='screen',
-        parameters=[{'device': LaunchConfiguration('mouse_device')}],
+        parameters=[
+            str(share / 'config' / 'odometry_sensors.yaml'),
+            {'device': LaunchConfiguration('mouse_device')},
+        ],
     )
 
     # Phone compass over Wi-Fi: drift-free heading for the EKF.
@@ -146,14 +149,10 @@ def generate_launch_description():
         executable='phone_compass',
         condition=IfCondition(LaunchConfiguration('use_compass')),
         output='screen',
-        parameters=[{
-            'phone_ip': LaunchConfiguration('phone_ip'),
-            # Always use the compass, even when Android rates it low or the
-            # field looks disturbed: it is the turning reference.
-            'min_mag_accuracy': -1,
-            'field_range_ut': [0.0, 1000.0],
-            'yaw_stddev': 0.05,
-        }],
+        parameters=[
+            str(share / 'config' / 'odometry_sensors.yaml'),
+            {'phone_ip': LaunchConfiguration('phone_ip')},
+        ],
     )
 
     keyboard = Node(

@@ -6,19 +6,26 @@ subscriber, an OAK-D point-cloud node, and an RGB-D/IMU mapping and
 localization launch. These instructions reproduce the workspace layout
 currently used on Ubuntu 24.04, ROS 2 Jazzy, and Python 3.12.
 
+**New device, mapping first:** follow [the complete mapping setup guide](docs/MAPPING_SETUP.md)
+from clone and dependencies through USB permissions, mouse calibration,
+phone compass, a no-motor check, RViz and map export. That path does not
+require LeRobot or PyTorch. Sections 1–6 below also support the optional
+arm/LeRobot workflows; Section 9 is camera-only visual SLAM, and Section 11
+describes the fused-odometry robot mapping and navigation stack.
+
 The workspace layout is:
 
 ~~~text
 ~/HCR_ws/
 ├── src/
-│   └── HCR2026_MilkDragon/   # this repository, ros2 branch
-├── lerobot/                  # separate LeRobot source checkout
+│   └── HCR2026_MilkDragon/   # this repository, ros2_inference branch
+├── lerobot/                  # optional LeRobot source checkout
 ├── venv/                     # Python 3.12 virtual environment
 ├── build/                    # created by colcon
 └── install/                  # created by colcon
 ~~~
 
-Keep LeRobot and the venv at the workspace root, outside src. The launch file
+Keep LeRobot (if used) and the venv at the workspace root, outside src. The launch file
 expects the virtual environment to be named venv at that location.
 
 ## 1. Install system prerequisites
@@ -43,7 +50,7 @@ The camera node uses the ROS system Python, OpenCV, and cv_bridge packages.
 ~~~bash
 mkdir -p "$HOME/HCR_ws/src"
 cd "$HOME/HCR_ws/src"
-git clone --branch ros2 \
+git clone --branch ros2_inference \
   git@github.com:Ivanlu77/HCR2026_MilkDragon.git
 ~~~
 
@@ -52,11 +59,15 @@ not configured, substitute the HTTPS URL for the same repository.
 
 ## 3. Create the venv and install LeRobot
 
+For mapping without the arm, use the minimal venv in the
+[mapping guide](docs/MAPPING_SETUP.md) instead of this section. The steps
+below install the larger environment for LeRobot/arm workflows.
+
 Create a Python 3.12 venv at the workspace root:
 
 ~~~bash
 cd "$HOME/HCR_ws"
-python3.12 -m venv venv
+/usr/bin/python3.12 -m venv venv
 ~~~
 
 Clone LeRobot alongside src. The checkout below pins the revision used for
@@ -1016,7 +1027,9 @@ map ──> odom ──> base_link ──> base_footprint
 
 RTAB-Map  ──> /map (OccupancyGrid) and map -> odom
 encoders  ──> /wheel/odom ─┬──> EKF ──> /odometry/filtered, odom -> base_link
-IMU       ─────────────────┘
+mouse     ──> /mouse/odom ─┤
+phone     ──> /phone/imu ──┤
+OAK gyro  ─────────────────┘
 /oak/rgbd/points ──> obstacles_detection ──> /obstacles ──> Nav2 costmaps
 Nav2 ──> cmd_vel_nav ──> velocity_smoother ──> cmd_vel_smoothed
      ──> collision_monitor ──> /cmd_vel ──> omni_drive
@@ -1028,26 +1041,21 @@ DepthAI driver the camera frames. Nav2 runs through
 `navigation_launch.py`, not `bringup_launch.py`, because AMCL and
 `map_server` would duplicate what RTAB-Map already provides.
 
-### Step 0: Fix the stale ROS packages first
+### Step 0: Complete device setup
 
-**This machine cannot run the EKF until its ROS packages are upgraded.**
-`ros-jazzy-diagnostic-updater` was updated to 4.2.7 without rebuilding
-the packages that link against it, so `robot_localization` and
-`twist_mux` abort at startup with:
+Follow the [new-device mapping guide](docs/MAPPING_SETUP.md) first. It covers
+the motor SDK, OAK-D/mouse permissions and phone app/network setup; these
+are not supplied by `colcon build`. Use matching ROS apt package versions.
+A previous workstation installation mixed `diagnostic_updater` versions,
+causing `robot_localization` and `twist_mux` to abort with:
 
 ~~~text
 undefined symbol: _ZN18diagnostic_updater7UpdaterC1E...
 ~~~
 
-Fixed rebuilds are already in the apt repository. Upgrade before going
-further:
-
-~~~bash
-sudo apt update
-sudo apt upgrade
-~~~
-
-Then confirm the EKF actually starts:
+If this occurs, update/reinstall matching ROS packages as described in
+the guide. It is not an expected prerequisite on a consistent fresh
+installation. To check whether the EKF starts independently:
 
 ~~~bash
 source /opt/ros/jazzy/setup.bash
@@ -1070,22 +1078,22 @@ source install/setup.bash
 
 ### Step 2: Measure the robot
 
-The defaults are inherited from LeKiwi, not from this chassis. Every
-number below changes how far the robot thinks it has travelled, so
-measure them before trusting any of it:
+The launch defaults include this chassis's measured wheel/base radii.
+Re-measure for a different robot; these values determine distance and yaw:
 
 | Value | Default | What it is |
 | --- | --- | --- |
-| `wheel_radius` | 0.05 | Wheel radius in metres, loaded. |
-| `base_radius` | 0.125 | Centre of the base to each wheel contact. |
+| `wheel_radius` | 0.0483 | Wheel radius in metres, loaded. |
+| `base_radius` | 0.12781 | Centre of the base to each wheel contact. |
 | `base_height` | 0.05 | Height of `base_link` above the floor. |
-| `robot_radius` | 0.25 | In `config/nav2.yaml`. Must cover the widest part of the chassis, including the arm. |
+| Mapping `robot_radius` | 0.20 | In `config/mapping_costmap.yaml`, plus 0.01 m footprint padding. Include attached equipment when measuring. |
+| Navigation `robot_radius` | 0.09 | Existing close-approach setting in `config/nav2.yaml`; it intentionally understates the chassis. Reconfigure before navigation on a new robot. |
 | `wheel_ids` | `[7, 8, 9]` | Servo IDs, left, back, right. |
 
-With `wheel_radius 0.05` and `max_raw_speed 2500` the drive tops out
-near **0.22 m/s** forward. The Nav2 velocity limits are set below that on
-purpose. If you raise them, the inverse kinematics silently scales all
-three wheels down and the robot moves slower than Nav2 believes.
+The drive scales wheel commands together when `max_raw_speed` is reached.
+Keep commanded speeds within the calibrated base capability. Mouse CPI,
+mount offsets and phone orientation are configured in
+`config/odometry_sensors.yaml`; see the mapping guide for calibration.
 
 ### Step 3: Check the drive and odometry on blocks
 
@@ -1144,6 +1152,22 @@ the `/map` topic fill in:
 ros2 topic echo /map --field info --once
 ros2 topic hz /odometry/filtered
 ~~~
+
+The mapping RViz layout shows the RGB-D scene with the RTAB-Map `MapCloud`
+plugin on `/mapData`, alongside the white/free and black/occupied `/map`.
+`Collision costs (obstacles and inflation)` overlays a real Nav2 costmap
+on `/mapping_costmap/costmap` using RViz's `costmap` colour scheme. This
+adds coloured obstacle and inflation bands; `Robot collision footprint`
+draws the robot outline in red. Toggle the 3D RGB map display to inspect
+the 2D collision costs without the scene obscuring them.
+
+This mapping-only costmap starts no navigation controllers. Its parameters
+are in `config/mapping_costmap.yaml`: 0.20 m chassis radius, 0.01 m footprint
+padding, and 0.30 m inflation radius. These describe the chassis; adjust
+the footprint if attached equipment extends beyond it. The saved `/map`
+remains an occupancy grid; the costmap is calculated from it and live
+camera obstacles. Disable the extra computation with
+`mapping_costmap:=false` if only the original occupancy map is needed.
 
 The map must cover everywhere you want to drive. The planner is
 configured with `allow_unknown: false`, so the robot will refuse to plan
@@ -1261,16 +1285,14 @@ bumpers or short-range sensors before unsupervised operation.
 
 ### What was and was not verified
 
-Verified on this workstation without the robot connected: the package
-builds, all four launch files compose, `ament_flake8` and `ament_pep257`
-pass on the new files, and 27 unit tests pass. The odometry chain was run
-live in dry-run mode: commanding 0.10 m/s for 2.0 s produced exactly
-0.2000 m of integrated travel, commanding 0.5 rad/s for 2.0 s produced
-1.01 rad of yaw, and driving forward at a non-zero heading rotated into
-the odom frame correctly.
+On the development workstation, live wheel/mouse/phone streams and the
+EKF-to-RTAB-Map subscription chain have been observed. The mapping costmap
+was also tested in an isolated ROS domain with static/live obstacles,
+inflation, a published robot footprint, and no velocity publishers.
+RGB-D point clouds and coloured cost overlays were visually checked in RViz.
 
-Not yet verified, because it needs the hardware: encoder reads from the
-real servos, the kinematic constants, the EKF (blocked by Step 0),
-RTAB-Map's tuned occupancy grid against a real room, obstacle detection,
-and every Nav2 tuning value. Treat Steps 2 and 3 as mandatory rather
-than optional.
+A separate clean-machine installation has not been performed. Geometry,
+encoder directions, mouse CPI, phone magnetic interference, and camera IMU
+axes must be checked on each new robot. Navigation tuning and collision
+avoidance still require supervised hardware validation; a coloured costmap
+display alone does not validate them.
