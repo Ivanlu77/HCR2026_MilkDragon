@@ -211,6 +211,12 @@ def test_no_arm_observation_publishes_images_and_marked_mock_state():
     bridge.head_pub = SimpleNamespace(publish=head_messages.append)
     bridge.wrist_pub = SimpleNamespace(publish=wrist_messages.append)
     bridge.state_pub = SimpleNamespace(publish=state_messages.append)
+    cursor_messages = []
+    bridge.cursor_pub = SimpleNamespace(publish=cursor_messages.append)
+    bridge._cursor = SO101Bridge._cursor.__get__(bridge)
+    bridge.state_lock = threading.Lock()
+    bridge.chunk = None
+    bridge.chunk_stamp = 0
     bridge.mock_joint_positions = [0.0] * 6
     bridge.quality = 90
 
@@ -222,6 +228,9 @@ def test_no_arm_observation_publishes_images_and_marked_mock_state():
     assert state_messages[0].header.frame_id == 'simulated_no_arm'
     assert list(state_messages[0].position) == [0.0] * 6
     assert list(state_messages[0].name) == list(JOINT_NAMES)
+    assert len(cursor_messages) == 1
+    assert cursor_messages[0].time_ref.sec == 0
+    assert cursor_messages[0].time_ref.nanosec == 0
 
 
 @pytest.mark.parametrize('change', [
@@ -289,6 +298,7 @@ def test_received_chunk_replaces_tail_and_estop_latches():
     bridge.use_arm = True
     bridge.estopped = False
     bridge.chunk = [(0.0, [99.0] * 6)]
+    bridge.chunk_stamp = 0
     bridge.next_index = 1
     bridge.holding = True
 
@@ -342,7 +352,7 @@ def test_new_trajectory_replaces_unplayed_tail_and_timeout_holds():
     bridge.last_command_at = None
     bridge.chunk = parse_trajectory(
         trajectory(), 15, 30, bridge.lower, bridge.upper)
-    bridge.received_at = time.monotonic() - 0.07
+    bridge.received_at = bridge.anchor_at = time.monotonic() - 0.07
     bridge.next_index = 0
 
     SO101Bridge.execute_due(bridge)
@@ -350,13 +360,175 @@ def test_new_trajectory_replaces_unplayed_tail_and_timeout_holds():
     assert bridge.next_index == 3  # missed points are not replayed
 
     bridge.chunk = [(0.0, [4.0] * 6)]
-    bridge.received_at = time.monotonic()
+    bridge.received_at = bridge.anchor_at = time.monotonic()
     bridge.next_index = 0
     SO101Bridge.execute_due(bridge)
     assert len(bridge.robot.commands) == 2
     assert bridge.next_index == 1
 
-    bridge.received_at = time.monotonic() - 1
+    bridge.received_at = bridge.anchor_at = time.monotonic() - 1
     SO101Bridge.execute_due(bridge)
     SO101Bridge.execute_due(bridge)
     assert len(bridge.robot.commands) == 3  # one measured-pose hold
+
+
+NOW_NS = 1_700_000_000 * 1_000_000_000
+
+
+def rtc_trajectory(stamp_ns, delay=0, source=0, count=40, hz=30):
+    """Build one RTC trajectory anchored at a Jetson observation stamp."""
+    message = trajectory(count, hz)
+    message.header.frame_id = f'policy_action_rtc:{delay}:{source}'
+    message.header.stamp.sec, message.header.stamp.nanosec = divmod(
+        stamp_ns, 1_000_000_000)
+    return message
+
+
+def rtc_bridge(now_ns=NOW_NS):
+    """Build a bridge with only the state needed for RTC trajectories."""
+    warnings = []
+
+    class Bridge:
+        on_trajectory = SO101Bridge.on_trajectory
+
+        def get_logger(self):
+            return SimpleNamespace(
+                info=lambda _message: None, warn=warnings.append)
+
+        def get_clock(self):
+            return SimpleNamespace(
+                now=lambda: SimpleNamespace(nanoseconds=bridge.now_ns))
+
+    bridge = Bridge()
+    bridge.now_ns = now_ns
+    bridge.warnings = warnings
+    bridge.state_lock = threading.Lock()
+    bridge.count = 15
+    bridge.control_hz = 30
+    bridge.rtc_max_latency = 0.6
+    bridge.lower = [-100] * 6
+    bridge.upper = [100] * 6
+    bridge.enabled = True
+    bridge.use_arm = True
+    bridge.estopped = False
+    bridge.chunk = None
+    bridge.chunk_stamp = 0
+    bridge.received_at = bridge.anchor_at = None
+    bridge.next_index = 0
+    bridge.holding = True
+    return bridge
+
+
+def test_parse_trajectory_accepts_rtc_contract():
+    """RTC chunks are stamped, may be long, and declare their prefix."""
+    parsed = parse_trajectory(
+        rtc_trajectory(NOW_NS, 5, NOW_NS - 1), 15, 30, [-100] * 6, [100] * 6)
+    assert len(parsed) == 40
+    assert so101_bridge.parse_rtc_frame('policy_action_rtc:5:7') == (5, 7)
+    assert so101_bridge.parse_rtc_frame('policy_action') is None
+
+
+@pytest.mark.parametrize('change', [
+    lambda msg: setattr(msg.header, 'frame_id', 'policy_action_rtc:3:0'),
+    lambda msg: setattr(msg.header, 'frame_id', 'policy_action_rtc:0:9'),
+    lambda msg: setattr(msg.header, 'frame_id', 'policy_action_rtc:x:9'),
+    lambda msg: setattr(msg.header, 'frame_id', 'policy_action_rtc:40:9'),
+    lambda msg: setattr(msg.header.stamp, 'sec', 0) or setattr(
+        msg.header.stamp, 'nanosec', 0),
+    lambda msg: msg.points.extend(msg.points[:11]),
+])
+def test_parse_trajectory_rejects_bad_rtc_chunks(change):
+    """Inconsistent prefix metadata, missing stamps, or huge chunks fail."""
+    message = rtc_trajectory(NOW_NS, 3, NOW_NS - 1)
+    change(message)
+    with pytest.raises(ValueError):
+        parse_trajectory(message, 15, 30, [-100] * 6, [100] * 6)
+
+
+def test_rtc_chunk_is_anchored_to_its_observation_stamp():
+    """Playback skips the points that elapsed between capture and arrival."""
+    bridge = rtc_bridge()
+    observation = NOW_NS - 300_000_000  # predicted from a 300 ms old frame
+    before = time.monotonic()
+    bridge.on_trajectory(rtc_trajectory(observation))
+    assert bridge.chunk_stamp == observation
+    assert len(bridge.chunk) == 40
+    assert bridge.anchor_at == pytest.approx(before - 0.3, abs=0.05)
+    assert bridge.received_at - bridge.anchor_at == pytest.approx(0.3)
+
+
+def test_rtc_chunk_must_continue_the_chunk_being_played():
+    """A conditioned chunk is only accepted on top of its prefix source."""
+    bridge = rtc_bridge()
+    first = NOW_NS - 700_000_000
+    bridge.now_ns = first + 300_000_000
+    bridge.on_trajectory(rtc_trajectory(first))
+    assert bridge.chunk_stamp == first
+
+    second = first + 400_000_000
+    bridge.now_ns = second + 300_000_000  # 9 points late, 10 conditioned
+    bridge.on_trajectory(rtc_trajectory(second, 10, first))
+    assert bridge.chunk_stamp == second and not bridge.warnings
+
+    third = second + 400_000_000
+    bridge.now_ns = third + 300_000_000
+    bridge.on_trajectory(rtc_trajectory(third, 10, first))  # stale source
+    assert bridge.chunk_stamp == second
+    assert 'prefix' in bridge.warnings[-1]
+
+    bridge.on_trajectory(rtc_trajectory(third, 5, second))  # too late
+    assert bridge.chunk_stamp == second
+    assert 'conditioned' in bridge.warnings[-1]
+
+    bridge.now_ns = third + 900_000_000
+    bridge.on_trajectory(rtc_trajectory(third, 10, second))  # too old
+    assert bridge.chunk_stamp == second
+    assert 'age' in bridge.warnings[-1]
+
+
+def test_cursor_reports_the_active_rtc_chunk():
+    """The observation cursor names the chunk the arm is executing."""
+    bridge = rtc_bridge()
+    bridge._cursor = SO101Bridge._cursor.__get__(bridge)
+    stamp = SimpleNamespace(sec=1, nanosec=2)
+    observation = NOW_NS - 300_000_000
+    bridge.on_trajectory(rtc_trajectory(observation))
+    cursor = bridge._cursor(stamp)
+    assert cursor.time_ref.sec * 1_000_000_000 + cursor.time_ref.nanosec == (
+        observation)
+    bridge.chunk = None
+    assert bridge._cursor(stamp).time_ref.sec == 0
+
+
+def test_rtc_playback_follows_observation_time_and_reception_timeout():
+    """Execution indexes from the anchor, but timeout counts from arrival."""
+    class Robot:
+        def __init__(self):
+            self.commands = []
+
+        def send_action(self, action):
+            self.commands.append(action)
+
+    bridge = rtc_bridge()
+    bridge._hold = SO101Bridge._hold.__get__(bridge)
+    bridge.get_logger = lambda: SimpleNamespace(warn=lambda _m: None)
+    bridge.hardware_lock = threading.Lock()
+    bridge.robot = Robot()
+    bridge.holding = False
+    bridge.current = [0.0] * 6
+    bridge.current_at = time.monotonic()
+    bridge.max_observation_age = 1
+    bridge.max_step = 100
+    bridge.max_speed = 3000
+    bridge.timeout = 0.6
+    bridge.last_command = None
+    bridge.last_command_at = None
+    bridge.on_trajectory(rtc_trajectory(NOW_NS - 300_000_000))
+
+    SO101Bridge.execute_due(bridge)
+    assert bridge.next_index == 10  # 300 ms after capture at 30 Hz
+    assert bridge.robot.commands[-1]['gripper.pos'] == 9.0  # point 9
+
+    bridge.received_at -= 0.7  # the chunk still has points, but no news
+    SO101Bridge.execute_due(bridge)
+    assert bridge.chunk is None and bridge.holding

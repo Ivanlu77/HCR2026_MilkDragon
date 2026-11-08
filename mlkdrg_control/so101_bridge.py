@@ -1,4 +1,22 @@
-"""Bridge SO-101 observations and timed Pi0.5 trajectories over ROS 2."""
+"""
+Bridge SO-101 observations and timed Pi0.5 trajectories over ROS 2.
+
+Two trajectory contracts are accepted from the Windows inference server:
+
+* ``policy_action`` (legacy): ``header.stamp`` is zero and playback starts
+  when the message is received.
+* ``policy_action_rtc:<delay>:<source_ns>`` (real-time chunking): ``header.stamp``
+  is the Jetson time of the observation the chunk was predicted from, so point
+  ``i`` is due at ``stamp + time_from_start[i]`` on this machine's clock.
+  ``source_ns`` names the stamp of the chunk whose unexecuted actions were used
+  as the trained-RTC prefix, and ``delay`` is how many leading points are that
+  prefix. ``source_ns=0`` means an unconditioned (fresh) chunk.
+
+Each observation is accompanied by a ``TimeReference`` cursor whose
+``header.stamp`` equals the observation stamp and whose ``time_ref`` is the
+stamp of the RTC chunk being played at that moment (zero when idle), so the
+server knows which actions the arm executes while it computes the next chunk.
+"""
 
 import math
 from pathlib import Path
@@ -15,7 +33,7 @@ import rclpy
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 
-from sensor_msgs.msg import CompressedImage, JointState
+from sensor_msgs.msg import CompressedImage, JointState, TimeReference
 
 from std_msgs.msg import Bool
 
@@ -26,6 +44,30 @@ JOINT_NAMES = (
     'shoulder_pan.pos', 'shoulder_lift.pos', 'elbow_flex.pos',
     'wrist_flex.pos', 'wrist_roll.pos', 'gripper.pos',
 )
+LEGACY_FRAME_ID = 'policy_action'
+RTC_FRAME_PREFIX = 'policy_action_rtc'
+MAX_TRAJECTORY_POINTS = 50
+
+
+def parse_rtc_frame(frame_id):
+    """Return ``(delay, source_ns)`` for an RTC frame, or None for legacy."""
+    if frame_id == LEGACY_FRAME_ID:
+        return None
+    parts = frame_id.split(':')
+    if len(parts) != 3 or parts[0] != RTC_FRAME_PREFIX:
+        raise ValueError('expected policy_action or policy_action_rtc frame_id')
+    try:
+        delay, source = int(parts[1]), int(parts[2])
+    except ValueError:
+        raise ValueError('malformed RTC frame_id') from None
+    if delay < 0 or source < 0 or (delay == 0) != (source == 0):
+        raise ValueError('RTC delay and prefix source must both be set or zero')
+    return delay, source
+
+
+def stamp_to_ns(stamp):
+    """Convert a builtin_interfaces/Time to integer nanoseconds."""
+    return stamp.sec * 1_000_000_000 + stamp.nanosec
 
 
 def resolve_joint_limits(robot, lower, upper):
@@ -75,15 +117,28 @@ def select_camera_sources(oak_available, wrist_preferred,
 
 
 def parse_trajectory(message, count, control_hz, lower, upper):
-    """Validate the trajectory; return relative seconds and poses."""
-    if message.header.frame_id != 'policy_action':
-        raise ValueError('expected policy_action frame_id')
-    if message.header.stamp.sec or message.header.stamp.nanosec:
-        raise ValueError('trajectory stamp must be zero')
+    """
+    Validate the trajectory; return relative seconds and poses.
+
+    ``count`` is the exact point count of legacy trajectories. RTC chunks may
+    carry 2 to ``MAX_TRAJECTORY_POINTS`` points, more than their prefix.
+    """
+    rtc = parse_rtc_frame(message.header.frame_id)
+    stamped = bool(message.header.stamp.sec or message.header.stamp.nanosec)
+    if rtc is None:
+        if stamped:
+            raise ValueError('trajectory stamp must be zero')
+        if len(message.points) != count:
+            raise ValueError('unexpected trajectory point count')
+    else:
+        if not stamped or message.header.stamp.sec < 0:
+            raise ValueError('RTC trajectory must carry its observation stamp')
+        if not 2 <= len(message.points) <= MAX_TRAJECTORY_POINTS:
+            raise ValueError('unexpected trajectory point count')
+        if rtc[0] >= len(message.points):
+            raise ValueError('RTC prefix covers the whole trajectory')
     if list(message.joint_names) != list(JOINT_NAMES):
         raise ValueError('unexpected joint order')
-    if len(message.points) != count:
-        raise ValueError('unexpected trajectory point count')
 
     result = []
     previous = -1.0
@@ -153,6 +208,7 @@ class SO101Bridge(Node):
         self.declare_parameter('control_hz', 30.0)
         self.declare_parameter('trajectory_points', 15)
         self.declare_parameter('trajectory_timeout_s', 0.6)
+        self.declare_parameter('rtc_max_latency_s', 0.6)
         self.declare_parameter('max_observation_age_s', 0.15)
         self.declare_parameter('jpeg_quality', 90)
         self.declare_parameter('max_step', 2.0)
@@ -169,6 +225,7 @@ class SO101Bridge(Node):
         self.control_hz = float(param('control_hz'))
         self.count = int(param('trajectory_points'))
         self.timeout = float(param('trajectory_timeout_s'))
+        self.rtc_max_latency = float(param('rtc_max_latency_s'))
         self.max_observation_age = float(param('max_observation_age_s'))
         self.quality = int(param('jpeg_quality'))
         self.max_step = float(param('max_step'))
@@ -196,6 +253,9 @@ class SO101Bridge(Node):
         if (not math.isfinite(self.timeout) or
                 self.timeout <= (self.count - 1) / self.control_hz):
             raise ValueError('trajectory timeout must cover all points')
+        if (not math.isfinite(self.rtc_max_latency) or
+                self.rtc_max_latency <= 0):
+            raise ValueError('rtc_max_latency_s must be positive')
         if (not math.isfinite(self.max_observation_age) or
                 self.max_observation_age <= 0):
             raise ValueError('max_observation_age_s must be positive')
@@ -220,7 +280,9 @@ class SO101Bridge(Node):
         self.current = None
         self.current_at = None
         self.chunk = None
+        self.chunk_stamp = 0
         self.received_at = None
+        self.anchor_at = None
         self.next_index = 0
         self.last_command = None
         self.last_command_at = None
@@ -301,6 +363,8 @@ class SO101Bridge(Node):
             qos_profile_sensor_data)
         self.state_pub = self.create_publisher(
             JointState, '/so101/joint_states', qos_profile_sensor_data)
+        self.cursor_pub = self.create_publisher(
+            TimeReference, '/so101/policy_cursor', qos_profile_sensor_data)
         self.create_subscription(
             JointTrajectory, '/so101/policy_trajectory',
             self.on_trajectory, 1)
@@ -328,20 +392,54 @@ class SO101Bridge(Node):
             chunk = parse_trajectory(
                 message, self.count, self.control_hz,
                 self.lower, self.upper)
+            rtc = parse_rtc_frame(message.header.frame_id)
         except ValueError as exc:
             self.get_logger().warn(f'Rejected policy trajectory: {exc}')
             return
+        now = time.monotonic()
+        stamp = 0
+        age = 0.0
+        if rtc is not None:
+            stamp = stamp_to_ns(message.header.stamp)
+            age = (self.get_clock().now().nanoseconds - stamp) / 1e9
+            if not -0.01 <= age <= self.rtc_max_latency:
+                self.get_logger().warn(
+                    f'Rejected RTC trajectory: observation age {age:.3f}s '
+                    f'outside [0, {self.rtc_max_latency}]')
+                return
+            age = max(0.0, age)
+        # Index of the point already due on arrival; earlier ones are skipped.
+        late = sum(1 for offset, _ in chunk if offset <= age) - 1
+        reason = None
         with self.state_lock:
             if self.estopped:
                 return
-            self.chunk = chunk
-            self.received_at = time.monotonic()
-            self.next_index = 0
-            self.holding = False
+            if rtc is not None:
+                delay, source = rtc
+                if source and (self.chunk is None or self.chunk_stamp != source):
+                    reason = ('its RTC prefix is not the trajectory being '
+                              'played')
+                elif source and late > delay:
+                    reason = (f'it arrived {late} steps after its observation '
+                              f'but only {delay} were conditioned')
+                elif late >= len(chunk) - 1:
+                    reason = 'it has no future points left'
+            if reason is None:
+                self.chunk = chunk
+                self.chunk_stamp = stamp
+                self.received_at = now
+                self.anchor_at = now - age
+                self.next_index = 0
+                self.holding = False
+        if reason is not None:
+            self.get_logger().warn(f'Rejected RTC trajectory: {reason}')
+            return
         if not self.enabled:
             self.get_logger().info(
-                f'DRY RUN: received {len(chunk)} points; '
-                f'first={chunk[0][1]} last={chunk[-1][1]}')
+                f'DRY RUN: received {len(chunk)} points '
+                f'({"legacy" if rtc is None else f"rtc delay={rtc[0]}"}, '
+                f'starting at {late}); '
+                f'first={chunk[max(late, 0)][1]} last={chunk[-1][1]}')
 
     def on_estop(self, message):
         """Latch emergency hold until process restart."""
@@ -349,7 +447,7 @@ class SO101Bridge(Node):
             with self.state_lock:
                 self.estopped = True
                 self.chunk = None
-                self.received_at = time.monotonic()
+                self.received_at = self.anchor_at = time.monotonic()
                 self.holding = False
             self.get_logger().error(
                 'E-stop latched; restart bridge to reset')
@@ -395,9 +493,21 @@ class SO101Bridge(Node):
             state.position = (current if self.use_arm else
                               self.mock_joint_positions)
             self.state_pub.publish(state)
+            self.cursor_pub.publish(self._cursor(stamp))
         except Exception as exc:
             self.get_logger().error(f'Bridge observation failed: {exc}')
             raise
+
+    def _cursor(self, stamp):
+        """Report which RTC chunk was playing when this observation was taken."""
+        with self.state_lock:
+            active = self.chunk_stamp if self.chunk is not None else 0
+        cursor = TimeReference()
+        cursor.header.stamp = stamp
+        cursor.time_ref.sec, cursor.time_ref.nanosec = divmod(
+            active, 1_000_000_000)
+        cursor.source = 'so101_bridge'
+        return cursor
 
     def _image(self, bgr, stamp):
         ok, encoded = cv2.imencode(
@@ -439,8 +549,8 @@ class SO101Bridge(Node):
                 if self.estopped or self.chunk is None:
                     self._hold(now)
                     return
-                age = now - self.received_at
-                if (age > self.timeout or
+                age = now - self.anchor_at
+                if (now - self.received_at > self.timeout or
                         age >= self.chunk[-1][0] + 1 / self.control_hz):
                     self.chunk = None
                     self._hold(now)

@@ -44,6 +44,9 @@ def generate_launch_description():
             'trajectory_timeout_s': ParameterValue(
                 LaunchConfiguration('trajectory_timeout_s'),
                 value_type=float),
+            'rtc_max_latency_s': ParameterValue(
+                LaunchConfiguration('rtc_max_latency_s'),
+                value_type=float),
             'joint_min': ParameterValue(
                 LaunchConfiguration('joint_min'), value_type=List[float]),
             'joint_max': ParameterValue(
@@ -82,6 +85,7 @@ def generate_launch_description():
         DeclareLaunchArgument('control_hz', default_value='30.0'),
         DeclareLaunchArgument('trajectory_points', default_value='15'),
         DeclareLaunchArgument('trajectory_timeout_s', default_value='0.6'),
+        DeclareLaunchArgument('rtc_max_latency_s', default_value='0.6'),
         DeclareLaunchArgument(
             'joint_min',
             default_value='[0.0]'),

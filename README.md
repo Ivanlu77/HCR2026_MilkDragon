@@ -625,19 +625,20 @@ writes disabled. Set `use_arm:=false` to use both cameras and a marked simulated
 joint state without opening an arm. In that mode received trajectories are
 printed to the launch terminal and never executed.
 
-**Current 25-point model settings:** the code defaults to 15 points, so pass
-`--chunk-steps 25` to Windows and `trajectory_points:=25`
-and `trajectory_timeout_s:=1.0` to the Linux launch. Keep both control rates at
-30 Hz. A 25-point chunk has offsets from 0 to 0.8 seconds; the bridge requires
-the timeout to be greater than 0.8 seconds, so its 0.6-second default cannot
-be used with 25 points. In no-arm mode these settings are useful for matching
-the future arm run, although received chunks are logged regardless of length.
+**Current model (`models/Pi05_rtc`):** a Pi0.5 fine-tune with 12-dim
+state/action (six joints plus six zero-padding slots), `chunk_size=40`, and
+training-time RTC (`rtc_training_max_delay=15`). With RTC (the default on both
+sides) no point-count or timeout overrides are needed on Linux; the
+`trajectory_points` argument only applies to legacy `--no-rtc` chunks. The
+complete two-computer setup is in
+[Set up RTC inference step by step](#set-up-rtc-inference-step-by-step).
 
 | Direction | Topic | ROS type |
 | --- | --- | --- |
 | Linux to Windows | `/so101/head/image/compressed` | `sensor_msgs/msg/CompressedImage` |
 | Linux to Windows | `/so101/wrist/image/compressed` | `sensor_msgs/msg/CompressedImage` |
 | Linux to Windows | `/so101/joint_states` | `sensor_msgs/msg/JointState` |
+| Linux to Windows | `/so101/policy_cursor` | `sensor_msgs/msg/TimeReference` |
 | Windows to Linux | `/so101/policy_trajectory` | `trajectory_msgs/msg/JointTrajectory` |
 | Local safety input | `/so101/estop` | `std_msgs/msg/Bool` |
 
@@ -646,6 +647,39 @@ The six joint names are `shoulder_pan.pos`, `shoulder_lift.pos`,
 The three observation messages from one read share a timestamp. Keep the
 training image orientation and resolution: `head` is OAK-D CAM_A and `wrist`
 is a 640×480 RGB image. The bridge converts both to JPEG for transport.
+
+### Real-time chunking (RTC) with the Windows server
+
+The `models/Pi05_rtc` checkpoint was trained with `rtc_training_max_delay=15`
+(training-time RTC). The Windows server in the `Local_Inference_Windows`
+branch runs it in LeRobot's `trained` RTC mode: while the model computes the
+next chunk, the arm keeps executing the current one, and those in-flight
+actions are hard-inpainted as the first `delay` actions of the new chunk. The
+new chunk therefore continues exactly where the arm is when it arrives.
+
+Neither computer needs a synchronized clock. All times are Jetson ROS times:
+
+* With every observation the bridge publishes `/so101/policy_cursor`.
+  `header.stamp` equals the observation stamp; `time_ref` is the stamp of the
+  RTC chunk being played at that moment (zero when idle or holding).
+* An RTC trajectory has `header.frame_id = policy_action_rtc:<delay>:<source>`
+  and `header.stamp` = the observation time it is aligned to. Point `i` is due
+  at `stamp + time_from_start[i]` on the Jetson clock, so points that elapsed
+  in transit are skipped. `<source>` is the stamp of the chunk whose unexecuted
+  actions formed the prefix (`0` = a fresh, unconditioned chunk).
+* The bridge accepts a conditioned chunk only if `<source>` is the chunk it
+  is still playing and the chunk arrived no more than `<delay>` points late.
+  It also requires the observation age at arrival to be at most
+  `rtc_max_latency_s` (default 0.6 s). Rejected chunks leave the current
+  chunk playing. `trajectory_timeout_s` (0.6 s) still counts from the last
+  accepted arrival, so the arm holds if the server stops.
+* RTC chunks may carry 2–50 points (the server sends the checkpoint's 40);
+  `trajectory_points` applies only to legacy `policy_action` chunks, whose
+  stamp is still zero and which still play from reception.
+
+Run the bridge unchanged (`ros2 launch mlkdrg_control so101_bridge.launch.py`,
+`ROS_DOMAIN_ID=10`). On Windows, start the server with the same domain ID;
+RTC is the default and `--no-rtc` selects the legacy contract.
 
 ### Connect the computers
 
@@ -760,8 +794,7 @@ cd "$HOME/HCR_ws"
 source /opt/ros/jazzy/setup.bash
 source install/setup.bash
 source src/HCR2026_MilkDragon/set_ros_domain_10.bash
-ros2 launch mlkdrg_control so101_bridge.launch.py \
-  use_arm:=false trajectory_points:=25 trajectory_timeout_s:=1.0
+ros2 launch mlkdrg_control so101_bridge.launch.py use_arm:=false
 ~~~
 
 The launch defaults to `use_arm:=true` and `enable_hardware:=false`. With
@@ -788,7 +821,7 @@ Each image command should print `jpeg`; the state should show
 `frame_id: simulated_no_arm`. To test only the receiving callback without
 Windows, publish a one-point sample from another sourced Linux terminal.
 The no-arm launch prints it under `NO ARM`; **do not** use this sample to test
-arm execution, which requires a valid 25-point chunk and six joint names.
+arm execution, which requires a valid chunk with the six joint names.
 
 ~~~bash
 ros2 topic pub --once /so101/policy_trajectory \
@@ -802,8 +835,7 @@ targets of each accepted chunk without sending motor goals:
 
 ~~~bash
 ros2 launch mlkdrg_control so101_bridge.launch.py \
-  use_arm:=true enable_hardware:=false \
-  trajectory_points:=25 trajectory_timeout_s:=1.0
+  use_arm:=true enable_hardware:=false
 ~~~
 
 Motor commands are **disabled by default**. In this mode the bridge disables
@@ -830,87 +862,149 @@ The independent control loop runs at 30 Hz even when image encoding takes
 longer than one cycle; it serializes follower bus access with observation
 reads.
 
-### Start Windows inference
+### Set up RTC inference step by step
 
-On the Windows computer, check out `Local_Inference_Windows` in a separate
-clone and follow `local_inference_windows/README.md` and
-`local_inference_windows/PI05_LINUX_HANDOFF.md` there. The Windows server
-requires a **locally fine-tuned, six-joint Pi0.5 checkpoint**, its matching
-dataset metadata, and the training task text. It will reject the base Pi0.5
-model and unrelated 12- or 32-dimensional datasets. The checkpoint must be
-able to output at least 25 steps; the server rejects a `--chunk-steps` value
-above its configured `chunk_size`. To make a separate Windows clone:
+Run these steps once, in order. Linux is the Jetson/robot computer
+(`/home/jay/HCR_ws`), Windows is the GPU inference PC. Both use
+`ROS_DOMAIN_ID=10` and ROS 2 Jazzy's default RMW (`rmw_fastrtps_cpp`); do not
+set `RMW_IMPLEMENTATION` differently on either side.
+
+**1. Linux: build and environment.** Complete Sections 1–5 of this README, then
+check the bridge tests pass and load the environment used for every terminal
+below (it sets `ROS_DOMAIN_ID=10`):
+
+~~~bash
+source /home/jay/HCR_ws/use_lerobot_ros.bash
+cd /home/jay/HCR_ws && colcon build --symlink-install --packages-select mlkdrg_control
+~~~
+
+**2. Network.** Connect the two computers by Ethernet and give the link static
+addresses, e.g. Linux `192.168.50.1/24` and Windows `192.168.50.2/24` (no
+gateway). On Windows, mark the Ethernet network *Private* and allow the ROS 2
+Python executable (or UDP ports 7400–7600) through Windows Defender Firewall.
+Confirm `ping` works in both directions, then run the link test in
+[Test the ROS 2 link without the arm](#test-the-ros-2-link-without-the-arm).
+Disable Wi-Fi/VPN on the Windows PC during the first test if discovery fails.
+
+**3. Windows: ROS 2 Jazzy and Python.** Install ROS 2 Jazzy for Windows
+(pixi-based binary install, e.g. under `D:\Programs\ros2\jazzy`). In every
+Windows PowerShell used below, load it like this (also in
+`local_inference_windows/ros2_env.txt` on the Windows branch):
+
+~~~powershell
+cd D:\Programs\ros2\jazzy
+pixi shell
+. D:\Programs\ros2\jazzy\local_setup.ps1
+$env:ROS_DOMAIN_ID = "10"
+~~~
+
+The **same Python** must import ROS 2, CUDA PyTorch and LeRobot, so install the
+Python packages from inside that shell (LeRobot needs Python ≥ 3.12; check with
+`python --version`). Use a CUDA build of PyTorch that supports your GPU
+(RTX 50-series needs CUDA 12.8 wheels or newer):
+
+~~~powershell
+python -m pip install torch torchvision --index-url https://download.pytorch.org/whl/cu128
+git clone https://github.com/huggingface/lerobot.git D:\src\lerobot
+cd D:\src\lerobot
+git checkout dd5313e305ff7aaa5b6c7b4769d1b26650ce250b
+python -m pip install -e ".[pi]"
+~~~
+
+This is the same upstream LeRobot commit as `/home/jay/HCR_ws/lerobot`. It is
+required: older commits (such as `d3793b7e`) cannot load `rtc_training_max_delay`
+or run `RTCConfig(mode="trained")`. The Linux checkout's local edits only touch
+the SO-101 follower driver and are not needed on Windows.
+
+**4. Windows: inference code.** Clone the Windows branch and run its tests:
 
 ~~~powershell
 git clone --branch Local_Inference_Windows `
-  https://github.com/Ivanlu77/HCR2026_MilkDragon.git `
-  HCR2026_MilkDragon_Inference
-Set-Location HCR2026_MilkDragon_Inference
+  https://github.com/Ivanlu77/HCR2026_MilkDragon.git D:\src\HCR2026_MilkDragon_Inference
+cd D:\src\HCR2026_MilkDragon_Inference
+python -c "import torch, lerobot, rclpy, sensor_msgs, trajectory_msgs; print(torch.cuda.is_available())"
+python -m unittest discover -s local_inference_windows/tests -v
 ~~~
 
-If you already have a separate Windows clone on that branch, use it instead.
-Follow its README to load the installed Windows ROS 2 environment before
-starting the server. From that clone's root in PowerShell, use a Python
-environment that can import ROS 2, LeRobot and CUDA PyTorch together. Replace
-the example checkpoint, dataset and task values with those used to train your
-25-step model:
+The import check must print `True`.
 
-First confirm the three Linux observations reach Windows. Run each rate check
-separately and stop it with Ctrl+C:
+**5. Copy the model.** Copy the whole `models/Pi05_rtc` folder (about 9.4 GB)
+to Windows, e.g. `D:\models\Pi05_rtc`. It must keep the `tokenizer/`
+subfolder next to `policy_preprocessor.json`; the server refuses to start
+without it. From Linux, for example (requires OpenSSH Server on Windows; a USB
+drive works too):
+
+~~~bash
+scp -r /home/jay/HCR_ws/src/HCR2026_MilkDragon/models/Pi05_rtc \
+  <windows-user>@192.168.50.2:D:/models/
+~~~
+
+The `--task` text must be exactly a task string from the training dataset
+(`meta/tasks.parquet` of `Lerobot_1028_12_dim`; that dataset has two tasks).
+
+**6. Linux: start the bridge in dry run.** Motor writes stay disabled:
+
+~~~bash
+source /home/jay/HCR_ws/use_lerobot_ros.bash
+ros2 launch mlkdrg_control so101_bridge.launch.py use_arm:=true enable_hardware:=false
+~~~
+
+Use `use_arm:=false` instead to test with cameras only (simulated zero joint
+state; trajectories are only printed).
+
+**7. Windows: check the observations, then start the server.** In the loaded
+ROS 2 shell, each rate should be about 30 Hz (stop each with Ctrl+C):
 
 ~~~powershell
-$env:ROS_DOMAIN_ID = '10'
 ros2 topic hz /so101/head/image/compressed
 ros2 topic hz /so101/wrist/image/compressed
 ros2 topic hz /so101/joint_states
+ros2 topic hz /so101/policy_cursor
 ~~~
-
-Then start the server from the same PowerShell environment:
 
 ~~~powershell
-python -c "import torch, lerobot, rclpy, sensor_msgs, trajectory_msgs; print(torch.cuda.is_available())"
+cd D:\src\HCR2026_MilkDragon_Inference
 python -m local_inference_windows.server `
-  --checkpoint C:\models\so101\pi05_finetuned `
-  --dataset-root C:\data\my_dataset `
-  --task "Pick and place the vial from the table to the platform." `
-  --device cuda --infer-hz 3 --control-hz 30 --chunk-steps 25
+  --checkpoint D:\models\Pi05_rtc `
+  --task "<exact training task text>" `
+  --device cuda --infer-hz 3 --control-hz 30
 ~~~
 
-The import check should print `True` for CUDA when using `--device cuda`.
-The fine-tuned checkpoint needs `config.json`, `model.safetensors`,
-`policy_preprocessor.json`, and
-`policy_postprocessor.json`; the dataset root needs `meta/info.json`.
-The command requests three inference calls per second, each producing 25
-absolute position targets at 30 Hz. Windows can publish a new chunk before
-the bridge finishes the previous one; the new chunk replaces its unplayed
-tail. The server rejects observations older than 250 ms before inference,
-results based on observations older than 500 ms after inference, and input
-timestamp skew above 100 ms.
+Startup loads the model, runs three warm-up inferences and logs their times,
+then prints `Ready: trained RTC, max delay 15, 40 points at 30.0 Hz`. If it
+warns that inference is longer than the trained RTC delay, chunks will be
+rejected: inference plus network must stay under about 500 ms (15 steps).
+If loading needs Hugging Face access for PaliGemma files, run
+`hf auth login` with an account that has accepted the PaliGemma license.
+Never put the token in code. Once the files are cached you can set
+`$env:HF_HUB_OFFLINE = "1"`; incomplete caches then fail with a clear error.
 
-Start the Linux bridge first, then the Windows server. In no-arm mode the
-Windows model receives **simulated zero joint positions** by default, so its
-predictions are for checking the transport and message format only. If the
-training data requires a representative initial pose, pass six calibrated
-values with the Linux launch argument
-`mock_joint_positions:='[v1,v2,v3,v4,v5,v6]'` after replacing each `v` with a
-numeric value. No-arm mode never sends motor commands.
-
-Confirm `/so101/policy_trajectory` appears on Linux and contains the six
-calibrated joint names in the documented order. Its header has
-`frame_id=policy_action` and a zero timestamp; point offsets are relative
-to Linux receipt time, so the two computer clocks need not match for playback.
-Check the endpoint and one returned chunk in a sourced Linux terminal:
+**8. Linux: verify the chunks.** In dry run the bridge logs each accepted
+chunk, e.g. `DRY RUN: received 40 points (rtc delay=11, starting at 10)`.
+The first chunk is `rtc delay=0` (fresh); later ones should all show a
+non-zero delay. Warnings starting `Rejected RTC trajectory` mean chunks are
+arriving too late or out of sequence. To inspect one message:
 
 ~~~bash
-ros2 topic info -v /so101/policy_trajectory
 ros2 topic echo /so101/policy_trajectory trajectory_msgs/msg/JointTrajectory --once
 ~~~
 
-The trajectory should contain 25 points with six positions each. Keep
-`enable_hardware:=false` while checking the real arm; it logs the first and
-last targets of each accepted chunk without writing motor goals. The no-arm
-mode logs every point regardless of whether the trajectory would pass arm
-validation.
+Its `frame_id` is `policy_action_rtc:<delay>:<source>`, its stamp is a Jetson
+observation time, and it has 40 points of six positions each.
+
+**9. Enable motion** only after checking the targets in dry run, as described
+in the next section, with the default RTC settings:
+
+~~~bash
+ros2 launch mlkdrg_control so101_bridge.launch.py \
+  use_arm:=true enable_hardware:=true max_step:=2.0 max_speed:=60.0
+~~~
+
+Start order is always bridge first, then server. Stopping the server makes the
+arm hold within `trajectory_timeout_s` (0.6 s). To use the old
+unconditioned contract instead, add `--no-rtc --chunk-steps 15` on Windows
+(legacy chunks have `frame_id=policy_action`, a zero stamp, and must have
+exactly `trajectory_points` points).
 
 ### Enable motion after checking limits
 
@@ -941,7 +1035,6 @@ for the selected `robot_id` automatically:
 ~~~bash
 ros2 launch mlkdrg_control so101_bridge.launch.py \
   use_arm:=true enable_hardware:=true \
-  trajectory_points:=25 control_hz:=30.0 trajectory_timeout_s:=1.0 \
   max_step:=2.0 max_speed:=60.0 max_gripper_torque:=300
 ~~~
 
@@ -959,13 +1052,12 @@ range than the calibration file provides. The bridge still stops at startup
 if the saved calibration differs from the values stored in the servos; using
 its limits automatically does not resolve that mismatch. Add `port`,
 `robot_id`, or `wrist_camera` overrides as needed. The receiver's code
-defaults to 15 points at 30 Hz and allows 2–50 points. For your model, keep Windows
-`--chunk-steps 25` matched with Linux `trajectory_points:=25`; keep Windows
-`--control-hz 30` matched with Linux `control_hz:=30.0`. If you change either
-number later, set `trajectory_timeout_s` greater than
-`(trajectory_points - 1) / control_hz`. It rejects
-chunks with the wrong frame ID or joint order, a nonzero header timestamp,
-wrong point count, offsets that do not match the configured control rate,
+accepts RTC chunks of 2–50 points; legacy chunks must have exactly
+`trajectory_points` (default 15). Keep Windows `--control-hz 30` matched with
+Linux `control_hz:=30.0`. For legacy chunks, `trajectory_timeout_s` must be
+greater than `(trajectory_points - 1) / control_hz`. It rejects
+chunks with the wrong frame ID or joint order, a nonzero header timestamp
+on a legacy chunk (or a zero one on an RTC chunk), wrong point count, offsets that do not match the configured control rate,
 non-finite values, or targets
 outside configured limits. It accepts position targets only. A valid new
 chunk replaces the unplayed tail of the old one. At each control tick, the

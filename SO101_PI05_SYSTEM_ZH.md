@@ -52,6 +52,8 @@ Windows 端 `local_inference_windows/server.py` 需要分别收到 `head`、`wri
 
 默认 `--infer-hz 3`，即约每 333 ms 尝试一次推理。模型输入为两张图像、六个位置值和启动时提供的任务文字 `--task`。服务端只接受与这套输入输出相符的**本地微调 Pi0.5 checkpoint**及对应数据集元数据；通用基座模型不能直接作为六关节控制模型。模型生成一段动作，服务端默认取前 `--chunk-steps 15` 个六维目标。推理完成后，若最早输入在 Windows 端的接收年龄已超过默认 500 ms，这次结果也会被丢弃。
 
+**RTC（默认）**：bridge 每次发布观测时还发布 `/so101/policy_cursor`（`sensor_msgs/msg/TimeReference`，`header.stamp` 等于观测时间戳，`time_ref` 是当时正在执行的 RTC 动作块的时间戳，空闲时为 0）。Windows 用这个信息取出机械臂在推理期间将要执行的旧动作，作为 trained RTC 的硬前缀（最多 `rtc_training_max_delay=15` 步）。RTC 轨迹的 `frame_id` 为 `policy_action_rtc:<delay>:<source>`，`header.stamp` 为对齐的 Jetson 观测时间，各点按 Jetson 时钟的 `stamp + time_from_start` 执行，因此两台电脑无需时钟同步。bridge 只在 `<source>` 是正在执行的块、且迟到不超过 `<delay>` 步时接受续接块，否则继续执行旧块。详见 README 的 “Real-time chunking” 一节。以下为旧版（`--no-rtc`）契约。
+
 输出是 `JointTrajectory`：`joint_names` 固定为六关节顺序，`header.frame_id` 为 `policy_action`，`header.stamp` 为零。每个 `JointTrajectoryPoint.positions` 放六个绝对目标；`time_from_start` 是从 Linux **收到这条轨迹**起计算的相对时间。默认 `--control-hz 30` 时，第 0 点为 0 ms，第 1 点约 33.3 ms，第 14 点约 466.7 ms。Windows 轨迹 publisher 使用 reliable、队列深度 1；Linux 订阅端与之兼容。
 
 ## 第三步：Linux 接收、调度并执行轨迹
