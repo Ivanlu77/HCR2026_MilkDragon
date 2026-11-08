@@ -11,6 +11,15 @@ JOINT_NAMES = (
     "gripper.pos",
 )
 
+# Legacy chunks: header.stamp == 0, playback starts on reception at the robot.
+LEGACY_FRAME_ID = "policy_action"
+# RTC chunks: "policy_action_rtc:<delay>:<source_ns>". header.stamp is the
+# Jetson observation time the chunk is aligned to; the first <delay> points are
+# the hard-inpainted prefix copied from chunk <source_ns> (0 = fresh chunk).
+RTC_FRAME_PREFIX = "policy_action_rtc"
+MAX_TRAJECTORY_POINTS = 50
+NS_PER_S = 1_000_000_000
+
 
 def ordered_positions(names, positions):
     if len(names) != len(positions) or len(set(names)) != len(names):
@@ -42,5 +51,37 @@ def validate_action_chunk(steps, count):
 def timed_action_chunk(steps, control_hz):
     if not math.isfinite(control_hz) or control_hz <= 0:
         raise ValueError("control rate must be positive and finite")
-    return [(validate_action(step), round(index * 1_000_000_000 / control_hz))
+    return [(validate_action(step), round(index * NS_PER_S / control_hz))
             for index, step in enumerate(steps)]
+
+
+def rtc_frame_id(delay, source_ns):
+    """Encode the RTC prefix length and the chunk it was copied from."""
+    if delay < 0 or source_ns < 0 or (delay == 0) != (source_ns == 0):
+        raise ValueError("RTC delay and prefix source must both be set or zero")
+    return f"{RTC_FRAME_PREFIX}:{int(delay)}:{int(source_ns)}"
+
+
+def split_stamp(ns):
+    """Return (sec, nanosec) for a non-negative nanosecond time."""
+    if ns < 0:
+        raise ValueError("stamp must be non-negative")
+    return divmod(int(ns), NS_PER_S)
+
+
+def prefix_offset(observation_ns, source_ns, control_hz):
+    """Index in the source chunk that is due when the observation was taken."""
+    return round((observation_ns - source_ns) * control_hz / NS_PER_S)
+
+
+def estimate_delay(latency_s, control_hz, max_delay, available):
+    """Steps the robot executes before a new chunk can take over.
+
+    Mirrors LeRobot's trained-RTC estimate: ceil(latency / interval), bounded by
+    the checkpoint's rtc_training_max_delay and the unexecuted continuation.
+    Unknown latency conservatively uses the full trained delay.
+    """
+    if available <= 0:
+        return 0
+    delay = math.ceil(latency_s * control_hz) if latency_s and latency_s > 0 else max_delay
+    return max(1, min(delay, max_delay, available))

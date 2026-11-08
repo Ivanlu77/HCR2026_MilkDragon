@@ -1,5 +1,7 @@
 # π₀.₅ Windows 推理 / Linux SO-101 执行交接
 
+> **更新（RTC）**：Linux `so101_bridge`（`ros2_inference` 分支）已实现本文契约，并新增 RTC 契约：bridge 发布 `/so101/policy_cursor`（`TimeReference`），Windows 默认发布 `frame_id=policy_action_rtc:<delay>:<source>`、`header.stamp`=Jetson 观测时间的 40 点轨迹。下文的 `stamp=0`、15 点内容是旧版 `--no-rtc` 契约。完整说明见 README 的 “实时动作块（RTC）” 一节。
+
 这份文档交给 Linux 侧开发 agent。目标是让 Windows 电脑常驻运行 LeRobot π₀.₅，接收 Jetson 上的两路图像与 SO-101 follower 状态，每次生成一段关节目标轨迹，再由 Jetson 以 30 Hz 执行。当前仓库**没有 Linux ROS2 bridge 实现**，真实微调 checkpoint 也尚未提供；不能直接启用电机。
 
 ## 为什么修改

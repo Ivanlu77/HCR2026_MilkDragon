@@ -119,8 +119,128 @@ sliders. Start it on the Jetson with `bash webctl/run.sh` (listens on :8000).
 
 ## Windows policy inference (single SO-101 follower)
 
-See [local_inference_windows/README.md](local_inference_windows/README.md) for the
-Windows ROS2 inference node and the Linux robot bridge interface.
+The Windows PC runs the fine-tuned π₀.₅ model (`Pi05_rtc`) and sends timed joint
+targets to the Jetson's `so101_bridge` (branch `ros2_inference`, package
+`mlkdrg_control`) over ROS 2 on Ethernet. Real-time chunking (RTC) is on by
+default: the model's next chunk is conditioned on the actions the arm executes
+while it is being computed, so chunks join without jumps. Protocol details are
+in [local_inference_windows/README.md](local_inference_windows/README.md)
+(Chinese) and the `ros2_inference` branch README, section *Real-time chunking*.
+
+### Setup, step by step
+
+Both computers use `ROS_DOMAIN_ID=10` and ROS 2 Jazzy's default RMW
+(`rmw_fastrtps_cpp`).
+
+**1. Network.** Connect the PCs by Ethernet with static addresses, e.g. Jetson
+`192.168.50.1/24` and Windows `192.168.50.2/24` (no gateway). Mark the Windows
+Ethernet network *Private* and allow the ROS 2 Python executable (or UDP ports
+7400–7600) through Windows Defender Firewall. `ping` both ways. If discovery
+fails, temporarily disable Wi-Fi/VPN on Windows.
+
+**2. ROS 2 Jazzy on Windows.** Install the pixi-based Jazzy binary, e.g. under
+`D:\Programs\ros2\jazzy`. Load it in **every** PowerShell used below
+(same as [local_inference_windows/ros2_env.txt](local_inference_windows/ros2_env.txt)):
+
+```powershell
+cd D:\Programs\ros2\jazzy
+pixi shell
+. D:\Programs\ros2\jazzy\local_setup.ps1
+$env:ROS_DOMAIN_ID = "10"
+```
+
+**3. Python packages, in that same shell.** One Python must import ROS 2, CUDA
+PyTorch and LeRobot. LeRobot needs Python ≥ 3.12 (`python --version`). Pick the
+PyTorch CUDA build for your GPU (RTX 50-series needs CUDA 12.8 or newer):
+
+```powershell
+python -m pip install torch torchvision --index-url https://download.pytorch.org/whl/cu128
+git clone https://github.com/huggingface/lerobot.git D:\src\lerobot
+cd D:\src\lerobot
+git checkout dd5313e305ff7aaa5b6c7b4769d1b26650ce250b
+python -m pip install -e ".[pi]"
+```
+
+Use exactly this LeRobot commit (the one on the Jetson). Older commits such as
+`d3793b7e`, used for data collection above, cannot load the RTC checkpoint.
+
+**4. This repository.**
+
+```powershell
+git clone --branch Local_Inference_Windows `
+  https://github.com/Ivanlu77/HCR2026_MilkDragon.git D:\src\HCR2026_MilkDragon_Inference
+cd D:\src\HCR2026_MilkDragon_Inference
+python -c "import torch, lerobot, rclpy, sensor_msgs, trajectory_msgs; print(torch.cuda.is_available())"
+python -m unittest discover -s local_inference_windows/tests -v
+```
+
+The import check must print `True`.
+
+**5. Model.** Copy the whole `models/Pi05_rtc` folder (~9.4 GB) from the Jetson
+(`HCR_ws/src/HCR2026_MilkDragon/models/Pi05_rtc`) to e.g. `D:\models\Pi05_rtc`,
+by USB drive or `scp`. It must contain `config.json`, `model.safetensors`,
+`policy_preprocessor.json`, `policy_postprocessor.json`, their two
+`*_processor.safetensors` files, and the `tokenizer\` subfolder; the server
+refuses to start without `tokenizer\`. The checkpoint has 12-dim state/action
+(six joints + six zero-padding slots); the server pads and crops automatically.
+`--task` must be exactly a task string of the training dataset
+(`meta/tasks.parquet` of `Lerobot_1028_12_dim`, which has two tasks).
+
+**6. ROS link test** (optional, recommended first time). On the Jetson run
+`scripts/ros2_link_test.py` from the `ros2_inference` branch; on Windows run
+`python test/link_test.py` and confirm messages arrive.
+
+**7. Start the Jetson bridge first, in dry run** (motor writes disabled):
+
+```bash
+source /home/jay/HCR_ws/use_lerobot_ros.bash
+ros2 launch mlkdrg_control so101_bridge.launch.py use_arm:=true enable_hardware:=false
+```
+
+**8. Check the observations on Windows.** Each should be about 30 Hz:
+
+```powershell
+ros2 topic hz /so101/head/image/compressed
+ros2 topic hz /so101/wrist/image/compressed
+ros2 topic hz /so101/joint_states
+ros2 topic hz /so101/policy_cursor
+```
+
+**9. Start the server.**
+
+```powershell
+cd D:\src\HCR2026_MilkDragon_Inference
+python -m local_inference_windows.server `
+  --checkpoint D:\models\Pi05_rtc `
+  --task "<exact training task text>" `
+  --device cuda --infer-hz 3 --control-hz 30
+```
+
+It runs three warm-up inferences, logs their times, and prints
+`Ready: trained RTC, max delay 15, 40 points at 30.0 Hz`. If it warns that
+inference is longer than the trained RTC delay, chunks will be rejected:
+inference plus network must stay under ~500 ms. If loading needs Hugging Face
+access for PaliGemma files, run `hf auth login` with an account that accepted
+the PaliGemma license (never put the token in code). Once cached, you may set
+`$env:HF_HUB_OFFLINE = "1"`.
+
+**10. Verify on the Jetson.** The bridge logs `DRY RUN: received 40 points (rtc
+delay=N, starting at M)` for each accepted chunk; after the first (`delay=0`)
+the delay should be non-zero. `Rejected RTC trajectory` warnings mean chunks
+arrive too late or out of sequence. If the server logs that
+`/so101/policy_cursor` is missing, the Jetson bridge is out of date.
+
+**11. Enable motion** only after the dry-run targets look right, with a
+physical power cutoff at hand:
+
+```bash
+ros2 launch mlkdrg_control so101_bridge.launch.py \
+  use_arm:=true enable_hardware:=true max_step:=2.0 max_speed:=60.0
+```
+
+Stopping the server makes the arm hold within 0.6 s. Latch an emergency hold
+with `ros2 topic pub --once /so101/estop std_msgs/msg/Bool '{data: true}'`.
+`--no-rtc --chunk-steps 15` selects the old unconditioned contract.
 
 ## Safety notes
 
