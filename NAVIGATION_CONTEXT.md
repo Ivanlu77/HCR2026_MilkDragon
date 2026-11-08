@@ -43,9 +43,10 @@ Resolved / changed since the snapshot below:
 
 - **EKF blocker fixed** (`ros-jazzy-robot-localization` upgraded); `twist_mux`
   works again too.
-- **Odometry sources** fused by the EKF (`config/ekf.yaml`):
-  wheel encoders (vx, vy; fallback), **optical floor mouse**
-  (`mouse_odom`, vx, vy, dominant), OAK-D gyro (yaw rate) and **phone
+- **Odometry sources** used by the EKF (`config/ekf.yaml`):
+  **optical floor mouse** (`mouse_odom`, vx, vy) while connected; wheel
+  encoders (vx, vy) only after mouse messages time out. The selector
+  passes one translation source at a time. OAK-D gyro (yaw rate) and **phone
   compass** (`phone_compass`, absolute yaw, relative to first reading,
   never rejected). Wheel yaw rate is no longer fused.
 - **Calibrated** with `mouse_distance_test` (3 tape-measured runs, 1.30 m):
@@ -206,7 +207,7 @@ test drives a full 400-step circle and returns to the origin within 1e-9.
 **Drive and odometry share one matrix.** `wheel_matrix()` is used by both
 directions, so they cannot silently disagree after an edit.
 
-**The EKF fuses wheel *velocities*, not pose.** Keeps a single integrator
+**The EKF uses selected *velocities*, not pose.** Keeps a single integrator
 in the filter instead of two estimates fighting over accumulated drift.
 
 **The EKF fuses IMU *yaw rate only*.** Madgwick runs without a

@@ -3,8 +3,9 @@ Drive the robot manually while RTAB-Map builds the navigation map.
 
 This runs the base (drive + EKF + description) together with the OAK-D
 SLAM stack in mapping mode, and opens a keyboard teleop window so the
-area can be surveyed. The EKF fuses wheel and mouse translation with
-phone compass heading and the OAK-D gyro. A standalone costmap displays
+area can be surveyed. The EKF uses mouse translation while connected and
+wheel translation otherwise, with phone heading and OAK-D gyro. A costmap
+displays
 obstacle inflation without starting navigation controllers.
 
 Use ``navigation.launch.py`` afterwards to localize in the saved map and

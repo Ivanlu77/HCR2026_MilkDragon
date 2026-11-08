@@ -20,7 +20,7 @@ sudo apt install -y git python3.12-venv python3-colcon-common-extensions \
   ros-jazzy-imu-filter-madgwick ros-jazzy-robot-localization \
   ros-jazzy-navigation2 ros-jazzy-nav2-bringup ros-jazzy-twist-mux \
   ros-jazzy-robot-state-publisher ros-jazzy-xacro \
-  ros-jazzy-teleop-twist-keyboard ros-jazzy-cv-bridge ros-jazzy-rviz2
+  ros-jazzy-cv-bridge ros-jazzy-rviz2
 
 mkdir -p "$HOME/HCR_ws/src"
 git clone --branch ros2_inference \
@@ -159,8 +159,11 @@ changing the mouse or floor clearance. README Section 11 explains wheel
 direction and distance checks. Its `mouse_distance_test` tool **commands
 motion**, and requires the normal `mouse_odom` reader to be stopped.
 
-The EKF takes wheel/mouse **vx, vy**, phone **yaw**, and OAK-D **yaw rate**.
-Wheel yaw rate is not fused. `use_mouse:=false` can omit the floor sensor;
+The selector sends mouse **vx, vy** to the EKF while the mouse is connected,
+and switches to wheel **vx, vy** if mouse messages stop for 0.2 seconds.
+Phone **yaw** and OAK-D **yaw rate** remain EKF inputs. Wheel yaw rate is
+not fused. `use_mouse:=false` selects wheel translation. The diagnostic
+`use_ekf:=false` mode bypasses the selector and uses wheel odometry directly;
 without the phone, gyro-only heading drifts. The bundled compass settings
 preserve the existing robot's permissive magnetic-quality thresholds;
 they do not reject normal magnetic disturbances. For quality rejection,

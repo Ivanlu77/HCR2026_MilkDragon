@@ -11,8 +11,9 @@ It can run two ways:
 
 ``odom_source:=wheel``
     Odometry arrives on a topic from an external source, normally the
-    ``robot_localization`` EKF started by ``base.launch.py``, which fuses
-    wheel encoders with the IMU and owns ``odom -> base_link``. This is
+    ``robot_localization`` EKF started by ``base.launch.py``, which uses
+    mouse translation with wheel fallback and owns ``odom -> base_link``.
+    This is
     the mode used for mapping and navigation, because visual odometry
     alone drops out on blank walls and during fast turns.
 

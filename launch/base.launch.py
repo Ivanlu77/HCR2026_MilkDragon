@@ -50,7 +50,7 @@ def generate_launch_description():
         try:
             pid = int(keyboard_pid_file.read_text())
             command = Path(f'/proc/{pid}/cmdline').read_bytes()
-            if b'teleop_twist_keyboard' in command:
+            if b'keyboard_teleop' in command:
                 os.kill(pid, signal.SIGINT)
         except (FileNotFoundError, PermissionError, ProcessLookupError,
                 ValueError):
@@ -120,7 +120,15 @@ def generate_launch_description():
         }],
     )
 
-    # Fuses wheel/mouse translation, phone heading and the OAK-D gyro.
+    # Selects mouse translation while available, otherwise wheel translation.
+    selector = Node(
+        package='mlkdrg_control',
+        executable='odometry_selector',
+        condition=IfCondition(LaunchConfiguration('use_ekf')),
+        output='screen',
+    )
+
+    # Fuses the selected translation with phone heading and the OAK-D gyro.
     ekf = Node(
         package='robot_localization',
         executable='ekf_node',
@@ -131,7 +139,7 @@ def generate_launch_description():
         remappings=[('odometry/filtered', '/odometry/filtered')],
     )
 
-    # Optical floor mouse: wheel-slip-free translation for the EKF.
+    # Optical floor mouse: wheel-slip-free translation for the selector.
     mouse = Node(
         package='mlkdrg_control',
         executable='mouse_odom',
@@ -156,8 +164,8 @@ def generate_launch_description():
     )
 
     keyboard = Node(
-        package='teleop_twist_keyboard',
-        executable='teleop_twist_keyboard',
+        package='mlkdrg_control',
+        executable='keyboard_teleop',
         condition=IfCondition(LaunchConfiguration('teleop')),
         prefix=(
             f'gnome-terminal --wait -- {terminal_helper} '
@@ -224,6 +232,7 @@ def generate_launch_description():
         )),
         state_publisher,
         drive,
+        selector,
         ekf,
         mouse,
         compass,

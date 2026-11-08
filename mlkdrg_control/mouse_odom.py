@@ -4,8 +4,8 @@ Optical-mouse floor odometry for the omni base.
 An HP optical mouse (03F0:094A) rides under the chassis and measures the
 floor sliding past it, which is immune to wheel slip, wheel creep and
 wrong wheel geometry. This node turns its raw counts into a body-frame
-velocity and publishes it as ``nav_msgs/Odometry`` (twist only) for the
-EKF, which fuses it with the wheel encoders and the IMU yaw rate.
+velocity and publishes it as ``nav_msgs/Odometry`` (twist only). The
+odometry selector passes it to the EKF while the mouse is available.
 
 Ported from the ``base-odometry`` branch (``odometry/base.py``), which
 calibrated this mouse's mounting: -1.21 degrees off the robot's x axis
@@ -13,10 +13,9 @@ at (3.4, 1.7) mm from the centre. The scale, 587.9 counts per inch, was
 re-measured on 2026-11-06 with ``mouse_distance_test``: three straight
 runs, 30088 counts over a tape-measured 1.30 m in total.
 
-The mouse cannot see rotation about its own sensor, so yaw comes from the
-wheels and IMU. If the mouse goes silent while the wheels say the base is
-translating, it has lost the floor; the node then stops publishing so
-the EKF falls back to wheel velocity until counts return.
+The mouse cannot see rotation about its own sensor, so the OAK-D gyro
+provides yaw for the small sensor-offset correction. The node stops
+publishing when the mouse disconnects, allowing the selector to use wheels.
 """
 
 import fcntl
@@ -29,6 +28,8 @@ import time
 from nav_msgs.msg import Odometry
 import rclpy
 from rclpy.node import Node
+from rclpy.qos import qos_profile_sensor_data
+from sensor_msgs.msg import Imu
 
 # struct input_event on 64-bit Linux: timeval (2 x long), type, code, value.
 _EVENT = struct.Struct('llHHi')
@@ -67,7 +68,6 @@ class MouseReader:
         self.path, self.grab, self.logger = path, grab, logger
         self.lock = threading.Lock()
         self.dx = self.dy = 0
-        self.last_event = 0.0
         self.connected = False
         self.error = None
         threading.Thread(target=self._run, daemon=True).start()
@@ -88,7 +88,7 @@ class MouseReader:
                     self.logger.error(
                         f'Cannot open odometry mouse {self.path}: {error}. '
                         'Is config/99-mlkdrg-odom-mouse.rules installed? '
-                        'Retrying every second; EKF uses wheels meanwhile.'
+                        'Retrying every second; selector uses wheels meanwhile.'
                     )
                 time.sleep(1.0)
                 continue
@@ -121,7 +121,6 @@ class MouseReader:
                         self.dx += value
                     else:
                         self.dy += value
-                    self.last_event = time.monotonic()
 
 
 class MouseOdometry(Node):
@@ -139,17 +138,13 @@ class MouseOdometry(Node):
         self.declare_parameter('mount_xy', [0.0034, 0.0017])
         self.declare_parameter('rate_hz', 50.0)
         self.declare_parameter('odom_topic', '/mouse/odom')
-        self.declare_parameter('wheel_odom_topic', '/wheel/odom')
+        self.declare_parameter('imu_topic', '/oak/imu/data_filtered')
         self.declare_parameter('odom_frame', 'odom')
         self.declare_parameter('base_frame', 'base_link')
         # Twist stddev = static + relative * |v|. A CPI error scales with
         # distance; the floor keeps the filter from over-trusting zero.
         self.declare_parameter('static_stddev', 0.002)
         self.declare_parameter('relative_stddev', 0.02)
-        # Wheels faster than this with no counts for lost_time_s means the
-        # sensor has lost the floor.
-        self.declare_parameter('lost_speed', 0.03)
-        self.declare_parameter('lost_time_s', 0.3)
 
         param = self.get_parameter
         self.cpi = float(param('counts_per_inch').value)
@@ -161,13 +156,8 @@ class MouseOdometry(Node):
         self.base_frame = param('base_frame').value
         self.static_stddev = float(param('static_stddev').value)
         self.relative_stddev = float(param('relative_stddev').value)
-        self.lost_speed = float(param('lost_speed').value)
-        self.lost_time = float(param('lost_time_s').value)
-
-        self.wheel_speed = 0.0
         self.yaw_rate = 0.0
-        self.moving_since = None
-        self.lost = False
+        self.last_imu_at = None
         self.reader = MouseReader(
             param('device').value, bool(param('grab').value),
             self.get_logger(),
@@ -176,15 +166,15 @@ class MouseOdometry(Node):
             Odometry, param('odom_topic').value, 10
         )
         self.create_subscription(
-            Odometry, param('wheel_odom_topic').value, self.on_wheel, 10
+            Imu, param('imu_topic').value, self.on_imu,
+            qos_profile_sensor_data,
         )
         self.last_tick = time.monotonic()
         self.create_timer(1.0 / float(param('rate_hz').value), self.tick)
 
-    def on_wheel(self, message):
-        twist = message.twist.twist
-        self.wheel_speed = math.hypot(twist.linear.x, twist.linear.y)
-        self.yaw_rate = twist.angular.z
+    def on_imu(self, message):
+        self.yaw_rate = message.angular_velocity.z
+        self.last_imu_at = time.monotonic()
 
     def tick(self):
         now = time.monotonic()
@@ -193,28 +183,11 @@ class MouseOdometry(Node):
         if not self.reader.connected or dt <= 0:
             return
 
-        if self.wheel_speed > self.lost_speed:
-            if self.moving_since is None:
-                self.moving_since = now
-            silent_for = now - max(self.reader.last_event, self.moving_since)
-            lost = silent_for > self.lost_time
-        else:
-            self.moving_since = None
-            lost = False
-        if lost != self.lost:
-            self.lost = lost
-            log = self.get_logger()
-            if lost:
-                log.warn('Mouse silent while wheels move: lost the floor? '
-                         'EKF falling back to wheel velocity.')
-            else:
-                log.info('Mouse tracking the floor again.')
-        if lost:
-            return
-
+        yaw_rate = (self.yaw_rate if self.last_imu_at is not None and
+                    now - self.last_imu_at < 0.2 else 0.0)
         vx, vy = counts_to_body_velocity(
             dx, dy, dt, self.cpi, self.mount_yaw, self.mount_xy,
-            self.yaw_rate,
+            yaw_rate,
         )
         message = Odometry()
         message.header.stamp = self.get_clock().now().to_msg()

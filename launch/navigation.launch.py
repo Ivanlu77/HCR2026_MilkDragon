@@ -8,8 +8,9 @@ Pipeline:
 
     OAK-D ─┬─> RTAB-Map (localization) ─> /map  and  map -> odom
            └─> /oak/rgbd/points ─> obstacles_detection ─> /obstacles
-    wheels ──> /wheel/odom ─┬─> EKF ─> /odometry/filtered, odom -> base_link
-    IMU ────────────────────┘
+    mouse ──> /mouse/odom ──┐
+    wheels ──> /wheel/odom ─┴─> selector ─> EKF ─> /odometry/filtered
+    IMU ────────────────────────────────────┘       odom -> base_link
 
     Nav2 ─> cmd_vel_nav ─> velocity_smoother ─> cmd_vel_smoothed
          ─> collision_monitor ─> /cmd_vel_nav_safe ──┐

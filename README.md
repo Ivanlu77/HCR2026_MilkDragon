@@ -39,7 +39,7 @@ sudo apt update
 sudo apt install -y \
   git python3.12-venv python3-pip python3-colcon-common-extensions \
   python3-rosdep python3-opencv gnome-terminal ffmpeg \
-  ros-jazzy-teleop-twist-keyboard ros-jazzy-cv-bridge ros-jazzy-sensor-msgs
+  ros-jazzy-cv-bridge ros-jazzy-sensor-msgs
 ~~~
 
 The keyboard launch opens GNOME Terminal, so run it from a graphical desktop.
@@ -207,6 +207,10 @@ The keyboard opens in a new GNOME Terminal window. Keep that window focused
 to drive, and use Ctrl+C in the launch terminal to stop. The current launch
 defaults are max_raw_speed 2500 (the drive code's software cap),
 linear_speed 0.25 m/s, angular_speed 1.6 rad/s, and control_rate_hz 50.0.
+Use W/S for forward/backward, A/D to strafe left/right, and Q/E to rotate
+left/right. Space stops. R/F increase/decrease linear speed and T/G
+increase/decrease rotation speed. Commands expire after 0.5 seconds without
+a key press, so hold a movement key to keep driving.
 Override them in the launch command when needed, for example
 control_rate_hz:=100.0. The keyboard publishes on key presses; the drive
 updates and republishes /wheel_speeds at the configured control rate.
@@ -583,8 +587,10 @@ magnetometer data, so yaw is relative and may drift until visual map
 matches correct it.
 
 For navigation, use `odom_source:=wheel` instead, which is what
-`mapping.launch.py` and `navigation.launch.py` pass. Odometry then comes
-from the wheel encoders fused with the IMU, and RTAB-Map only supplies
+`mapping.launch.py` and `navigation.launch.py` pass. Odometry then uses
+the floor mouse while connected, falls back to wheel encoders when it
+disconnects, and fuses the selected translation with IMU yaw rate.
+RTAB-Map only supplies
 `map -> odom`. See Section 11.
 
 This launch also constrains RTAB-Map to the floor plane
@@ -998,8 +1004,9 @@ support it before stopping the node.
 ## 11. Navigate to a point in the map
 
 Sections 8 and 9 give the robot a map and a pose inside it. This section
-adds the rest: measured wheel odometry, an EKF that fuses it with the
-IMU, live obstacle detection, Nav2, and a command that sends the robot to
+adds the rest: mouse-first odometry with wheel fallback, an EKF that
+fuses the selected translation with the IMU, live obstacle detection, Nav2,
+and a command that sends the robot to
 a named point.
 
 ### What is new
@@ -1008,6 +1015,7 @@ a named point.
 | --- | --- |
 | `mlkdrg_control/omni_kinematics.py` | Shared three-wheel kinematics. The drive's inverse kinematics and the odometry's forward kinematics are the same matrix, so they cannot drift apart. Pose integration uses the closed-form SE(2) exponential, which is exact for a constant twist instead of accumulating a turn-rate error like a Euler step. |
 | `mlkdrg_control/omni_drive.py` | Now reads the three encoders with one sync-read per control cycle, integrates the measured body velocity, and publishes `nav_msgs/Odometry` on `/wheel/odom`. |
+| `mlkdrg_control/odometry_selector.py` | Sends mouse velocity to `/translation/odom` while connected; switches to wheel velocity when mouse messages stop. |
 | `config/ekf.yaml` | `robot_localization` EKF. Owns `odom -> base_link`. |
 | `urdf/mlkdrg.urdf.xacro` | Robot description: `base_link`, `base_footprint`, wheels, camera mast. |
 | `config/nav2.yaml` | Nav2 tuned for a holonomic base with a forward-only camera. |
@@ -1274,7 +1282,7 @@ bumpers or short-range sensors before unsupervised operation.
 | Symptom | Check |
 | --- | --- |
 | `ekf_node` exits with code 127 | Stale packages; see Step 0. |
-| `/odometry/filtered` is silent | Is `/wheel/odom` publishing? With `enable_hardware:=false` the drive falls back to dead-reckoning the commanded velocity and logs a warning. |
+| `/odometry/filtered` is silent | Check `/translation/odom`, then `/mouse/odom` and `/wheel/odom`. With `enable_hardware:=false` the drive falls back to dead-reckoning the commanded velocity and logs a warning. |
 | Odometry drifts badly when turning | `base_radius` is wrong, or an `encoder_signs` entry is flipped. Redo Step 3. |
 | The robot reports moving but stands still | Wheels slipping, or `max_raw_speed` saturating. Compare `/wheel_speeds` against `/cmd_vel`. |
 | Planner says the goal is unreachable | The goal is in unknown space. Extend the map with `mapping.launch.py`. |
@@ -1286,7 +1294,8 @@ bumpers or short-range sensors before unsupervised operation.
 ### What was and was not verified
 
 On the development workstation, live wheel/mouse/phone streams and the
-EKF-to-RTAB-Map subscription chain have been observed. The mapping costmap
+EKF-to-RTAB-Map subscription chain have been observed before the selector
+change. The mapping costmap
 was also tested in an isolated ROS domain with static/live obstacles,
 inflation, a published robot footprint, and no velocity publishers.
 RGB-D point clouds and coloured cost overlays were visually checked in RViz.
