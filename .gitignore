@@ -49,6 +49,7 @@ htmlcov/
 /.venv/
 /env/
 /lerobot/
+/models/
 
 # Local credentials and machine settings
 .env
