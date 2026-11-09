@@ -1,0 +1,61 @@
+{
+  "_comment": [
+    "Test field, in cm. Field frame: origin at the centre of the free floor area between the tables;",
+    "+x toward 3 o'clock, +y toward 12 o'clock, z up from the floor. The robot is in the middle,",
+    "the person at 6 o'clock, tables at 9 (left), 12 (middle) and 3 (right) o'clock.",
+    "Values marked in _unmeasured are guesses: measure them and edit this file."
+  ],
+  "_unmeasured": [
+    "camera.facing_deg and camera.position x/y: which way the robot and lens point matters most; a few degrees off moves every answer (check on site, see README)",
+    "person.eye_height: only used by 'python field.py'; live, stereo depth measures the head",
+    "tables.*: assumed to line their edge of the free area end to end"
+  ],
+  "_layout_notes": [
+    "The free area is 166 wide (9 to 3 o'clock, the middle table's length) and 155 deep (6 to 12 o'clock, the side tables' length). '60 from both sides, 57 front' is the robot's clearance: its 46 cm side runs left-right, (166 - 46) / 2 = 60 to each side table, and 155 / 2 - 3 - 35 / 2 = 57 to the middle table, so the robot centre is at y = +3 and its camera face at y = -14.5.",
+    "The person is put 80 cm from the robot at 6 o'clock, i.e. y = -77. That puts them at the 6 o'clock edge of the free area, about 155 cm from the middle table and 83 cm from the side tables, not the stated 70 / 60 cm: the two descriptions can't both hold with the robot in between. 'python field.py' prints these distances; fix person.position if the real spot differs."
+  ],
+  "area": {"width": 166, "depth": 155},
+  "tables": [
+    {"id": "left", "name": "Left table", "x": [-159, -83], "y": [-77.5, 77.5], "height": 92},
+    {"id": "middle", "name": "Middle table", "x": [-83, 83], "y": [77.5, 152.5], "height": 74},
+    {"id": "right", "name": "Right table", "x": [83, 159], "y": [-77.5, 77.5], "height": 92}
+  ],
+  "robot": {"center": [0, 3], "size": [46, 35], "height": 100},
+  "camera": {
+    "_comment": "facing_deg: direction the lens points, clockwise from 12 o'clock (180 = toward the person). Tilt and roll are measured by the OAK-D's accelerometer; pitch_deg (up positive) is used only on a device without one. imu_to_camera: accelerometer axes to camera axes, found on this OAK-D (BNO086).",
+    "position": [0, -14.5, 78],
+    "facing_deg": 180,
+    "pitch_deg": 0,
+    "imu_to_camera": [[-1, 0, 0], [0, -1, 0], [0, 0, 1]]
+  },
+  "person": {"position": [0, -77], "eye_height": 155, "max_offset_cm": 80,
+             "_comment": "max_offset_cm: only a face within this distance of position is tracked as the person; anyone else in view (the operator) is ignored"},
+  "classifier": {
+    "_comment": [
+      "Tables are told apart by the ray's horizontal direction only (they lie at 9, 12 and 3 o'clock around the person).",
+      "max_angle_deg: a ray outside every table's horizontal span counts for the nearest one within this angle, else 'none'.",
+      "hysteresis_deg: the current answer is kept until the ray is this far past the edge of its table, so noise at a boundary doesn't flip it.",
+      "min_pitch_deg / max_pitch_deg: rays steeper down (the floor in front) or higher up than this count as 'none'.",
+      "use_eye_pitch: false takes up/down from the head: from a camera below the face the eyes' vertical angle barely changes between targets.",
+      "head_yaw_gain: the head turns only part of the way to a target; head rays' sideways angle is scaled by this. Tune with analyze.py.",
+      "eyes_max_head_yaw_deg / eyes_max_disagree_deg: eye gaze is used unless the head is turned more than this or the two eyes' yaw differ by more than this; then the head ray. eyes_hysteresis_deg: once on the eyes, both limits are this much looser, so the ray doesn't flick between eyes and head.",
+      "robot_blocks: true reports nothing (robot) when the ray crosses the robot before a table; false reports the table, flagged via_robot.",
+      "dwell_frames: frames a new answer must win before it is reported.",
+      "lost_grace_s: a lost face keeps the current answer this long. lost_side_yaw_deg / hold_lost_side_s: when the face was lost while turned at least this far to a side, that side's table is kept up to this long (heads turned beyond ~60 deg are not detected)."
+    ],
+    "max_angle_deg": 25,
+    "hysteresis_deg": 6,
+    "min_pitch_deg": -65,
+    "max_pitch_deg": 30,
+    "use_eye_pitch": false,
+    "head_yaw_gain": 1.3,
+    "eyes_max_head_yaw_deg": 30,
+    "eyes_max_disagree_deg": 15,
+    "eyes_hysteresis_deg": 5,
+    "robot_blocks": false,
+    "dwell_frames": 4,
+    "lost_grace_s": 0.5,
+    "lost_side_yaw_deg": 25,
+    "hold_lost_side_s": 30
+  }
+}
