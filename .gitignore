@@ -19,5 +19,7 @@ odometry/phone_imu_app/build/
 *.apk.idsig
 *.keystore
 
-# task_manager: run logs
+# task_manager: run logs, and the mic sign calibration (pairs with sound_localization/orientation.json,
+# which is also local to each robot)
 task_manager/logs/
+task_manager/direction_calibration.json
