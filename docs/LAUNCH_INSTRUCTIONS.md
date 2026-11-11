@@ -6,6 +6,33 @@
 
 接口和状态机的定义见 [XLeRobot_四任务状态机与ROS2接口规范_V1.md](XLeRobot_四任务状态机与ROS2接口规范_V1.md)。本文件只讲怎么启动和怎么手动测试。
 
+## 一键启动
+
+`scripts/start.sh`（工作区根目录有同名链接 `~/HCR_ws/start.sh`）把下面各节的步骤合成一条命令：source ROS 和工作区、接口或 `setup.py` 等有改动时自动重新构建、检查串口和麦克风、启动、自动打开调试控制台。在任何目录、任何终端都可以直接运行，不用先 source。
+
+**不带任何参数就是整机启动**（第 5 节）：导航在另一个终端窗口里启动，加任务管理器和语音，**电机使能，轮子会转**。
+
+```bash
+~/HCR_ws/start.sh                       # 第 5 节：整机（导航 + 任务管理器 + 语音，电机使能）
+~/HCR_ws/start.sh --dry --no-voice      # 整机，但不写电机、不启动语音
+~/HCR_ws/start.sh nomap                 # 第 1 节：只有任务管理器和底盘，空跑
+~/HCR_ws/start.sh nomap --hw --voice    # 第 1、4 节：真机 + 语音，不需要地图
+~/HCR_ws/start.sh sim                   # 第 2 节：模拟导航和机械臂，空跑
+```
+
+| 模式 | 电机 | 语音 | 说明 |
+|---|---|---|---|
+| `full`（默认） | 使能（`--dry` 关闭） | 启动（`--no-voice` 关闭） | 整机，需要地图和路点 |
+| `nomap` | 不写（`--hw` 使能） | 不启动（`--voice` 启动） | 唤醒、转向、听指令 |
+| `sim` | 不写（`--hw` 使能） | 不启动（`--voice` 启动） | 演练任务流程 |
+
+其余 `name:=value` 原样传给 `task_manager.launch.py`，并覆盖脚本的默认值，例如 `~/HCR_ws/start.sh sim "pause_after:=['all']"`。`-n` 只打印要执行的命令，`-h` 看全部选项。
+
+- 语音默认带 `speaker:=default`（电脑扬声器）；要用 reSpeaker 的输出，加 `speaker:=''`。
+- API Key 可以写在 `~/HCR_ws/.env` 里（如 `GEMINI_API_KEY=...`），脚本启动时读取。
+- 整机模式下 Ctrl+C 会把导航一起停掉。
+- 电机使能时底盘串口不存在，脚本直接报错退出，不会启动。
+
 ## 0. 一次性准备
 
 **构建**（改了接口文件或新增节点后重新执行；只改 Python 代码不用重建）：

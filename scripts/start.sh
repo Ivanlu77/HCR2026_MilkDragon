@@ -1,0 +1,237 @@
+#!/usr/bin/env bash
+# One command to start the robot: source ROS, rebuild when needed, check the
+# hardware, launch, and open the debug console.
+# Details of every launch argument: docs/LAUNCH_INSTRUCTIONS.md
+
+usage() {
+    cat <<'EOF'
+Usage: start.sh [mode] [options] [launch arguments name:=value ...]
+
+With no arguments this starts the whole robot: navigation in a second
+terminal, the Task Manager, voice, and the motors enabled.
+
+Modes (default: full):
+  full     Whole robot: navigation + Task Manager + voice, motors enabled
+           (base:=false cmd_vel_topic:=/cmd_vel_turn)
+  nomap    Task Manager and base only: wake, turn, listen. Needs no map.
+           Motors and voice are off unless --hw / --voice is given.
+  sim      Simulated navigation and arm, to rehearse the task flows
+           (nav:=sim arm:=sim). Motors and voice are off unless asked for.
+
+Options:
+  --hw          Enable the motors (enable_hardware:=true wheel_ids:=[7,8,9])
+  --dry         Do not write to the motors
+  --voice       Start the voice node (voice:=true speaker:=default)
+  --no-voice    Do not start the voice node
+  --build       Force a rebuild
+  --no-build    Skip the build check
+  --no-browser  Do not open the debug console page
+  -n            Print the commands without running them
+  -h, --help    Show this help
+
+Any other name:=value is passed to task_manager.launch.py unchanged and
+overrides the defaults above. Examples:
+  start.sh
+  start.sh --dry --no-voice
+  start.sh nomap --hw --voice "pause_after:=['turn_to_user']"
+  start.sh sim "pause_after:=['all']"
+  start.sh llm:=deepseek console_host:=0.0.0.0
+
+API keys (GEMINI_API_KEY, ...) can be kept in a .env file in the workspace
+root; this script loads it.
+EOF
+}
+
+say()  { printf '\033[1;36m[start]\033[0m %s\n' "$*"; }
+warn() { printf '\033[1;33m[start] warning:\033[0m %s\n' "$*" >&2; }
+die()  { printf '\033[1;31m[start] error:\033[0m %s\n' "$*" >&2; exit 1; }
+
+REPO="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
+WS="$(cd "$REPO/../.." && pwd)"
+ROS_SETUP=/opt/ros/jazzy/setup.bash
+WHEEL_PORT=/dev/serial/by-id/usb-1a86_USB_Single_Serial_58CD176774-if00
+WHEEL_IDS='[7,8,9]'
+
+mode=full hw="" voice="" build=auto browser=true dry_run=false
+extra=()
+for arg in "$@"; do
+    case "$arg" in
+        full|nomap|sim) mode="$arg" ;;
+        --hw) hw=true ;;
+        --dry) hw=false ;;
+        --voice) voice=true ;;
+        --no-voice) voice=false ;;
+        --build) build=force ;;
+        --no-build) build=skip ;;
+        --no-browser) browser=false ;;
+        -n) dry_run=true ;;
+        -h|--help) usage; exit 0 ;;
+        *:=*) extra+=("$arg") ;;
+        *) usage >&2; die "unknown argument: $arg" ;;
+    esac
+done
+
+# Only the whole-robot mode enables the motors and voice by default.
+if [[ "$mode" == full ]]; then mode_default=true; else mode_default=false; fi
+hw="${hw:-$mode_default}"
+voice="${voice:-$mode_default}"
+
+# Value of a name:=value argument given by the user, or the default.
+arg_value() {
+    local name="$1" item value="$2"
+    for item in "${extra[@]}"; do
+        [[ "$item" == "$name":=* ]] && value="${item#*:=}"
+    done
+    printf '%s' "$value"
+}
+
+# --- Environment ----------------------------------------------------------
+# The build and the nodes use the system Python; the launch files give the
+# venv Python to the nodes that need it.
+if [[ -n "${VIRTUAL_ENV:-}" ]]; then
+    PATH="${PATH//$VIRTUAL_ENV\/bin:/}"
+    unset VIRTUAL_ENV
+fi
+[[ -f "$ROS_SETUP" ]] || die "$ROS_SETUP not found"
+# shellcheck disable=SC1090
+source "$ROS_SETUP"
+
+for env_file in "$WS/.env" "$REPO/.env"; do
+    if [[ -f "$env_file" ]]; then
+        set -a
+        # shellcheck disable=SC1090
+        source "$env_file"
+        set +a
+        say "loaded $env_file"
+    fi
+done
+
+# --- Build ----------------------------------------------------------------
+stamp="$WS/build/.start_sh_stamp"
+build_cmd=(colcon build --symlink-install
+    --base-paths src src/HCR2026_MilkDragon/xlerobot_interfaces
+    --packages-select xlerobot_interfaces mlkdrg_control
+    --cmake-args -DPython3_EXECUTABLE=/usr/bin/python3)
+
+needs_build() {
+    [[ -f "$WS/install/setup.bash" && -f "$stamp" ]] || return 0
+    # Python sources are symlinked; only these need a rebuild.
+    [[ -n "$(cd "$REPO" && find setup.py setup.cfg package.xml \
+        xlerobot_interfaces launch config resource scripts/teleop_terminal.sh \
+        -newer "$stamp" -print -quit 2>/dev/null)" ]]
+}
+
+if [[ "$build" == force ]] || { [[ "$build" == auto ]] && needs_build; }; then
+    say "build: ${build_cmd[*]}"
+    if ! $dry_run; then
+        (cd "$WS" && "${build_cmd[@]}") || die "build failed"
+        touch "$stamp"
+    fi
+elif [[ "$build" == auto ]]; then
+    say "build is up to date"
+fi
+
+if [[ -f "$WS/install/setup.bash" ]]; then
+    # shellcheck disable=SC1091
+    source "$WS/install/setup.bash"
+elif ! $dry_run; then
+    die "$WS/install/setup.bash not found; run without --no-build"
+fi
+
+# --- Launch arguments -------------------------------------------------------
+tm_args=() nav_args=()
+case "$mode" in
+    sim)  tm_args+=(nav:=sim arm:=sim) ;;
+    full) tm_args+=(base:=false cmd_vel_topic:=/cmd_vel_turn) ;;
+esac
+if $hw; then
+    hw_args=(enable_hardware:=true "wheel_ids:=$WHEEL_IDS")
+    if [[ "$mode" == full ]]; then nav_args+=("${hw_args[@]}"); else tm_args+=("${hw_args[@]}"); fi
+fi
+$voice && tm_args+=(voice:=true speaker:=default)
+tm_args+=("${extra[@]}")
+
+tm_cmd=(ros2 launch mlkdrg_control task_manager.launch.py "${tm_args[@]}")
+nav_cmd=(ros2 launch mlkdrg_control navigation.launch.py "${nav_args[@]}")
+
+# --- Preflight --------------------------------------------------------------
+if ! $dry_run && pgrep -f 'lib/mlkdrg_control/task_manager' >/dev/null; then
+    die "the Task Manager is already running. Press Ctrl+C in its terminal (or: pkill -INT -f 'ros2 launch mlkdrg_control')"
+fi
+
+if [[ "$(arg_value enable_hardware "$hw")" == true ]]; then
+    port="$(arg_value port "$WHEEL_PORT")"
+    if [[ ! -e "$port" ]]; then
+        $dry_run || die "wheel servo port not found: $port (use --dry to start without motors)"
+    elif [[ ! -w "$port" ]]; then
+        warn "no write permission on $port"
+    fi
+    warn "MOTORS ENABLED: the wheels will move. Keep the area around the robot clear."
+else
+    say "dry run: no motor writes"
+fi
+
+if [[ "$(arg_value voice "$voice")" == true ]]; then
+    llm="$(arg_value llm gemini)"
+    key_name="${llm^^}_API_KEY"
+    [[ -n "${!key_name:-}" ]] || warn "$key_name is not set; voice commands use keyword rules only"
+    if ! lsusb 2>/dev/null | grep -qiE 'respeaker|xvf|2886:'; then
+        warn "reSpeaker microphone not detected"
+    fi
+fi
+
+console="$(arg_value console true)"
+console_port="$(arg_value console_port 8090)"
+console_url="http://127.0.0.1:$console_port"
+
+if $dry_run; then
+    [[ "$mode" == full ]] && printf '%q ' "${nav_cmd[@]}" && echo
+    printf '%q ' "${tm_cmd[@]}" && echo
+    exit 0
+fi
+
+# --- Run --------------------------------------------------------------------
+nav_pid_file="" browser_pid=""
+cleanup() {
+    [[ -n "$browser_pid" ]] && kill "$browser_pid" 2>/dev/null
+    if [[ -n "$nav_pid_file" && -s "$nav_pid_file" ]]; then
+        say "stopping navigation"
+        kill -INT "$(cat "$nav_pid_file")" 2>/dev/null
+        rm -f "$nav_pid_file"
+    fi
+}
+trap cleanup EXIT
+trap : INT
+
+if [[ "$mode" == full ]]; then
+    nav_pid_file="$(mktemp --suffix=.nav.pid)"
+    nav_line="echo \$\$ > $(printf '%q' "$nav_pid_file"); exec $(printf '%q ' "${nav_cmd[@]}")"
+    say "navigation: ${nav_cmd[*]}"
+    if [[ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]] && command -v gnome-terminal >/dev/null; then
+        gnome-terminal --title="navigation" -- bash -c "$nav_line"
+    else
+        nav_log="$WS/log/navigation_$(date +%F_%H-%M-%S).log"
+        bash -c "$nav_line" >"$nav_log" 2>&1 &
+        say "no graphical terminal; navigation runs in the background, log: $nav_log"
+    fi
+fi
+
+if [[ "$console" == true ]]; then
+    say "debug console: $console_url"
+    if $browser && [[ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]] && command -v xdg-open >/dev/null; then
+        (
+            for _ in $(seq 60); do
+                if (exec 3<>"/dev/tcp/127.0.0.1/$console_port") 2>/dev/null; then
+                    xdg-open "$console_url" >/dev/null 2>&1
+                    break
+                fi
+                sleep 0.5
+            done
+        ) &
+        browser_pid=$!
+    fi
+fi
+
+say "launch: ${tm_cmd[*]}"
+say "stop with Ctrl+C"
+"${tm_cmd[@]}"
