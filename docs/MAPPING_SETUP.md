@@ -229,9 +229,9 @@ slowly (defaults: 0.12 m/s, 0.6 rad/s). Revisit previously seen places for
 loop closures. The costmap/footprint are a visualization during manual
 mapping, not an automatic brake for keyboard commands.
 
-The default database is `$HOME/.ros/mlkdrg_oakd_map.db`. An existing database
-is extended, not erased. For a new map pass a different absolute
-`database_path` and create its parent directory first. Stop with Ctrl+C in
+The database is the active map set's, `$HOME/.ros/mlkdrg_maps/<name>/map.db`
+(`config/map_sets.yaml`). An existing database is extended, not erased. For
+a new map pass `map:=<new name>`, which also gives it its own waypoints. Stop with Ctrl+C in
 the launch terminal and wait for `Saving database/long-term memory...done!`.
 Keep the `.db` for later localization; do not close the terminal or kill
 RTAB-Map while it is saving.

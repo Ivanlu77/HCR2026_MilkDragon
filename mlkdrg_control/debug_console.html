@@ -149,6 +149,70 @@ input:focus-visible, button:focus-visible { outline: 2px solid var(--accent); ou
 .switch-card .line.off { color: var(--muted); }
 .switch-card .kv { margin-top: 6px; }
 .switch-card .hint { font-size: 12px; color: var(--muted); margin-top: 6px; }
+.keys { display: grid; grid-template-columns: repeat(3, 44px); gap: 6px; margin-top: 10px; }
+.keys button {
+  height: 44px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--ink);
+  font: 600 14px var(--mono); cursor: pointer; padding: 0; line-height: 1.1; touch-action: none; user-select: none;
+}
+.keys button small { display: block; font: 10px system-ui, sans-serif; color: var(--muted); }
+.keys button.down { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+.keys button.down small { color: var(--accent-ink); }
+.keys.disabled { opacity: .45; }
+.keys.disabled button { cursor: not-allowed; }
+.speeds { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 10px; font-size: 12px; }
+.speeds label { display: inline-flex; align-items: center; gap: 6px; }
+/* The tall left column runs beside both the debug run and the map. */
+#left-panel { grid-row: span 2; }
+#map-panel { grid-column: 2 / -1; }
+@media (max-width: 1100px) { #left-panel { grid-row: auto; } #map-panel { grid-column: 1 / -1; } }
+.map-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(260px, 340px); gap: 16px; align-items: start; }
+@media (max-width: 900px) { .map-grid { grid-template-columns: 1fr; } }
+.map-wrap { position: relative; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: #cdcdcd; }
+#map { display: block; width: 100%; height: 520px; touch-action: none; cursor: grab; }
+#map.placing { cursor: crosshair; }
+.map-wrap .tools { position: absolute; top: 8px; right: 8px; display: flex; gap: 6px; }
+.map-wrap .tools button, .wp button {
+  font: inherit; font-size: 12px; border: 1px solid var(--line); background: var(--panel); color: var(--ink);
+  border-radius: 6px; padding: 2px 9px; cursor: pointer;
+}
+.map-wrap .tools label {
+  display: inline-flex; align-items: center; gap: 5px; font-size: 12px; padding: 2px 9px; border-radius: 6px;
+  border: 1px solid var(--line); background: var(--panel); cursor: pointer;
+}
+.map-wrap .tools label.none { color: var(--muted); }
+.cost-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; font-size: 12px; color: var(--muted); margin-top: 8px; }
+.cost-legend i { display: inline-block; width: 12px; height: 12px; border-radius: 3px; vertical-align: -2px; margin-right: 5px; }
+.cost-legend i.ramp { width: 46px; background: linear-gradient(90deg, #0000ff, #ff0000); }
+.map-wrap .banner {
+  position: absolute; left: 8px; top: 8px; max-width: calc(100% - 150px); padding: 3px 10px; border-radius: 6px;
+  background: var(--panel); border: 1px solid var(--line); font-size: 12px;
+}
+.map-wrap .banner.placing { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+.map-wrap .banner:empty { display: none; }
+.wp { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; margin-bottom: 8px; }
+.wp.placing { border-color: var(--accent); background: var(--now); }
+.wp .top { display: flex; align-items: center; gap: 8px; }
+.wp .top b { flex: 1; }
+.wp .swatch { width: 11px; height: 11px; border-radius: 3px; flex: none; }
+.wp .where { font: 12px var(--mono); color: var(--muted); margin: 2px 0 6px 19px; }
+.wp .where.unset { color: var(--warn); font-family: inherit; }
+.wp .used { font-size: 11px; color: var(--muted); margin-left: 19px; }
+.wp .acts { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 0 19px; }
+.wp button.on { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+.wp button.go { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+.wp button.halt { border-color: var(--error); color: var(--error); font-weight: 600; }
+.wp.going { border-color: var(--accent); background: var(--now); }
+.wp .trip { font-size: 12px; margin: 4px 0 0 19px; color: var(--accent); font-weight: 600; }
+.wp .trip.error { color: var(--error); font-weight: 400; }
+.set-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 10px; font-size: 13px; }
+.set-bar select, .set-bar button {
+  font: inherit; font-size: 13px; color: var(--ink); background: var(--bg); border: 1px solid var(--line);
+  border-radius: 6px; padding: 3px 9px;
+}
+.set-bar button { cursor: pointer; background: transparent; }
+.set-bar button:disabled { opacity: .4; cursor: not-allowed; }
+.set-bar span { color: var(--muted); font-size: 12px; }
+.wp button:disabled { opacity: .4; cursor: not-allowed; }
 #log {
   margin-top: 12px; height: 420px; overflow: auto; font: 12px/1.55 var(--mono);
   border-top: 1px solid var(--line); padding-top: 8px;
@@ -167,7 +231,27 @@ input:focus-visible, button:focus-visible { outline: 2px solid var(--accent); ou
   <span class="pill" id="state-pill"><span class="dot"></span><span>—</span></span>
 </header>
 <main>
-  <section>
+  <section id="left-panel">
+    <div class="group"><h2>Manual drive</h2>
+      <div class="switch-card">
+        <div class="top"><b>Keyboard drive</b>
+          <button class="toggle" id="drive-toggle" role="switch" aria-checked="false" aria-label="Keyboard drive" title="Switch on"></button></div>
+        <div class="line off" id="drive-line"><span class="dot"></span><span>Off</span></div>
+        <div class="keys disabled" id="keys">
+          <button data-key="KeyQ">Q<small>turn ↺</small></button>
+          <button data-key="KeyW">W<small>forward</small></button>
+          <button data-key="KeyE">E<small>turn ↻</small></button>
+          <button data-key="KeyA">A<small>left</small></button>
+          <button data-key="KeyS">S<small>back</small></button>
+          <button data-key="KeyD">D<small>right</small></button>
+        </div>
+        <div class="speeds">
+          <label>Linear <input type="number" id="drive-linear" min="0.02" step="0.01"> m/s</label>
+          <label>Turn <input type="number" id="drive-angular" min="0.1" step="0.1"> rad/s</label>
+        </div>
+        <div class="hint">Hold a key to move; release to stop. The base also stops if this page loses focus or the connection.</div>
+      </div>
+    </div>
     <div class="group"><h2>Module switches</h2><div id="switches"></div></div>
     <div class="group"><h2>Hardware <span class="summary" id="hw-sum"></span></h2><div id="hardware"></div></div>
     <div class="group"><h2>Software <span class="summary" id="sw-sum"></span></h2><div id="software"></div></div>
@@ -199,6 +283,31 @@ input:focus-visible, button:focus-visible { outline: 2px solid var(--accent); ou
     <dl class="kv" id="kv"></dl>
     <div id="log"></div>
   </section>
+
+  <section id="map-panel">
+    <h2>Map and waypoints <span class="summary" id="map-sum"></span></h2>
+    <div class="set-bar">
+      <label for="map-set">Map set</label>
+      <select id="map-set"></select>
+      <button id="map-load">Load</button>
+      <span id="map-set-note"></span>
+    </div>
+    <div class="map-grid">
+      <div>
+      <div class="map-wrap">
+        <canvas id="map"></canvas>
+        <div class="banner" id="map-banner"></div>
+        <div class="tools"><label id="cost-label" title="Global costmap, in RViz's costmap colours"><input type="checkbox" id="cost-on"> Costmap</label><button id="map-fit" title="Show the whole map">Fit</button><button id="map-robot" title="Centre on the robot">Robot</button></div>
+        </div>
+        <div class="cost-legend" id="cost-legend"></div>
+      </div>
+      <div>
+        <div id="waypoints"></div>
+        <p class="legend">Click <b>Place</b>, then on the map press where the robot should stand and drag towards where it should face. Without placing: drag to move the map, scroll to zoom. Placing only saves the pose; <b>Go</b> drives the robot there.</p>
+        <p class="legend" id="wp-file"></p>
+      </div>
+    </div>
+  </section>
 </main>
 
 <script>
@@ -223,13 +332,18 @@ const STATE_TEXT = {
 const ERROR_TEXT = {
   TASK_MANAGER_UNAVAILABLE: 'The Task Manager does not answer: start task_manager.launch.py first',
   BUSY: 'The Task Manager is busy (not idle)', FAILED_NEEDS_RESET: 'The last task failed: click Reset first',
+  WAYPOINT_NOT_SET: 'This pose is not set yet', MOVE_TO_UNAVAILABLE: 'The MoveTo server is not running: start task_manager.launch.py',
+  ALREADY_GOING: 'The robot is already driving to a pose: stop that first', UNKNOWN_MAP_SET: 'No such map set',
+  MAP_SET_HAS_NO_MAP: 'This map set has no map yet: survey it first (mapping.launch.py map:=<name>)',
+  RTABMAP_DID_NOT_ANSWER: 'RTAB-Map did not finish loading the map in time; check its terminal',
+  UNKNOWN_WAYPOINT: 'No such waypoint', BAD_WAYPOINT_VALUE: 'The pose is not a number',
   UNKNOWN_START_STEP: 'The start step is not part of this task', NOT_PAUSED: 'Not at a breakpoint',
   NOT_OWNED: 'Started by the launch file; cannot be switched off here', UNKNOWN_SWITCH: 'No such switch',
   NOT_WAITING: 'Not waiting for a user confirmation', NOT_FAILED: 'Not in the failed state', NO_ACTIVE_TASK: 'No task is running',
 };
 
 // What the user chose; kept across reloads.
-const choice = {task: 'FETCH_BOX', bp: [], all: false, startAt: '', object: ''};
+const choice = {task: 'FETCH_BOX', bp: [], all: false, startAt: '', object: '', linear: 0.15, angular: 0.8, costmap: true};
 try { Object.assign(choice, JSON.parse(localStorage.getItem('mlkdrg-debug') || '{}')); } catch (e) {}
 const save = () => { try { localStorage.setItem('mlkdrg-debug', JSON.stringify(choice)); } catch (e) {} };
 
@@ -374,9 +488,273 @@ function renderLog(events) {
   if (stick) log.scrollTop = log.scrollHeight;
 }
 
+// ---- Keyboard drive: W/S forward and back, A/D slide, Q/E turn ----
+// The switch is off after every reload, so a page left open cannot move
+// the robot. While keys are held their state is re-sent every 100 ms;
+// the backend stops the base when the repeats stop coming.
+const DRIVE_KEYS = {KeyW: ['x', 1], KeyS: ['x', -1], KeyA: ['y', 1], KeyD: ['y', -1], KeyQ: ['turn', 1], KeyE: ['turn', -1]};
+const held = new Set();
+let driveOn = false, driveBusy = false, driveDirty = false, driveMoving = false, driveError = '';
+
+function driveCommand() {
+  const c = {x: 0, y: 0, turn: 0, linear: choice.linear, angular: choice.angular};
+  if (driveOn) for (const k of held) c[DRIVE_KEYS[k][0]] += DRIVE_KEYS[k][1];
+  return c;
+}
+// One request at a time, always ending with the latest key state, so a
+// late "move" can never arrive after the "stop" that followed it.
+async function driveSend() {
+  if (driveBusy) { driveDirty = true; return; }
+  driveBusy = true;
+  do {
+    driveDirty = false;
+    const c = driveCommand();
+    driveMoving = !!(c.x || c.y || c.turn);
+    const r = await post('/api/drive', c);
+    driveError = r.ok ? '' : (r.error || 'Drive command failed');
+  } while (driveDirty);
+  driveBusy = false;
+  renderDrive();
+}
+function driveKey(code, down) {
+  if (down === held.has(code)) return;
+  if (down) held.add(code); else held.delete(code);
+  for (const b of $('keys').children) b.classList.toggle('down', held.has(b.dataset.key));
+  driveSend();
+}
+function driveRelease() { for (const k of [...held]) driveKey(k, false); }
+function setDrive(on) {
+  driveOn = on;
+  if (!on) { held.clear(); for (const b of $('keys').children) b.classList.remove('down'); driveSend(); }
+  renderDrive();
+}
+function renderDrive() {
+  const t = $('drive-toggle'), d = snap && snap.drive;
+  t.classList.toggle('on', driveOn); t.setAttribute('aria-checked', driveOn); t.title = driveOn ? 'Switch off' : 'Switch on';
+  $('keys').classList.toggle('disabled', !driveOn);
+  let status = 'off', text = 'Off';
+  if (driveOn) {
+    if (driveError) { status = 'error'; text = driveError; }
+    else if (!d || !d.listening) { status = 'warn'; text = `Nothing listens on ${d ? d.topic : '/cmd_vel'}: the base is not running`; }
+    else {
+      status = 'ok';
+      text = `On, sending to ${d.topic}` + (d.topic === '/cmd_vel' ? '' : ' (overrides navigation while a key is held)')
+        + (snap.hardware_enabled ? '' : ', dry run');
+    }
+  }
+  const line = $('drive-line');
+  line.className = 'line ' + status; line.firstElementChild.className = 'dot ' + status; line.lastElementChild.textContent = text;
+  if (d) { $('drive-linear').max = d.max_linear; $('drive-angular').max = d.max_angular; }
+}
+const typing = e => e.target instanceof HTMLElement && (e.target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName));
+window.addEventListener('keydown', e => {
+  if (!driveOn || !DRIVE_KEYS[e.code] || e.ctrlKey || e.metaKey || e.altKey || typing(e)) return;
+  e.preventDefault(); driveKey(e.code, true);
+});
+window.addEventListener('keyup', e => { if (DRIVE_KEYS[e.code]) driveKey(e.code, false); });
+window.addEventListener('blur', driveRelease);
+document.addEventListener('visibilitychange', () => { if (document.hidden) driveRelease(); });
+setInterval(() => { if (driveOn && (held.size || driveMoving)) driveSend(); }, 100);
+$('drive-toggle').addEventListener('click', e => { setDrive(!driveOn); e.currentTarget.blur(); });
+$('keys').addEventListener('pointerdown', e => {
+  const b = e.target.closest('[data-key]'); if (!b || !driveOn) return;
+  e.preventDefault(); b.setPointerCapture(e.pointerId); driveKey(b.dataset.key, true);
+});
+for (const type of ['pointerup', 'pointercancel', 'lostpointercapture'])
+  $('keys').addEventListener(type, e => { const b = e.target.closest('[data-key]'); if (b) driveKey(b.dataset.key, false); });
+$('keys').addEventListener('contextmenu', e => e.preventDefault());
+for (const [id, key] of [['drive-linear', 'linear'], ['drive-angular', 'angular']])
+  $(id).addEventListener('change', e => {
+    const v = parseFloat(e.target.value), max = parseFloat(e.target.max) || Infinity;
+    if (v > 0) choice[key] = Math.min(v, max);
+    e.target.value = choice[key]; save(); e.target.blur();
+  });
+
+// ---- Map: the occupancy grid, the robot and the task waypoints ----
+// World coordinates are the map frame's: x right, y up, metres.
+const WP_COLORS = ['#2f6fde', '#c2410c', '#0f8a6a', '#9333ea', '#b45309', '#be185d', '#0e7490', '#4d7c0f'];
+const view = {x: 0, y: 0, scale: 50, fitted: false};
+const mapImage = new Image();
+const costImage = new Image();
+let mapVersion = 0, costVersion = 0, costShown = null, placing = '', dragging = null;
+mapImage.onload = () => { if (!view.fitted) fitMap(); drawMap(); };
+// Drawn with the grid it was made from, which the next poll may replace.
+costImage.onload = () => { costShown = costImage.grid; drawMap(); };
+function drawGrid(image, g, alpha) {
+  const [left, top] = toScreen(g.origin[0], g.origin[1] + g.height * g.resolution);
+  ctx.imageSmoothingEnabled = false; ctx.globalAlpha = alpha;
+  ctx.drawImage(image, left, top, g.width * g.resolution * view.scale, g.height * g.resolution * view.scale);
+  ctx.globalAlpha = 1;
+}
+
+const canvas = $('map'), ctx = canvas.getContext('2d');
+const toScreen = (x, y) => [canvas.clientWidth / 2 + (x - view.x) * view.scale, canvas.clientHeight / 2 - (y - view.y) * view.scale];
+const toWorld = (sx, sy) => [view.x + (sx - canvas.clientWidth / 2) / view.scale, view.y - (sy - canvas.clientHeight / 2) / view.scale];
+const wpColor = id => WP_COLORS[Math.max(0, flows.waypoints.findIndex(w => w.id === id)) % WP_COLORS.length];
+
+function fitMap() {
+  const g = snap && snap.map.grid; if (!g) return;
+  const w = g.width * g.resolution, h = g.height * g.resolution;
+  view.x = g.origin[0] + w / 2; view.y = g.origin[1] + h / 2;
+  view.scale = Math.max(5, Math.min(canvas.clientWidth / w, canvas.clientHeight / h) * 0.95);
+  view.fitted = true;
+}
+function arrow(x, y, yawDeg, color, label, size) {
+  const [sx, sy] = toScreen(x, y), a = -yawDeg * Math.PI / 180;
+  ctx.save(); ctx.translate(sx, sy); ctx.rotate(a);
+  ctx.strokeStyle = '#fff'; ctx.fillStyle = color; ctx.lineWidth = 1.5; ctx.lineJoin = 'round';
+  ctx.beginPath();
+  ctx.moveTo(size * 1.9, 0); ctx.lineTo(size * 0.9, size * 0.62); ctx.lineTo(size * 0.9, size * 0.24);
+  ctx.lineTo(-size * 0.5, size * 0.24); ctx.lineTo(-size * 0.5, -size * 0.24); ctx.lineTo(size * 0.9, -size * 0.24);
+  ctx.lineTo(size * 0.9, -size * 0.62); ctx.closePath(); ctx.fill(); ctx.stroke();
+  ctx.beginPath(); ctx.arc(0, 0, size * 0.42, 0, 2 * Math.PI); ctx.fill(); ctx.stroke();
+  ctx.restore();
+  if (label) {
+    ctx.font = '600 12px system-ui, sans-serif'; ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(255,255,255,.9)';
+    ctx.strokeText(label, sx + size * 0.7, sy - size * 0.9); ctx.fillStyle = '#16181a'; ctx.fillText(label, sx + size * 0.7, sy - size * 0.9);
+  }
+}
+function drawMap() {
+  if (!flows || !snap) return;
+  const ratio = window.devicePixelRatio || 1, w = canvas.clientWidth, h = canvas.clientHeight;
+  if (canvas.width !== Math.round(w * ratio) || canvas.height !== Math.round(h * ratio)) { canvas.width = Math.round(w * ratio); canvas.height = Math.round(h * ratio); }
+  ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+  ctx.fillStyle = '#cdcdcd'; ctx.fillRect(0, 0, w, h);
+  const g = snap.map.grid;
+  if (g && mapImage.complete && mapImage.naturalWidth) drawGrid(mapImage, g, 1);
+  if (choice.costmap && snap.map.costmap && costShown && costImage.complete && costImage.naturalWidth) drawGrid(costImage, costShown, 0.6);
+  // The map frame's origin: where the robot stood when the map began.
+  const [ox, oy] = toScreen(0, 0);
+  ctx.lineWidth = 2; ctx.strokeStyle = '#d23b30'; ctx.beginPath(); ctx.moveTo(ox, oy); ctx.lineTo(ox + 18, oy); ctx.stroke();
+  ctx.strokeStyle = '#2a8f5b'; ctx.beginPath(); ctx.moveTo(ox, oy); ctx.lineTo(ox, oy - 18); ctx.stroke();
+  for (const wp of flows.waypoints) {
+    const p = snap.map.waypoints[wp.id];
+    if (p && !(dragging && dragging.place === wp.id)) arrow(p.x, p.y, p.yaw_degrees, wpColor(wp.id), wp.label, 15);
+  }
+  const r = snap.map.robot;
+  if (r) arrow(r.x, r.y, r.yaw_degrees, '#16181a', 'robot', 13);
+  if (dragging && dragging.place) arrow(dragging.x, dragging.y, dragging.yaw, wpColor(dragging.place), '', 15);
+}
+function renderMap() {
+  const m = snap.map, g = m.grid;
+  if (g && g.version !== mapVersion) { mapVersion = g.version; mapImage.src = '/api/map.png?v=' + g.version; }
+  const c = m.costmap;
+  if (c && choice.costmap && c.version !== costVersion) { costVersion = c.version; costImage.grid = c; costImage.src = '/api/costmap.png?v=' + c.version; }
+  $('cost-label').classList.toggle('none', !c);
+  draw('cost-legend', !choice.costmap ? '' : !c ? 'No global costmap: it is published by navigation (/global_costmap/costmap) or mapping (/mapping_costmap/costmap).'
+    : `<span><i style="background:#ff00ff"></i>obstacle</span><span><i style="background:#00ffff"></i>robot centre would touch</span>
+       <span><i class="ramp"></i>cost: low → high</span><span>${esc(c.topic)}</span>`);
+  $('map-sum').textContent = g ? `${(g.width * g.resolution).toFixed(1)} × ${(g.height * g.resolution).toFixed(1)} m, ${+(g.resolution * 100).toFixed(1)} cm cells` : '';
+  const banner = $('map-banner');
+  banner.className = 'banner' + (placing ? ' placing' : '');
+  banner.textContent = placing ? `Placing "${flows.waypoints.find(w => w.id === placing).label}": press at the position, drag towards the heading. Esc cancels.`
+    : !g ? 'No map: /map is not published (start mapping or navigation)' : !m.robot ? 'Robot position unknown (no map → base_link transform)' : '';
+  canvas.classList.toggle('placing', !!placing);
+  $('map-robot').disabled = !m.robot;
+  $('wp-file').textContent = 'Saved in ' + m.waypoint_file;
+  const going = m.going, moving = going && !going.done;
+  const ready = checkIndex().move_to && checkIndex().move_to.status === 'ok';
+  const busy = active();    // a task is running
+  // ---- which map set
+  const sets = m.sets, select = $('map-set');
+  const options = sets.names.map(s => `<option value="${esc(s.name)}">${esc(s.name)}${s.has_map ? '' : ' (no map yet)'}</option>`).join('');
+  if (drawn.sets !== options + sets.current) {
+    drawn.sets = options + sets.current; select.innerHTML = options; select.value = sets.current;
+  }
+  const picked = sets.names.find(s => s.name === select.value);
+  $('map-load').disabled = !picked || select.value === sets.current || moving || busy || (sets.live && !picked.has_map);
+  $('map-set-note').textContent = !sets.names.length ? 'No map sets yet: run mapping.launch.py'
+    : `Using set "${sets.current || '?'}". ` + (sets.live ? 'Load switches RTAB-Map to the chosen set now.' : 'RTAB-Map is not running: Load takes effect at the next launch.');
+  draw('waypoints', flows.waypoints.map(wp => {
+    const p = m.waypoints[wp.id];
+    const mine = going && going.name === wp.id;
+    const trip = !mine ? '' : !going.done ? `<div class="trip">Driving here: ${esc(going.stage.toLowerCase())}${going.distance_m != null ? `, ${going.distance_m.toFixed(2)} m left` : ''}</div>`
+      : going.error ? `<div class="trip error">Last drive: ${esc(going.error)}</div>` : '<div class="trip">Arrived</div>';
+    const go = mine && !going.done ? `<button class="halt" data-halt="1">■ Stop</button>`
+      : `<button class="go" data-go="${esc(wp.id)}" ${p && ready && !moving && !busy ? '' : 'disabled'} title="${esc(!p ? 'Set this pose first' : !ready ? 'The MoveTo server is not running' : busy ? 'A task is running' : moving ? 'Already driving to a pose' : 'Drive the robot to this pose')}">Go</button>`;
+    return `<div class="wp ${placing === wp.id ? 'placing' : ''} ${mine && !going.done ? 'going' : ''}">
+      <div class="top"><span class="swatch" style="background:${wpColor(wp.id)}"></span><b>${esc(wp.label)}</b><small class="src">${esc(wp.id)}</small></div>
+      <div class="where ${p ? '' : 'unset'}">${p ? `x ${p.x.toFixed(2)}  y ${p.y.toFixed(2)}  ${p.yaw_degrees.toFixed(0)}°` : 'Not set'}</div>
+      <div class="used">${wp.used_by.length ? 'Used by ' + esc(wp.used_by.map(t => TASK_NAMES[t] || t).join(', ')) : 'Not used by a task'}</div>
+      ${trip}
+      <div class="acts">${go}<button data-place="${esc(wp.id)}" class="${placing === wp.id ? 'on' : ''}">${placing === wp.id ? 'Placing…' : 'Place'}</button>
+        <button data-here="${esc(wp.id)}" ${m.robot ? '' : 'disabled'} title="Use the robot's current pose">Robot is here</button>
+        <button data-clear="${esc(wp.id)}" ${p ? '' : 'disabled'}>Clear</button></div>
+    </div>`;
+  }).join(''));
+  drawMap();
+}
+async function saveWaypoint(body) {
+  const reply = await post('/api/waypoint', body);
+  explain(reply);
+  // Show it at once rather than at the next poll.
+  if (reply.ok && snap) { if (body.clear) delete snap.map.waypoints[body.name]; else snap.map.waypoints[body.name] = {x: body.x, y: body.y, yaw_degrees: body.yaw_degrees}; }
+  delete drawn.waypoints; if (snap) renderMap();
+}
+$('waypoints').addEventListener('click', async e => {
+  const place = e.target.closest('[data-place]'), here = e.target.closest('[data-here]'), clear = e.target.closest('[data-clear]');
+  const go = e.target.closest('[data-go]'), halt = e.target.closest('[data-halt]');
+  if (halt) explain(await post('/api/go', {stop: true}));
+  else if (go && !go.disabled) {
+    if (snap.hardware_enabled && !confirm(`Motors are enabled: the robot will drive to "${go.dataset.go}" now.\nMake sure the way is clear and someone is watching.`)) return;
+    go.disabled = true; explain(await post('/api/go', {name: go.dataset.go}));
+  }
+  else if (place) { placing = placing === place.dataset.place ? '' : place.dataset.place; renderMap(); }
+  else if (here && !here.disabled && snap.map.robot) { placing = ''; saveWaypoint(Object.assign({name: here.dataset.here}, snap.map.robot)); }
+  else if (clear && !clear.disabled && confirm(`Clear the "${clear.dataset.clear}" waypoint?`)) saveWaypoint({name: clear.dataset.clear, clear: true});
+});
+const pointerAt = e => { const b = canvas.getBoundingClientRect(); return [e.clientX - b.left, e.clientY - b.top]; };
+canvas.addEventListener('pointerdown', e => {
+  if (e.button !== 0) return;
+  const [sx, sy] = pointerAt(e), [x, y] = toWorld(sx, sy);
+  canvas.setPointerCapture(e.pointerId);
+  if (placing) {
+    const old = snap.map.waypoints[placing];
+    dragging = {place: placing, x, y, sx, sy, yaw: old ? old.yaw_degrees : 0};
+  } else dragging = {sx, sy, vx: view.x, vy: view.y};
+  drawMap();
+});
+canvas.addEventListener('pointermove', e => {
+  if (!dragging) return;
+  const [sx, sy] = pointerAt(e);
+  if (dragging.place) {
+    // A plain click keeps the heading; a drag of a few pixels sets it.
+    if (Math.hypot(sx - dragging.sx, sy - dragging.sy) > 6) dragging.yaw = Math.atan2(dragging.sy - sy, sx - dragging.sx) * 180 / Math.PI;
+  } else { view.x = dragging.vx - (sx - dragging.sx) / view.scale; view.y = dragging.vy + (sy - dragging.sy) / view.scale; }
+  drawMap();
+});
+canvas.addEventListener('pointerup', () => {
+  const d = dragging; dragging = null;
+  if (d && d.place) { placing = ''; saveWaypoint({name: d.place, x: d.x, y: d.y, yaw_degrees: d.yaw}); }
+  else drawMap();
+});
+canvas.addEventListener('pointercancel', () => { dragging = null; drawMap(); });
+canvas.addEventListener('wheel', e => {
+  e.preventDefault();
+  const [sx, sy] = pointerAt(e), [x, y] = toWorld(sx, sy);
+  view.scale = Math.min(800, Math.max(5, view.scale * Math.exp(-e.deltaY * 0.0015)));
+  // Keep the point under the cursor where it is.
+  view.x = x - (sx - canvas.clientWidth / 2) / view.scale; view.y = y + (sy - canvas.clientHeight / 2) / view.scale;
+  drawMap();
+}, {passive: false});
+window.addEventListener('keydown', e => { if (e.key === 'Escape' && placing) { placing = ''; dragging = null; renderMap(); } });
+window.addEventListener('resize', drawMap);
+$('map-set').addEventListener('change', () => { if (snap) renderMap(); });
+$('map-load').addEventListener('click', async () => {
+  const name = $('map-set').value, live = snap.map.sets.live;
+  if (!confirm(`Use map set "${name}"?` + (live ? '\nRTAB-Map will load that map now; the robot must then find itself in it again.' : ''))) return;
+  $('map-load').disabled = true; notice(live ? 'Loading the map…' : '');
+  const reply = await post('/api/mapset', {name});
+  explain(reply);
+  if (reply.ok) { view.fitted = false; mapVersion = costVersion = 0; costShown = null; mapImage.removeAttribute('src'); placing = ''; }
+});
+$('cost-on').addEventListener('change', e => { choice.costmap = e.target.checked; save(); if (snap) renderMap(); });
+$('map-fit').addEventListener('click', () => { fitMap(); drawMap(); });
+$('map-robot').addEventListener('click', () => { const r = snap && snap.map.robot; if (r) { view.x = r.x; view.y = r.y; drawMap(); } });
+
 function render() {
   if (!flows || !snap) return;
-  renderChecks(); renderSwitches(); renderState();
+  renderChecks(); renderSwitches(); renderState(); renderDrive(); renderMap();
   renderButtons(renderSteps());
 }
 
@@ -410,6 +788,8 @@ async function poll() {
 
 function syncInputs() {
   $('object').value = choice.object; $('all').checked = choice.all;
+  $('cost-on').checked = choice.costmap;
+  $('drive-linear').value = choice.linear; $('drive-angular').value = choice.angular;
 }
 
 $('tabs').addEventListener('click', e => {

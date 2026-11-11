@@ -412,7 +412,7 @@ Health checks:
 ```bash
 ros2 topic hz /wheel/odom /odometry/filtered /obstacles
 ros2 run tf2_ros tf2_echo map base_link
-ros2 topic echo /rtabmap/info --field proximity_detection_id   # must be nonzero
+ros2 topic echo /info --field proximity_detection_id   # must be nonzero
 ros2 lifecycle get /controller_server                          # must be active
 ros2 topic echo /collision_monitor_state
 ```

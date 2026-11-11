@@ -7,19 +7,34 @@ area can be surveyed. The EKF fuses wheel and mouse translation with
 phone compass heading and the OAK-D gyro. A standalone costmap displays
 obstacle inflation without starting navigation controllers.
 
+The browser debug console (http://127.0.0.1:8090) starts too: its
+"Keyboard drive" switch drives the base with W/S, A/D and Q/E, as an
+alternative to the keyboard window. ``console:=false`` leaves it out;
+``teleop:=false`` leaves the keyboard window out.
+
 Use ``navigation.launch.py`` afterwards to localize in the saved map and
 drive to a goal.
+
+``map:=<name>`` chooses the map set the survey is saved as (see
+``config/map_sets.yaml``): a new name starts a new, empty map, an
+existing one is extended. Without it the active set is used.
 """
 
 from pathlib import Path
 
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription
+from launch.actions import (
+    DeclareLaunchArgument,
+    IncludeLaunchDescription,
+    OpaqueFunction,
+)
 from launch.conditions import IfCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration, PythonExpression
 from launch_ros.actions import Node
+from launch_ros.parameter_descriptions import ParameterValue
+from mlkdrg_control import map_sets
 
 
 def _include(launch_file, arguments, condition=None):
@@ -33,8 +48,6 @@ def _include(launch_file, arguments, condition=None):
 
 def generate_launch_description():
     """Start the base with teleop and RTAB-Map in mapping mode."""
-    default_database = str(Path.home() / '.ros' / 'mlkdrg_oakd_map.db')
-
     base = _include('base.launch.py', {
         'enable_hardware': LaunchConfiguration('enable_hardware'),
         'port': LaunchConfiguration('port'),
@@ -93,6 +106,23 @@ def generate_launch_description():
         output='log',
     )
 
+    # Device and module status, and driving from the browser.
+    console = Node(
+        package='mlkdrg_control',
+        executable='debug_console',
+        condition=IfCondition(LaunchConfiguration('console')),
+        output='screen',
+        parameters=[{
+            'host': LaunchConfiguration('console_host'),
+            'port': ParameterValue(
+                LaunchConfiguration('console_port'), value_type=int
+            ),
+            'wheel_port': LaunchConfiguration('port'),
+            'mouse_device': LaunchConfiguration('mouse_device'),
+            'waypoint_file': LaunchConfiguration('waypoint_file'),
+        }],
+    )
+
     return LaunchDescription([
         DeclareLaunchArgument('enable_hardware', default_value='true'),
         DeclareLaunchArgument(
@@ -115,7 +145,10 @@ def generate_launch_description():
         DeclareLaunchArgument('cam_pos_y', default_value='0.0'),
         DeclareLaunchArgument('cam_pos_z', default_value='1.0'),
         DeclareLaunchArgument('cam_pitch', default_value='0.5323'),
-        DeclareLaunchArgument('database_path', default_value=default_database),
+        # Which map set to save the survey as; empty: the active one.
+        DeclareLaunchArgument('map', default_value=''),
+        # Empty: the set's map.db. A path here overrides the set's.
+        DeclareLaunchArgument('database_path', default_value=''),
         DeclareLaunchArgument('teleop', default_value='true'),
         DeclareLaunchArgument('use_ekf', default_value='true'),
         DeclareLaunchArgument('use_mouse', default_value='true'),
@@ -137,8 +170,14 @@ def generate_launch_description():
         DeclareLaunchArgument('rtabmap_viz', default_value='true'),
         DeclareLaunchArgument('mapping_rviz', default_value='true'),
         DeclareLaunchArgument('mapping_costmap', default_value='true'),
+        DeclareLaunchArgument('console', default_value='true'),
+        # 0.0.0.0 opens the console to other machines on the network.
+        DeclareLaunchArgument('console_host', default_value='127.0.0.1'),
+        DeclareLaunchArgument('console_port', default_value='8090'),
+        OpaqueFunction(function=map_sets.launch_actions),
         base,
         slam,
         costmap,
         rviz,
+        console,
     ])

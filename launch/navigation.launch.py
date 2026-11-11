@@ -1,8 +1,10 @@
 """
 Navigate to goals with Nav2, in a saved map or while mapping.
 
-``mapping:=false`` (default) localizes in the saved ``database_path`` map;
+``mapping:=false`` (default) localizes in the saved map;
 ``mapping:=true`` keeps RTAB-Map building the map while Nav2 drives.
+``map:=<name>`` chooses the map set (see ``config/map_sets.yaml``);
+without it the active set is used.
 
 Pipeline:
 
@@ -31,11 +33,16 @@ from pathlib import Path
 
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription
+from launch.actions import (
+    DeclareLaunchArgument,
+    IncludeLaunchDescription,
+    OpaqueFunction,
+)
 from launch.conditions import IfCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration, PythonExpression
 from launch_ros.actions import Node
+from mlkdrg_control import map_sets
 
 
 def _include(package, launch_file, arguments):
@@ -49,7 +56,6 @@ def _include(package, launch_file, arguments):
 def generate_launch_description():
     """Start the base, SLAM localization, obstacle detection, and Nav2."""
     share = Path(get_package_share_directory('mlkdrg_control'))
-    default_database = str(Path.home() / '.ros' / 'mlkdrg_oakd_map.db')
 
     base = _include('mlkdrg_control', 'base.launch.py', {
         'enable_hardware': LaunchConfiguration('enable_hardware'),
@@ -176,7 +182,10 @@ def generate_launch_description():
         DeclareLaunchArgument('cam_pos_y', default_value='0.0'),
         DeclareLaunchArgument('cam_pos_z', default_value='1.0'),
         DeclareLaunchArgument('cam_pitch', default_value='0.5323'),
-        DeclareLaunchArgument('database_path', default_value=default_database),
+        # Which map set to navigate in; empty: the active one.
+        DeclareLaunchArgument('map', default_value=''),
+        # Empty: the set's map.db. A path here overrides the set's.
+        DeclareLaunchArgument('database_path', default_value=''),
         # RTAB-Map's own viewer: camera with features, 3D map, loop closures.
         DeclareLaunchArgument('rtabmap_viz', default_value='true'),
         DeclareLaunchArgument('nav_rviz', default_value='true'),
@@ -187,6 +196,7 @@ def generate_launch_description():
         DeclareLaunchArgument('teleop', default_value='false'),
         DeclareLaunchArgument('linear_speed', default_value='0.06'),
         DeclareLaunchArgument('angular_speed', default_value='0.3'),
+        OpaqueFunction(function=map_sets.launch_actions),
         base,
         slam,
         obstacles,

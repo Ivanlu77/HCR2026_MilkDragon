@@ -1,15 +1,23 @@
 """Tests for the parts of the debug console that need no ROS graph."""
 
+import math
+import threading
+import time
 from types import SimpleNamespace
 
 from mlkdrg_control.debug_console import (
     DebugConsole,
+    DRIVE_HOLD_S,
+    DRIVE_MAX_ANGULAR,
+    DRIVE_MAX_LINEAR,
+    drive_velocity,
     find_usb,
     flows,
     local_addresses,
     STEP_NEEDS,
 )
 from mlkdrg_control.task_fsm import TASK_FLOWS
+import pytest
 
 
 def test_flows_list_every_step_with_what_it_needs():
@@ -229,3 +237,84 @@ def test_voice_lines_show_what_was_heard_and_what_it_became():
     note_voice(latest, 'Wake word "hey_nailong": no reliable direction. '
                        'not turning, robot is LISTENING')
     assert list(latest) == ['wake']
+
+
+def test_drive_velocity_scales_keys_and_caps_the_speed():
+    """Keys become velocities; no request can exceed the caps."""
+    assert drive_velocity({'x': 1, 'linear': 0.1}) == (0.1, 0.0, 0.0)
+    assert drive_velocity({'y': -1, 'turn': 1, 'linear': 0.1,
+                           'angular': 0.5}) == (0.0, -0.1, 0.5)
+    vx, vy, wz = drive_velocity({'x': 1, 'y': 1, 'linear': 0.2})
+    assert math.isclose(math.hypot(vx, vy), 0.2) and wz == 0.0
+    assert drive_velocity({'x': 9, 'turn': -9, 'linear': 9, 'angular': 9}) \
+        == (DRIVE_MAX_LINEAR, 0.0, -DRIVE_MAX_ANGULAR)
+    for bad in ({'x': 'fast'}, {'x': float('nan')}, {'linear': None},
+                {'turn': True}):
+        with pytest.raises(ValueError):
+            drive_velocity(bad)
+
+
+class FakePublisher:
+    """Stands in for a ROS publisher with a number of subscribers."""
+
+    def __init__(self, subscribers):
+        self.subscribers = subscribers
+        self.sent = []
+
+    def get_subscription_count(self):
+        return self.subscribers
+
+    def publish(self, message):
+        self.sent.append(
+            (message.linear.x, message.linear.y, message.angular.z)
+        )
+
+
+def driving_console(mux_subscribers=0):
+    """Return a console stand-in that can only drive."""
+    console = SimpleNamespace(
+        lock=threading.Lock(), driving=None,
+        drive_direct=FakePublisher(1),
+        drive_mux=FakePublisher(mux_subscribers),
+    )
+    for name in ('_drive_output', 'drive', '_drive_tick', 'stop_driving'):
+        setattr(console, name,
+                getattr(DebugConsole, name).__get__(console))
+    return console
+
+
+def test_drive_stops_once_when_the_keys_are_released():
+    """Held keys are published every tick; a release sends one stop."""
+    console = driving_console()
+    console._drive_tick()
+    assert console.drive_direct.sent == []      # silent until asked
+    reply = console.drive({'x': 1, 'linear': 0.1})
+    assert reply == {'ok': True, 'topic': '/cmd_vel', 'listening': True}
+    console._drive_tick()
+    console.drive({})
+    console._drive_tick()
+    console._drive_tick()
+    assert console.drive_direct.sent == [(0.1, 0.0, 0.0), (0.0, 0.0, 0.0)]
+
+
+def test_drive_stops_when_the_page_goes_silent(monkeypatch):
+    """A command that is not repeated ends after DRIVE_HOLD_S."""
+    console = driving_console()
+    clock = [100.0]
+    monkeypatch.setattr(time, 'monotonic', lambda: clock[0])
+    console.drive({'turn': -1, 'angular': 0.5})
+    clock[0] += DRIVE_HOLD_S / 2
+    console._drive_tick()
+    clock[0] += DRIVE_HOLD_S
+    console._drive_tick()
+    console._drive_tick()
+    assert console.drive_direct.sent == [(0.0, 0.0, -0.5), (0.0, 0.0, 0.0)]
+
+
+def test_drive_goes_through_twist_mux_when_it_runs():
+    """With navigation up, the page drives as the keyboard does."""
+    console = driving_console(mux_subscribers=1)
+    assert console.drive({'y': 1})['topic'] == '/cmd_vel_teleop'
+    console._drive_tick()
+    assert console.drive_mux.sent and not console.drive_direct.sent
+    assert not console.drive({'x': 'fast'})['ok']

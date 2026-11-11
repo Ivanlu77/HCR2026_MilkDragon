@@ -27,15 +27,18 @@ that reason.
 """
 
 import math
-from pathlib import Path
 import time
 
 from action_msgs.msg import GoalStatus
-from ament_index_python.packages import get_package_share_directory
 from geometry_msgs.msg import Twist
 from mlkdrg_control import base_turn
 from mlkdrg_control.async_util import sleep
-from mlkdrg_control.nav_goal import load_waypoint, make_goal_pose
+from mlkdrg_control.nav_goal import (
+    load_waypoint,
+    make_goal_pose,
+    RTABMAP_INFO,
+    waypoint_file,
+)
 from nav2_msgs.action import NavigateToPose
 from nav_msgs.msg import Odometry
 import rclpy
@@ -72,12 +75,9 @@ class MoveToServer(Node):
 
     def __init__(self):
         super().__init__('move_to_server')
-        default_waypoints = str(
-            Path(get_package_share_directory('mlkdrg_control'))
-            / 'config' / 'waypoints.yaml'
-        )
         declare = self.declare_parameter
-        declare('waypoint_file', default_waypoints)
+        # Empty: the active map set's file. See nav_goal.waypoint_file.
+        declare('waypoint_file', '')
         declare('map_frame', 'map')
         declare('base_frame', 'base_link')
         declare('require_localization', True)
@@ -119,7 +119,7 @@ class MoveToServer(Node):
                 self._on_compass, 50, callback_group=self.group,
             )
         self.create_subscription(
-            Info, '/rtabmap/info', self._on_info, qos_profile_sensor_data,
+            Info, RTABMAP_INFO, self._on_info, qos_profile_sensor_data,
             callback_group=self.group,
         )
         self.buffer = Buffer()
@@ -328,7 +328,9 @@ class MoveToServer(Node):
         if goal.target_type == 'WAYPOINT':
             if not goal.waypoint:
                 raise GoalError('INVALID_TARGET')
-            path = str(self.get_parameter('waypoint_file').value)
+            # Looked up for every goal: the debug console may have
+            # created or changed the file since the last one.
+            path = waypoint_file(self.get_parameter('waypoint_file').value)
             try:
                 return load_waypoint(path, goal.waypoint)
             except (OSError, KeyError, ValueError) as problem:

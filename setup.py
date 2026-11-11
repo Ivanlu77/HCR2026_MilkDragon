@@ -50,6 +50,7 @@ setup(
             'sim_robot = mlkdrg_control.sim_robot:main',
             'voice_node = mlkdrg_control.voice_node:main',
             'debug_console = mlkdrg_control.debug_console:main',
+            'keyboard_teleop = mlkdrg_control.keyboard_teleop:main',
             'direction_calibrate = '
             'mlkdrg_control.direction_calibrate:main',
         ],

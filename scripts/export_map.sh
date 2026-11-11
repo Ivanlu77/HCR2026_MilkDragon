@@ -13,18 +13,28 @@
 #
 #   scripts/export_map.sh lab                 # while mapping is running
 #   scripts/export_map.sh lab --offline       # after Ctrl+C
+#
+# The database exported is the active map set's (config/map_sets.yaml);
+# set MAP_SET to export another one:
+#
+#   MAP_SET=2 scripts/export_map.sh lab2
 set -eu
 
 name="${1:-map_$(date +%Y%m%d_%H%M)}"
 mode="${2:-live}"
 out="$HOME/HCR_ws/maps"
-db_live="$HOME/.ros/mlkdrg_oakd_map.db"
 mkdir -p "$out"
 # ROS setup scripts reference unset variables.
 set +u
 # shellcheck disable=SC1091
 source /opt/ros/jazzy/setup.bash
+# shellcheck disable=SC1091
+[ -f "$HOME/HCR_ws/install/setup.bash" ] && source "$HOME/HCR_ws/install/setup.bash"
 set -u
+db_live="$(python3 -c 'import sys
+from mlkdrg_control import map_sets
+print(map_sets.resolve(sys.argv[1])["database"])' "${MAP_SET:-}")"
+echo "== Map database: $db_live"
 
 if [ "$mode" != "--offline" ]; then
   echo "== Saving RTAB-Map database"

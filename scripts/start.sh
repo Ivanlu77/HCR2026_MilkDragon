@@ -36,6 +36,7 @@ overrides the defaults above. Examples:
   start.sh nomap --hw --voice "pause_after:=['turn_to_user']"
   start.sh sim "pause_after:=['all']"
   start.sh llm:=deepseek console_host:=0.0.0.0
+  start.sh map:=2            (map set 2; see config/map_sets.yaml)
 
 API keys (GEMINI_API_KEY, ...) can be kept in a .env file in the workspace
 root; this script loads it.
@@ -150,6 +151,10 @@ if $hw; then
 fi
 $voice && tm_args+=(voice:=true speaker:=default)
 tm_args+=("${extra[@]}")
+# Navigation must load the same map set as the tasks' waypoints.
+for item in "${extra[@]}"; do
+    [[ "$item" == map:=* ]] && nav_args+=("$item")
+done
 
 tm_cmd=(ros2 launch mlkdrg_control task_manager.launch.py "${tm_args[@]}")
 nav_cmd=(ros2 launch mlkdrg_control navigation.launch.py "${nav_args[@]}")

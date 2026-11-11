@@ -32,6 +32,10 @@ Options:
     already running it. Then also pass ``cmd_vel_topic:=/cmd_vel_turn``
     so turns go through twist_mux instead of straight to the wheels.
 
+``map:=<name>``
+    The map set whose waypoints the tasks drive to (see
+    ``config/map_sets.yaml``). Give ``navigation.launch.py`` the same.
+
 Motor writes are off unless ``enable_hardware:=true``.
 """
 
@@ -43,12 +47,17 @@ from ament_index_python.packages import (
     get_package_share_directory,
 )
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription
+from launch.actions import (
+    DeclareLaunchArgument,
+    IncludeLaunchDescription,
+    OpaqueFunction,
+)
 from launch.conditions import IfCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import EqualsSubstitution, LaunchConfiguration
 from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
+from mlkdrg_control import map_sets
 
 
 def generate_launch_description():
@@ -82,6 +91,7 @@ def generate_launch_description():
         output='screen',
         parameters=[{
             'cmd_vel_topic': LaunchConfiguration('cmd_vel_topic'),
+            'waypoint_file': LaunchConfiguration('waypoint_file'),
             'use_compass': flag('use_compass'),
             'simulate_navigation': ParameterValue(
                 chosen('nav', 'sim'), value_type=bool
@@ -125,6 +135,7 @@ def generate_launch_description():
                 LaunchConfiguration('console_port'), value_type=int
             ),
             'wheel_port': LaunchConfiguration('port'),
+            'waypoint_file': LaunchConfiguration('waypoint_file'),
         }],
     )
 
@@ -182,6 +193,9 @@ def generate_launch_description():
         DeclareLaunchArgument('speaker', default_value=''),
         DeclareLaunchArgument('llm', default_value='gemini'),
         DeclareLaunchArgument('mic_service', default_value='inprocess'),
+        # Which map set's waypoints to use; empty: the active one.
+        DeclareLaunchArgument('map', default_value=''),
+        OpaqueFunction(function=map_sets.launch_actions),
         base,
         move_to,
         manager,

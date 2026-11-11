@@ -7,7 +7,9 @@ Usage, with the navigation stack already running::
     ros2 run mlkdrg_control nav_goal --ros-args -p 'pose:=[1.5, -0.4, 90.0]'
 
 ``pose`` is ``[x, y, yaw_degrees]`` in the ``map`` frame. ``waypoint``
-names an entry in ``config/waypoints.yaml``.
+names an entry in the waypoint file of the active map set (see
+``map_sets``; the debug console's map writes it), or in the packaged
+``config/waypoints.yaml`` when that set has none.
 
 Before sending anything the node waits for proof that RTAB-Map has
 actually recognized where it is. A ``map -> base_link`` transform alone
@@ -15,7 +17,7 @@ is not proof: on startup RTAB-Map republishes the last correction saved
 in the database, so the robot can look confidently localized while
 standing somewhere else entirely. This node therefore also waits for a
 nonzero ``loop_closure_id`` or ``proximity_detection_id`` on
-``/rtabmap/info``, which only appears when a live camera view has been
+RTAB-Map's ``/info``, which only appears when a live camera view has been
 matched to a saved map node. Pass ``require_localization:=false`` to
 skip the check when you know the pose is right.
 
@@ -28,6 +30,7 @@ from pathlib import Path
 from action_msgs.msg import GoalStatus
 from ament_index_python.packages import get_package_share_directory
 from geometry_msgs.msg import PoseStamped
+from mlkdrg_control import map_sets
 from nav2_msgs.action import NavigateToPose
 import rclpy
 from rclpy.action import ActionClient
@@ -37,6 +40,32 @@ from rclpy.qos import qos_profile_sensor_data
 from rtabmap_msgs.msg import Info
 from tf2_ros import Buffer, TransformListener
 import yaml
+
+
+# Where RTAB-Map reports each camera frame it compared with the map. The
+# node is named "rtabmap" but runs in the root namespace (its services
+# are /rtabmap/..., its topics are not), so this is not /rtabmap/info:
+# nothing is ever published there, and waiting on it never ends.
+RTABMAP_INFO = '/info'
+
+
+def waypoint_file(configured=''):
+    """
+    Return the waypoint file to read.
+
+    ``configured`` (the ``waypoint_file`` parameter, which the launch
+    files set from their ``map`` argument) wins when set. Then comes the
+    active map set's file, and last the file packaged with this node.
+    """
+    if configured:
+        return str(configured)
+    chosen = map_sets.resolve()['waypoints']
+    if Path(chosen).exists():
+        return chosen
+    return str(
+        Path(get_package_share_directory('mlkdrg_control'))
+        / 'config' / 'waypoints.yaml'
+    )
 
 
 def load_waypoint(path, name):
@@ -85,13 +114,10 @@ class NavGoal(Node):
     def __init__(self):
         """Resolve the requested goal and start the action client."""
         super().__init__('nav_goal')
-        default_waypoints = str(
-            Path(get_package_share_directory('mlkdrg_control'))
-            / 'config' / 'waypoints.yaml'
-        )
         self.declare_parameter('waypoint', '')
         self.declare_parameter('pose', [float('nan')] * 3)
-        self.declare_parameter('waypoint_file', default_waypoints)
+        # Empty: see waypoint_file().
+        self.declare_parameter('waypoint_file', '')
         self.declare_parameter('map_frame', 'map')
         self.declare_parameter('base_frame', 'base_link')
         self.declare_parameter('require_localization', True)
@@ -104,7 +130,8 @@ class NavGoal(Node):
             raise ValueError('Set either waypoint or pose, not both')
         if name:
             self.target = load_waypoint(
-                str(self.get_parameter('waypoint_file').value), name
+                waypoint_file(self.get_parameter('waypoint_file').value),
+                name,
             )
             self.label = f'waypoint {name!r}'
         elif len(pose) == 3 and all(math.isfinite(value) for value in pose):
@@ -121,7 +148,7 @@ class NavGoal(Node):
         self.listener = TransformListener(self.buffer, self)
         self.matched = False
         self.create_subscription(
-            Info, '/rtabmap/info', self._on_info, qos_profile_sensor_data
+            Info, RTABMAP_INFO, self._on_info, qos_profile_sensor_data
         )
         self.client = ActionClient(self, NavigateToPose, 'navigate_to_pose')
 

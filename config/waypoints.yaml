@@ -1,3 +1,6 @@
+# Packaged defaults. Once ~/.ros/mlkdrg_waypoints.yaml exists (the debug
+# console's map writes it), that file is read instead of this one.
+#
 # Named goals in the RTAB-Map "map" frame, used by the nav_goal node:
 #
 #   ros2 run mlkdrg_control nav_goal --ros-args -p waypoint:=home

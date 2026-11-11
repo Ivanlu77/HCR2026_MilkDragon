@@ -34,7 +34,7 @@ def generate_launch_description():
         try:
             pid = int(keyboard_pid_file.read_text())
             command = Path(f'/proc/{pid}/cmdline').read_bytes()
-            if b'teleop_twist_keyboard' in command:
+            if b'keyboard_teleop' in command:
                 os.kill(pid, signal.SIGINT)
         except (FileNotFoundError, PermissionError, ProcessLookupError,
                 ValueError):
@@ -66,8 +66,9 @@ def generate_launch_description():
     )
 
     keyboard = Node(
-        package='teleop_twist_keyboard',
-        executable='teleop_twist_keyboard',
+        # W/S, A/D and Q/E, as the debug console's keyboard drive.
+        package='mlkdrg_control',
+        executable='keyboard_teleop',
         prefix=(
             f'gnome-terminal --wait -- {terminal_helper} '
             f'{keyboard_pid_file}'

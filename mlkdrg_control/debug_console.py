@@ -27,6 +27,26 @@ the breakpoints and remembers the chosen task; the run begins when the
 voice node hears the wake word on the microphone, and the task is
 submitted once the state machine is LISTENING.
 
+The page can also drive the base by hand: with its "Keyboard drive"
+switch on, W/S drive forward and back, A/D slide left and right, and Q/E
+turn left and right. The page repeats the held keys several times a
+second and this node publishes them as velocity commands; when the page
+stops sending (keys released, tab closed, network lost) the base is
+stopped within ``DRIVE_HOLD_S``. With ``twist_mux`` running (navigation)
+the commands go to ``/cmd_vel_teleop`` and override Nav2 like the
+keyboard window does; otherwise they go straight to ``/cmd_vel``.
+
+The page's map shows the 2D occupancy grid from ``/map`` with the robot
+on it, the global costmap over it in RViz's colours (Nav2's while
+navigating, the display-only one while mapping), and the poses the task
+flows drive to. A pose is placed as in
+RViz: press where the robot should stand and drag towards where it should
+face. Placing a pose only writes the waypoint file (see ``map_view``).
+"Go" beside a pose sends the robot there through the MoveTo server, as a
+task would, and is refused while a task runs. The map set (see
+``map_sets``) can be changed from the page: RTAB-Map loads that set's
+database, and the page and the MoveTo server use its waypoints.
+
 The server listens on 127.0.0.1 unless ``host`` says otherwise. Anyone
 who can reach it can move the robot, so only open it up (``host:=0.0.0.0``)
 on a network you trust.
@@ -35,6 +55,7 @@ on a network you trust.
 import collections
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import math
 import os
 from pathlib import Path
 import signal
@@ -46,9 +67,12 @@ from ament_index_python.packages import (
     get_package_prefix,
     get_package_share_directory,
 )
+from geometry_msgs.msg import Twist
+from mlkdrg_control import map_sets, map_view
+from mlkdrg_control.nav_goal import RTABMAP_INFO
 from mlkdrg_control.task_fsm import INTERACTION_STEPS, TASK_FLOWS
 from nav2_msgs.action import NavigateToPose
-from nav_msgs.msg import Odometry
+from nav_msgs.msg import OccupancyGrid, Odometry
 from rcl_interfaces.msg import Log
 from rcl_interfaces.srv import GetParameters, SetParameters
 import rclpy
@@ -61,8 +85,10 @@ from rclpy.qos import (
     QoSProfile,
     ReliabilityPolicy,
 )
+from rtabmap_msgs.srv import LoadDatabase
 from sensor_msgs.msg import CameraInfo, Imu, JointState
 from std_msgs.msg import String
+from tf2_ros import Buffer, TransformException, TransformListener
 from xlerobot_interfaces.action import ArmTask, MoveTo
 from xlerobot_interfaces.msg import RobotState, TaskStatus
 from xlerobot_interfaces.srv import SubmitTask, TaskControl
@@ -74,11 +100,25 @@ MIC_USB = ('2886', '001a')      # reSpeaker XVF3800
 
 STALE_S = 1.5                   # a topic silent this long has stopped
 CALL_TIMEOUT_S = 3.0
+LOAD_TIMEOUT_S = 90.0           # RTAB-Map reading a large database
 LOGGED_NODES = (
     'task_manager', 'move_to_server', 'voice_node', 'sim_robot',
     'phone_compass',
 )
+# Where the global costmap comes from: Nav2 while navigating, the
+# display-only costmap while mapping (launch/mapping_costmap.launch.py).
+COSTMAP_TOPICS = ('/global_costmap/costmap', '/mapping_costmap/costmap')
+COSTMAP_STALE_S = 5.0           # they are republished every second or so
 COMPASS_PORT = 5005             # until the compass node reports its own
+
+# Driving from the page. The page asks for a speed; these are the most it
+# can get (the keyboard launch's top speeds).
+DRIVE_MAX_LINEAR = 0.25         # m/s
+DRIVE_MAX_ANGULAR = 1.6         # rad/s
+DRIVE_HOLD_S = 0.4              # a command not repeated for this long ends
+DRIVE_RATE_HZ = 20.0
+DRIVE_TOPIC = '/cmd_vel'                # straight to omni_drive
+DRIVE_MUX_TOPIC = '/cmd_vel_teleop'     # twist_mux's keyboard input
 
 # Modules the page can start and stop: id -> name on the page, the node
 # name that shows it is running, its executable in this package, and the
@@ -154,6 +194,32 @@ def local_addresses(text=None):
             address = words[words.index('inet') + 1].split('/')[0]
             found.append((words[1], address))
     return found
+
+
+def drive_velocity(body):
+    """
+    Return the (vx, vy, wz) a drive request from the page asks for.
+
+    ``x`` (forward), ``y`` (left) and ``turn`` (counter-clockwise) are
+    each between -1 and 1; ``linear`` (m/s) and ``angular`` (rad/s) are
+    the speeds at 1. Moving diagonally is no faster than moving straight.
+    Raises ValueError for anything that is not a finite number.
+    """
+    def number(name, default, low, high):
+        value = body.get(name, default)
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise ValueError(name)
+        if not math.isfinite(value):
+            raise ValueError(name)
+        return min(max(float(value), low), high)
+
+    x = number('x', 0.0, -1.0, 1.0)
+    y = number('y', 0.0, -1.0, 1.0)
+    turn = number('turn', 0.0, -1.0, 1.0)
+    linear = number('linear', 0.15, 0.0, DRIVE_MAX_LINEAR)
+    angular = number('angular', 0.8, 0.0, DRIVE_MAX_ANGULAR)
+    scale = linear / max(1.0, math.hypot(x, y))
+    return (x * scale, y * scale, turn * angular)
 
 
 def flows():
@@ -258,7 +324,35 @@ class DebugConsole(Node):
         self.children = {}      # switch id -> the process started for it
         self.compass = None     # (arrival time, status from the node)
         self.addresses = []
+        self.driving = None     # (when it ends, (vx, vy, wz)) from the page
+        self.going = None       # the drive to a waypoint asked from the page
+        self.go_count = 0
+        # The latest /map and global costmap, as the page needs them.
+        self.grids = {'map': None, 'costmap': None}
+        self.grid_count = 0
+        # Empty: the active map set's file. See map_sets.
+        declare('waypoint_file', '')
+        declare('map_frame', 'map')
+        declare('base_frame', 'base_link')
 
+        self.tf_buffer = Buffer()
+        self.tf_listener = TransformListener(self.tf_buffer, self)
+        latched = QoSProfile(
+            depth=1,
+            reliability=ReliabilityPolicy.RELIABLE,
+            durability=DurabilityPolicy.TRANSIENT_LOCAL,
+        )
+        self.create_subscription(
+            OccupancyGrid, '/map',
+            lambda message: self._on_grid('map', '/map', message), latched,
+        )
+        for topic in COSTMAP_TOPICS:
+            self.create_subscription(
+                OccupancyGrid, topic,
+                lambda message, topic=topic:
+                self._on_grid('costmap', topic, message),
+                latched,
+            )
         self._watch('/wheel/odom', Odometry)
         self._watch('/mouse/odom', Odometry)
         self._watch('/phone/imu', Imu)
@@ -288,6 +382,12 @@ class DebugConsole(Node):
         self.set_task_params = self.create_client(
             SetParameters, '/task_manager/set_parameters'
         )
+        self.set_move_params = self.create_client(
+            SetParameters, '/move_to_server/set_parameters'
+        )
+        self.load_database = self.create_client(
+            LoadDatabase, '/rtabmap/load_database'
+        )
         self.getters = {
             node: self.create_client(
                 GetParameters, f'/{node}/get_parameters'
@@ -299,6 +399,9 @@ class DebugConsole(Node):
             'omni_drive': ['enable_hardware'],
             'move_to_server': ['simulate_navigation'],
         }
+        self.drive_direct = self.create_publisher(Twist, DRIVE_TOPIC, 10)
+        self.drive_mux = self.create_publisher(Twist, DRIVE_MUX_TOPIC, 10)
+        self.create_timer(1.0 / DRIVE_RATE_HZ, self._drive_tick)
         self.create_timer(1.0, self._refresh)
         self._refresh()
 
@@ -477,7 +580,7 @@ class DebugConsole(Node):
         add(software, 'camera', 'OAK-D image /oak/rgb',
             *self._topic('/oak/rgb/camera_info', now))
         add(software, 'localization', 'RTAB-Map localization',
-            *running(self.count_publishers('/rtabmap/info') > 0))
+            *running(self.count_publishers(RTABMAP_INFO) > 0))
 
         simulated = self.remote.get(('move_to_server', 'simulate_navigation'))
         if simulated:
@@ -653,6 +756,329 @@ class DebugConsole(Node):
         for key in list(self.children):
             self._stop_child(key)
 
+    # ---- the map and its waypoints ------------------------------------
+
+    def _on_grid(self, kind, topic, message):
+        info = message.info
+        if info.width == 0 or info.height == 0:
+            return
+        with self.lock:
+            self.grid_count += 1
+            self.grids[kind] = {
+                'version': self.grid_count, 'topic': topic,
+                'width': info.width, 'height': info.height,
+                'resolution': info.resolution,
+                'origin': [info.origin.position.x, info.origin.position.y],
+                'cells': bytes(message.data), 'png': None,
+                'arrived': time.monotonic(),
+            }
+
+    def _grid(self, kind):
+        """Return the latest map or costmap, or None when there is none."""
+        with self.lock:
+            grid = self.grids[kind]
+        if grid is None:
+            return None
+        # The map is published once; a costmap that stopped coming is of
+        # a stack that has stopped.
+        age = time.monotonic() - grid['arrived']
+        if kind == 'costmap' and age > COSTMAP_STALE_S:
+            return None
+        return grid
+
+    def grid_png(self, kind):
+        """Return the map or the costmap as a PNG, or None without one."""
+        grid = self._grid(kind)
+        if grid is None:
+            return None
+        if grid['png'] is None:
+            encode = (map_view.grid_png if kind == 'map'
+                      else map_view.costmap_png)
+            grid['png'] = encode(grid['width'], grid['height'], grid['cells'])
+        return grid['png']
+
+    def robot_pose(self):
+        """Return where the robot is in the map, or None if unknown."""
+        try:
+            found = self.tf_buffer.lookup_transform(
+                str(self.get_parameter('map_frame').value),
+                str(self.get_parameter('base_frame').value),
+                rclpy.time.Time(),
+            )
+        except TransformException:
+            return None
+        stamp = rclpy.time.Time.from_msg(found.header.stamp)
+        age = (self.get_clock().now() - stamp).nanoseconds * 1e-9
+        if age > 2.0:
+            return None     # the last pose of a stack that has stopped
+        q = found.transform.rotation
+        return {
+            'x': found.transform.translation.x,
+            'y': found.transform.translation.y,
+            'yaw_degrees': math.degrees(math.atan2(
+                2.0 * (q.w * q.z + q.x * q.y),
+                1.0 - 2.0 * (q.y * q.y + q.z * q.z),
+            )),
+        }
+
+    def _waypoint_files(self):
+        """Return (the file the page writes, the file to start it from)."""
+        configured = str(self.get_parameter('waypoint_file').value)
+        packaged = str(
+            Path(get_package_share_directory('mlkdrg_control'))
+            / 'config' / 'waypoints.yaml'
+        )
+        return configured or map_sets.resolve()['waypoints'], packaged
+
+    def map_state(self):
+        """Return the map, the robot and the waypoints for the page."""
+        def described(kind):
+            grid = self._grid(kind)
+            return None if grid is None else {
+                key: grid[key] for key in (
+                    'version', 'topic', 'width', 'height', 'resolution',
+                    'origin',
+                )
+            }
+
+        written, packaged = self._waypoint_files()
+        # Until the page has written its file, show what navigation reads.
+        source = written if os.path.exists(written) else packaged
+        with self.lock:
+            going = self.going and {
+                key: self.going[key]
+                for key in ('name', 'stage', 'distance_m', 'done', 'error')
+            }
+        return {
+            'going': going,
+            'sets': {
+                'current': map_sets.name_of(written),
+                'names': [
+                    {'name': name, 'has_map': os.path.exists(
+                        map_sets.resolve(name)['database'])}
+                    for name in map_sets.names()
+                ],
+                'live': self.load_database.service_is_ready(),
+            },
+            'grid': described('map'),
+            'costmap': described('costmap'),
+            'robot': self.robot_pose(),
+            'waypoints': map_view.load_waypoints(source),
+            'waypoint_file': written,
+        }
+
+    def waypoint(self, body):
+        """Set or clear one waypoint from the page. Returns a reply."""
+        name = str(body.get('name', ''))
+        if name not in {entry['id'] for entry in map_view.waypoint_table()}:
+            return {'ok': False, 'error': 'UNKNOWN_WAYPOINT'}
+        pose = None
+        if not body.get('clear'):
+            pose = [body.get(key) for key in ('x', 'y', 'yaw_degrees')]
+            if not all(
+                isinstance(value, (int, float))
+                and not isinstance(value, bool) and math.isfinite(value)
+                for value in pose
+            ):
+                return {'ok': False, 'error': 'BAD_WAYPOINT_VALUE'}
+        written, packaged = self._waypoint_files()
+        try:
+            map_view.save_waypoint(written, name, pose, seed=packaged)
+        except OSError as error:
+            return {'ok': False, 'error': f'{written}: {error.strerror}'}
+        if pose is None:
+            self._note('INFO', f'Waypoint {name} cleared')
+        else:
+            self._note('INFO', 'Waypoint {} set to x {:.2f}, y {:.2f}, '
+                               'facing {:.0f} deg'.format(name, *pose))
+        return {'ok': True}
+
+    def _task_running(self):
+        """Return whether the Task Manager is in the middle of something."""
+        with self.lock:
+            state = self.status.state if self.status else ''
+        return (self.submit_client.service_is_ready()
+                and state not in ('', 'IDLE'))
+
+    def _going_now(self):
+        with self.lock:
+            return self.going is not None and not self.going['done']
+
+    def go(self, body):
+        """Drive to a waypoint, or stop that drive. Returns a reply."""
+        if body.get('stop'):
+            with self.lock:
+                going = self.going
+            if going is None or going['done']:
+                return {'ok': True}
+            going['stopping'] = True
+            if going['handle'] is not None:
+                going['handle'].cancel_goal_async()
+            self._note('INFO', f'Stopping the drive to {going["name"]}')
+            return {'ok': True}
+
+        name = str(body.get('name', ''))
+        written, _ = self._waypoint_files()
+        if name not in map_view.load_waypoints(written):
+            return {'ok': False, 'error': 'WAYPOINT_NOT_SET'}
+        if self._task_running():
+            return {'ok': False, 'error': 'BUSY'}
+        if not self.move_to.server_is_ready():
+            return {'ok': False, 'error': 'MOVE_TO_UNAVAILABLE'}
+        with self.lock:
+            if self.going is not None and not self.going['done']:
+                return {'ok': False, 'error': 'ALREADY_GOING'}
+            self.go_count += 1
+            going = self.going = {
+                'name': name, 'stage': 'SENDING', 'distance_m': None,
+                'done': False, 'error': '', 'handle': None,
+                'stopping': False,
+            }
+        goal = MoveTo.Goal(
+            task_id='debug_console',
+            command_id=f'console_{self.go_count:03d}',
+            target_type='WAYPOINT', waypoint=name,
+        )
+
+        def finish(error):
+            with self.lock:
+                going['done'], going['error'] = True, error
+            if error:
+                self._note('WARN', f'Drive to {name} ended: {error}')
+            else:
+                self._note('INFO', f'Arrived at {name}')
+
+        def on_feedback(message):
+            feedback = message.feedback
+            going['stage'] = feedback.stage
+            going['distance_m'] = (
+                float(feedback.distance_remaining_m)
+                if feedback.stage == 'MOVING' else None
+            )
+
+        def on_result(done):
+            result = done.result().result
+            finish('' if result.success else (
+                'stopped' if going['stopping']
+                else result.error or 'FAILED'
+            ))
+
+        def on_accepted(done):
+            handle = done.result()
+            if not handle.accepted:
+                finish('the MoveTo server is busy')
+                return
+            going['handle'] = handle
+            if going['stopping']:
+                handle.cancel_goal_async()
+            handle.get_result_async().add_done_callback(on_result)
+
+        self.move_to.send_goal_async(
+            goal, feedback_callback=on_feedback
+        ).add_done_callback(on_accepted)
+        self._note('INFO', f'Driving to {name}')
+        return {'ok': True}
+
+    def map_set(self, body):
+        """Change to another map set. Returns a reply dict."""
+        try:
+            chosen = map_sets.resolve(str(body.get('name', '')))
+        except ValueError:
+            return {'ok': False, 'error': 'UNKNOWN_MAP_SET'}
+        if chosen['name'] not in map_sets.names():
+            return {'ok': False, 'error': 'UNKNOWN_MAP_SET'}
+        if self._task_running() or self._going_now():
+            return {'ok': False, 'error': 'BUSY'}
+        live = self.load_database.service_is_ready()
+        if live:
+            if not os.path.exists(chosen['database']):
+                # RTAB-Map would create an empty database and start
+                # localizing in nothing.
+                return {'ok': False, 'error': 'MAP_SET_HAS_NO_MAP'}
+            # Forget the old set's pictures first: RTAB-Map may publish
+            # the new map before its service call returns.
+            with self.lock:
+                previous = self.grids
+                self.grids = {'map': None, 'costmap': None}
+            response = self._call(
+                self.load_database,
+                LoadDatabase.Request(
+                    database_path=chosen['database'], clear=False
+                ),
+                LOAD_TIMEOUT_S,
+            )
+            if response is None:
+                with self.lock:
+                    for kind, grid in previous.items():
+                        self.grids[kind] = self.grids[kind] or grid
+                return {'ok': False, 'error': 'RTABMAP_DID_NOT_ANSWER'}
+        # The MoveTo server was given the old set's file by its launch.
+        if self.set_move_params.service_is_ready():
+            self._call(self.set_move_params, SetParameters.Request(
+                parameters=[Parameter(
+                    'waypoint_file', Parameter.Type.STRING,
+                    chosen['waypoints'],
+                ).to_parameter_msg()]
+            ))
+        map_sets.prepare(chosen['name'])
+        self.set_parameters([Parameter(
+            'waypoint_file', Parameter.Type.STRING, chosen['waypoints']
+        )])
+        map_sets.set_active(chosen['name'])
+        self._note('INFO', f'Map set {chosen["name"]}: ' + (
+            'loaded into RTAB-Map' if live
+            else 'chosen; RTAB-Map is not running, so it loads at the '
+                 'next launch'
+        ))
+        return {'ok': True, 'live': live}
+
+    # ---- driving from the page ---------------------------------------
+
+    def _drive_output(self):
+        """Return (publisher, topic, whether anything listens to it)."""
+        if self.drive_mux.get_subscription_count() > 0:
+            return self.drive_mux, DRIVE_MUX_TOPIC, True
+        return (self.drive_direct, DRIVE_TOPIC,
+                self.drive_direct.get_subscription_count() > 0)
+
+    def drive(self, body):
+        """Take the velocity the page's keys ask for. Returns a reply."""
+        try:
+            velocity = drive_velocity(body)
+        except ValueError as error:
+            return {'ok': False, 'error': f'BAD_DRIVE_VALUE: {error}'}
+        now = time.monotonic()
+        with self.lock:
+            if any(velocity):
+                self.driving = (now + DRIVE_HOLD_S, velocity)
+            elif self.driving is not None:
+                # Keys released: end now, so the next tick stops the base.
+                self.driving = (now, velocity)
+        _, topic, listening = self._drive_output()
+        return {'ok': True, 'topic': topic, 'listening': listening}
+
+    def _drive_tick(self):
+        """Publish the page's command while it is fresh, then one stop."""
+        with self.lock:
+            driving = self.driving
+            if driving is None:
+                return
+            ended = time.monotonic() >= driving[0]
+            if ended:
+                self.driving = None
+        message = Twist()
+        if not ended:
+            (message.linear.x, message.linear.y,
+             message.angular.z) = driving[1]
+        self._drive_output()[0].publish(message)
+
+    def stop_driving(self):
+        """Stop the base if the page was driving it."""
+        with self.lock:
+            driving, self.driving = self.driving, None
+        if driving is not None:
+            self._drive_output()[0].publish(Twist())
+
     def snapshot(self, after=0):
         """Return everything the page shows, as JSON-ready data."""
         checks = self.checks()
@@ -678,6 +1104,10 @@ class DebugConsole(Node):
             'task': task,
             'pending': pending,
             'voice': dict(self.voice),
+            'drive': dict(
+                zip(('topic', 'listening'), self._drive_output()[1:]),
+                max_linear=DRIVE_MAX_LINEAR, max_angular=DRIVE_MAX_ANGULAR,
+            ),
             'hardware_enabled': bool(
                 self.remote.get(('omni_drive', 'enable_hardware'))
             ),
@@ -689,19 +1119,20 @@ class DebugConsole(Node):
                     ('task_manager', 'debug_start_at')
                 ) or '',
             },
+            'map': self.map_state(),
             'events': events,
         }
 
     # ---- what the page asks for --------------------------------------
 
-    def _call(self, client, request):
+    def _call(self, client, request, timeout=CALL_TIMEOUT_S):
         """Call a service from an HTTP thread. Returns None on timeout."""
         if not client.service_is_ready():
             return None
         done = threading.Event()
         future = client.call_async(request)
         future.add_done_callback(lambda _: done.set())
-        if not done.wait(CALL_TIMEOUT_S):
+        if not done.wait(timeout):
             future.cancel()
             return None
         return future.result()
@@ -836,6 +1267,10 @@ def make_handler(console):
         '/api/control': console.control,
         '/api/breakpoints': console.breakpoints,
         '/api/switch': console.switch,
+        '/api/drive': console.drive,
+        '/api/waypoint': console.waypoint,
+        '/api/go': console.go,
+        '/api/mapset': console.map_set,
     }
 
     class Handler(BaseHTTPRequestHandler):
@@ -861,7 +1296,13 @@ def make_handler(console):
                 self._send(200, PAGE.read_bytes(),
                            'text/html; charset=utf-8')
             elif path == '/api/flows':
-                self._json(flows())
+                self._json(dict(flows(), waypoints=map_view.waypoint_table()))
+            elif path in ('/api/map.png', '/api/costmap.png'):
+                picture = console.grid_png(path[5:-4])
+                if picture is None:
+                    self._json({'error': 'NO_MAP'}, 404)
+                else:
+                    self._send(200, picture, 'image/png')
             elif path == '/api/state':
                 after = 0
                 if query.startswith('after='):
@@ -924,6 +1365,8 @@ def main(args=None):
         # The serving thread is a daemon; waiting for it to stop only
         # gives a second Ctrl+C the time to interrupt the clean-up.
         server.server_close()
+        if rclpy.ok():
+            console.stop_driving()
         console.stop_children()
         console.destroy_node()
         if rclpy.ok():

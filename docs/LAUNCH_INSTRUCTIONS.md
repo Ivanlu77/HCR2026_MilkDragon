@@ -238,6 +238,7 @@ ros2 run mlkdrg_control sim_robot
 |---|---|
 | 任务管理器每一步（JSON Lines，每次启动一个文件） | `~/.ros/mlkdrg_task_logs/` |
 | 语音每次交互 | `~/.ros/mlkdrg_voice_logs/` |
+| 每条语音指令的原文与解析结果（一行一条，跨启动累积） | `~/.ros/mlkdrg_voice_logs/commands.log` |
 | 麦克风方向标定结果 | `~/.ros/mlkdrg_direction_calibration.json` |
 
 | 现象 | 原因 |
@@ -368,6 +369,58 @@ ros2 run mlkdrg_control debug_console
 连接状态来自 `phone_compass` 每秒发布的 `/phone/compass_status`（JSON 字符串：端口、发送方 IP、距上一个数据包 / 上一次被采用的秒数、磁场强度、朝向）。
 
 要加新的开关，在 `mlkdrg_control/debug_console.py` 的 `SWITCHES` 里加一项（名字、节点名、可执行文件、参数文件）。
+
+**键盘驾驶（Keyboard drive）**：左栏最上面的开关。打开后在页面上按住按键开车，松开即停：
+
+| 键 | 动作 |
+|---|---|
+| `W` / `S` | 前进 / 后退 |
+| `A` / `D` | 向左 / 向右平移 |
+| `Q` / `E` | 原地左转 / 右转 |
+
+- launch 弹出的键盘窗口（`teleop:=true`，节点 `keyboard_teleop`）用的是同一套键位，同样按住走、松开停；终端收不到松键事件，所以松开后约 0.2 s 才停，也不能多键同按。
+- 页面上可以同时按多个键（例如 `W`+`Q` 边走边转）；也可以用鼠标或触屏按住页面上的六个键。
+- 速度在开关下面改，上限 0.25 m/s、1.6 rad/s（`debug_console.py` 里的 `DRIVE_MAX_LINEAR` / `DRIVE_MAX_ANGULAR`）。
+- 有 `twist_mux`（`navigation.launch.py`）时指令发到 `/cmd_vel_teleop`，按键期间优先于 Nav2，和键盘窗口一样；否则直接发到 `/cmd_vel`。这种情况下不要在任务转向（`turn_to_user` 等）的同时按键，两边会同时写 `/cmd_vel`。
+- 安全：开关每次刷新页面后都是关的；页面失去焦点、关闭或断网时，后端 0.4 s 内发零速停车。光标在输入框里时按键不会开车。
+- 建图时也可以用：`mapping.launch.py` 会一起启动控制台（`console:=false` 关掉，`console_host` / `console_port` 同上）。加 `teleop:=false` 可以不开键盘窗口，只用页面开车。
+
+**地图和航点（Map and waypoints）**：页面下方显示 `/map` 的 2D 占据栅格（白 = 空闲，黑 = 障碍，灰 = 未知）、机器人当前位姿（黑色箭头）和任务用到的 6 个位姿。建图或导航在跑时才有地图。
+
+| 页面上的名字 | 航点名 | 用途 |
+|---|---|---|
+| Home (initial pose) | `home` | 初始位姿，四个任务结束后都回到这里 |
+| In front of the user | `user_delivery` | 到用户面前的位姿（取物送达、收垃圾） |
+| Box | `box` | 从箱子取物 |
+| Table | `table` | 从桌子取物 |
+| Light switch | `light_switch` | 关灯 |
+| Rubbish bin | `rubbish_bin` | 扔垃圾 |
+
+- 设置位姿和 RViz 的 2D Goal Pose 一样：点某一行的 **Place**，在地图上要停的位置按下鼠标，朝希望车面对的方向拖动，松开即保存。只点不拖则只改位置、保留原来的朝向。`Esc` 取消。
+- **Robot is here**：把机器人当前位姿存成这个点（把车开到位再点，比在图上点更准）。**Clear**：删除这个点。
+- 不在放置状态时：拖动平移地图，滚轮缩放，**Fit** 显示全图，**Robot** 以机器人为中心。
+- **Costmap**（地图右上角的勾选框）：在地图上叠加全局 costmap，配色和 RViz 的 costmap 一样：紫 = 障碍，青 = 车中心到这里就会碰到障碍，蓝→红 = 代价由低到高，空闲和未知不上色。导航时取 `/global_costmap/costmap`，建图时取 `/mapping_costmap/costmap`，约每秒更新一次。全局 costmap = 整张 `/map` + 相机实时看到的障碍 + 膨胀，不只是相机当前视野。
+- 设置位姿（Place / Robot is here）只是保存，不会让车动。
+- **Go**：让车开到这个点，走的是和任务一样的路径（`move_to_server` → Nav2，会先确认定位）。行驶中这一行显示阶段和剩余距离，**Stop** 取消。电机使能时会先弹窗确认。有任务在跑、或 `move_to_server` 没起来时 Go 是灰的；一次只能去一个点。按住键盘驾驶的键可以随时接管。
+- **Map set**（地图上方的下拉框 + Load）：切换到另一套地图。导航在跑时，RTAB-Map 会当场加载那一套的 `map.db`（大的库要等几秒到几十秒），页面和 `move_to_server` 同时换成那一套的点，车需要在新地图里重新定位。导航没跑时只是记下选择，下次启动生效。选择会一直保留（记在 `~/.ros/mlkdrg_maps/active`），优先于 `config/map_sets.yaml` 里的 `active`。还没有地图的套会标 "no map yet"，要先建图。
+- 位姿保存在当前地图套的 `waypoints.yaml` 里（见下面"地图套"），和那套的地图数据库放在一起，不随 build 被覆盖。`move_to_server` 和 `nav_goal` 读同一个文件，每次导航目标都会重新读，改完不用重启。
+
+**地图套（map sets）**：一套 = 一张地图 + 在这张图上设的点，放在一个文件夹里：
+
+```
+~/.ros/mlkdrg_maps/<名字>/
+    map.db           RTAB-Map 地图数据库
+    waypoints.yaml   页面上设的位姿
+```
+
+- 默认用哪一套写在 `config/map_sets.yaml` 的 `active`（现在是 `"1"`）。改这一行就是永久切换。
+- 临时用另一套：给 launch 或 `start.sh` 加 `map:=<名字>`，例如 `map:=2`。名字只能用字母、数字、`-`、`_`。
+- **建图存成第几套**：`ros2 launch mlkdrg_control mapping.launch.py map:=2`。这个名字的文件夹还不存在就是新开一张空图；已存在就是在那张图上接着建。
+- 导航和任务要用同一套：`./start.sh map:=2` 会同时传给两边；手动起的话 `navigation.launch.py` 和 `task_manager.launch.py` 都要带 `map:=2`。
+- launch 启动时日志里会打印一行 `Map set '2': …/map.db (existing map / no map yet), waypoints …`，可以确认用的是哪一套。
+- 新的一套会带一份默认点（`home` 在地图原点，也就是建图起点），其余的点在页面上重新设。
+- `database_path:=<路径>` 仍然可用，会覆盖这一套的 `map.db`，点还是用这一套的。
+- 导出：`scripts/export_map.sh <名字>` 导出当前套；`MAP_SET=2 scripts/export_map.sh <名字>` 导出第 2 套。
 
 几点注意：
 

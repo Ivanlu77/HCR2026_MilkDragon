@@ -1287,7 +1287,7 @@ each piece in another sourced terminal:
 ros2 topic hz /obstacles
 ros2 topic echo /map --field info --once
 ros2 run tf2_ros tf2_echo map base_link
-ros2 topic echo /rtabmap/info --field proximity_detection_id
+ros2 topic echo /info --field proximity_detection_id
 ros2 lifecycle get /controller_server
 ~~~
 
