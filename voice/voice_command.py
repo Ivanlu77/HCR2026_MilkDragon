@@ -105,6 +105,7 @@ def main():
 
 def run(args, turner, on_event=None):
     """The voice loop. turner.turn(yaw_rad) turns the robot. on_event(name, **data) is told what happens:
+    If it returns "ask" for a "command" event, the robot asks the user to repeat and listens again.
     wake, listening, command, no_command."""
     on_event = on_event or (lambda name, **data: None)
     command_parser.provider = args.llm
@@ -140,6 +141,10 @@ def run(args, turner, on_event=None):
     print(f"Models loaded in {time.time() - t:.1f}s")
 
     beep = make_beep(rate)
+    # Played to ask the user to say it again. sounds/ask.wav if there is one, else two low beeps.
+    ask_path = SOUND_DIR / "ask.wav"
+    ask_sound = load_wav(ask_path, rate) if ask_path.exists() else np.concatenate(
+        [make_beep(rate, freq=440), np.zeros(int(rate * 0.12), dtype=np.float32), make_beep(rate, freq=440)])
     sounds = {name: load_wav(SOUND_DIR / f"{name}.wav", rate) if (SOUND_DIR / f"{name}.wav").exists() else beep
               for name in wake_model.models}
 
@@ -158,6 +163,27 @@ def run(args, turner, on_event=None):
     print(f"\nSay a wake word ({', '.join(wake_model.models)}). Press Ctrl+C to stop.")
     mode = "wake"         # wake -> respond (answer + turn) -> (beep) -> command -> wake
     response = None
+
+    def heard_wake_word(block, now):
+        """Return the answer in progress if this block completes a wake word, else None."""
+        scores = wake_model.predict(block)
+        name, score = max(scores.items(), key=lambda kv: kv[1])
+        if score < args.threshold:
+            return None
+        print(f"\nWake word: {name} (score {score:.3f})")
+        direction = directions.estimate(now) if directions else None
+        frame_id = directions.frame_id if directions else ""
+        event = build_wake_event(name, direction, frame_id)
+        print(f"  wake event: {json.dumps(event)}")
+        turn_to = direction.yaw_rad if direction and direction.confidence >= args.min_doa_confidence else None
+        if use_xvf and turn_to is None:
+            print("  [turn] skipped: no reliable direction")
+        on_event("wake", event=event, turn_to=turn_to)
+        sd.play(sounds[name], rate, device=speaker)
+        # sd.play can take ~0.5 s to open the device, so time the answer from when it returns.
+        ack_end = time.monotonic() + len(sounds[name]) / rate + MUTE_TAIL
+        return WakeResponse(ack_end, turner, turn_to)
+
     try:
         with audio:
             while True:
@@ -180,29 +206,23 @@ def run(args, turner, on_event=None):
                         continue
                     if mode == "command":
                         vad.reset()
+                        wake_model.reset()  # forget the wake word that started this, so it cannot count twice
                         command_start = now
                         heard_speech = False
                         print("Speak your command now...")
                         on_event("listening")
 
                 if mode == "wake":
-                    scores = wake_model.predict(block)
-                    name, score = max(scores.items(), key=lambda kv: kv[1])
-                    if score >= args.threshold:
-                        print(f"\nWake word: {name} (score {score:.3f})")
-                        direction = directions.estimate(now) if directions else None
-                        frame_id = directions.frame_id if directions else ""
-                        event = build_wake_event(name, direction, frame_id)
-                        print(f"  wake event: {json.dumps(event)}")
-                        turn_to = direction.yaw_rad if direction and direction.confidence >= args.min_doa_confidence else None
-                        if use_xvf and turn_to is None:
-                            print("  [turn] skipped: no reliable direction")
-                        on_event("wake", event=event, turn_to=turn_to)
-                        sd.play(sounds[name], rate, device=speaker)
-                        # sd.play can take ~0.5 s to open the device, so time the answer from when it returns.
-                        ack_end = time.monotonic() + len(sounds[name]) / rate + MUTE_TAIL
-                        response = WakeResponse(ack_end, turner, turn_to)
+                    response = heard_wake_word(block, now)
+                    if response is not None:
                         mode = "respond"
+                    continue
+
+                # A wake word instead of a command: the user is calling again, usually because the robot is not
+                # facing them. Answer it like the first one, so the robot can turn again and then listen afresh.
+                response = heard_wake_word(block, now)
+                if response is not None:
+                    mode = "respond"
                     continue
 
                 samples = block.astype(np.float32) / 32768
@@ -235,7 +255,16 @@ def run(args, turner, on_event=None):
                 spoken = len(command) / SAMPLE_RATE + END_SILENCE
                 user_direction = directions.estimate(now, window=spoken) if directions else None
                 plan = command_parser.handle(text) if text and not args.no_llm else None
-                on_event("command", text=text, plan=plan, user_direction=user_direction)
+                wanted = on_event("command", text=text, plan=plan, user_direction=user_direction)
+                if wanted == "ask":
+                    # Noise, or words that are not a command: ask, then beep and listen again.
+                    print("  [ask] not understood: asking the user to repeat")
+                    sd.play(ask_sound, rate, device=speaker)
+                    response = WakeResponse(time.monotonic() + len(ask_sound) / rate + MUTE_TAIL)
+                    mode = "respond"
+                    while not blocks.empty():  # drop audio that queued up while transcribing
+                        blocks.get_nowait()
+                    continue
 
                 mode = "wake"
                 wake_model.reset()

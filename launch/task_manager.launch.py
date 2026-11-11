@@ -22,11 +22,8 @@ Options:
     on /task/control. ``"['all']"`` pauses after every step.
 ``start_at:=pick``
     Start tasks at this step, skipping the earlier ones.
-``console:=true``
-    Start the browser debug console (http://127.0.0.1:8090). Not on this
-    branch yet: the ``debug_console`` and ``voice_node`` executables are
-    still being tested on the robot, so ``console:=true`` and
-    ``voice:=true`` fail here until they are merged.
+``console:=false``
+    Do not start the browser debug console (http://127.0.0.1:8090).
     ``console_host:=0.0.0.0`` opens it to other machines on the network.
 ``voice:=true``
     Add the voice node (wake word, sound direction, speech to task).
@@ -98,6 +95,9 @@ def generate_launch_description():
         output='screen',
         parameters=[{
             'require_robot_state': flag('require_robot_state'),
+            'realign_min_deg': ParameterValue(
+                LaunchConfiguration('realign_min_deg'), value_type=float
+            ),
             'debug_pause_after': ParameterValue(
                 LaunchConfiguration('pause_after'), value_type=List[str]
             ),
@@ -171,11 +171,13 @@ def generate_launch_description():
         # An empty list cannot be passed as a parameter; '' means none.
         DeclareLaunchArgument('pause_after', default_value="['']"),
         DeclareLaunchArgument('start_at', default_value=''),
-        # Off by default on this branch: debug_console is not included yet.
-        DeclareLaunchArgument('console', default_value='false'),
+        DeclareLaunchArgument('console', default_value='true'),
         DeclareLaunchArgument('console_host', default_value='127.0.0.1'),
         DeclareLaunchArgument('console_port', default_value='8090'),
         DeclareLaunchArgument('require_robot_state', default_value='false'),
+        # A second wake word from further off straight ahead than this
+        # (degrees) turns the robot again. 0 switches that off.
+        DeclareLaunchArgument('realign_min_deg', default_value='20.0'),
         DeclareLaunchArgument('voice', default_value='false'),
         DeclareLaunchArgument('speaker', default_value=''),
         DeclareLaunchArgument('llm', default_value='gemini'),

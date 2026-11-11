@@ -131,6 +131,17 @@ def from_llm_json(content):
     return Parsed('task', task_type, object_name, description, reply, 'llm')
 
 
+def should_ask_again(kind, state):
+    """
+    Return whether the robot should ask the user to repeat.
+
+    True for something heard that is not a command (noise, or words
+    that were not understood) while the Task Manager is still LISTENING.
+    The Task Manager's own listening timeout ends the asking.
+    """
+    return kind == 'unknown' and state == 'LISTENING'
+
+
 def parse(text, ask=None, waiting=False):
     """
     Return what a transcribed command asks for.

@@ -109,6 +109,58 @@ def test_wake_without_a_useful_direction_listens_at_once(setup):
     assert io.goals == []
 
 
+def test_second_wake_from_far_off_turns_again(setup):
+    """A wake word well off straight ahead after the turn: it missed."""
+    fsm, io, _ = setup
+    fsm.wake(True, 60.0)
+    finish(fsm, io)
+    assert fsm.state == 'LISTENING'
+    assert fsm.wake(True, -35.0) == (True, True, '')
+    assert fsm.state == 'TURNING_TO_USER'
+    assert io.goals[-1] == ('nav', 'nav_002', 'TURN', '', -35.0)
+    finish(fsm, io)
+    assert fsm.state == 'LISTENING'
+    assert fsm.submit('TURN_OFF_LIGHT')[0]
+
+
+def test_second_wake_from_nearly_ahead_keeps_listening(setup):
+    """Below the threshold, or without a direction, there is no new turn."""
+    fsm, io, clock = setup
+    fsm.wake(True, 60.0)
+    finish(fsm, io)
+    clock.now += 20
+    assert fsm.wake(True, fsm.config.realign_min_deg - 1) == (True, False, '')
+    assert fsm.wake(False) == (True, False, '')
+    assert fsm.wake(True, float('nan')) == (True, False, '')
+    assert fsm.state == 'LISTENING' and len(io.goals) == 1
+    # The wake word still gives the user more time to speak.
+    clock.now += fsm.config.listen_timeout_s - 1
+    fsm.tick()
+    assert fsm.state == 'LISTENING'
+
+
+def test_turning_again_can_be_switched_off(setup):
+    """realign_min_deg of 0 keeps the old behaviour."""
+    fsm, io, _ = setup
+    fsm.config.realign_min_deg = 0.0
+    fsm.wake(True, 60.0)
+    finish(fsm, io)
+    assert fsm.wake(True, 90.0) == (True, False, '')
+    assert len(io.goals) == 1
+
+
+def test_wake_during_a_hand_over_never_turns(setup):
+    """The tray must stay facing the user, whatever the direction."""
+    fsm, io, _ = setup
+    fsm.wake(False)
+    fsm.submit('THROW_TRASH')
+    while fsm.state != 'WAIT_LOAD':
+        finish(fsm, io)
+    goals = len(io.goals)
+    assert fsm.wake(True, 170.0) == (True, False, '')
+    assert fsm.state == 'WAIT_LOAD' and len(io.goals) == goals
+
+
 def test_failed_turn_still_listens(setup):
     """A turn that fails must not stop the robot hearing the command."""
     fsm, io, _ = setup
@@ -505,6 +557,31 @@ def test_breakpoints_in_the_interaction():
     assert len(io.goals) == 1
     fsm.control('', 'CONTINUE')
     assert io.goals[-1][3] == 'light_switch'
+
+
+def test_second_wake_at_the_turn_breakpoint_turns_again():
+    """Paused after the turn, a far-off wake word turns and pauses again."""
+    fsm, io, _ = paused_setup('turn_to_user')
+    fsm.wake(True, 60.0)
+    finish(fsm, io)
+    assert fsm.state == 'PAUSED'
+    assert fsm.wake(True, 5.0) == (False, False, 'BUSY')
+    assert fsm.wake(True, 40.0) == (True, True, '')
+    assert fsm.state == 'TURNING_TO_USER'
+    finish(fsm, io)
+    assert fsm.state == 'PAUSED'
+    assert fsm.control('', 'CONTINUE') == (True, 'LISTENING', '')
+
+
+def test_wake_at_a_task_breakpoint_does_not_turn():
+    """Only the pause right after the turn to the user allows a new turn."""
+    fsm, io, _ = paused_setup('go_to_switch')
+    fsm.wake(False)
+    fsm.submit('TURN_OFF_LIGHT')
+    finish(fsm, io)
+    assert fsm.state == 'PAUSED'
+    assert fsm.wake(True, 90.0) == (False, False, 'BUSY')
+    assert len(io.goals) == 1
 
 
 def test_cancel_from_a_breakpoint():

@@ -1,0 +1,422 @@
+"""
+Voice node: wake word, sound direction and spoken commands as tasks.
+
+This is the multimodal module's side of the interface spec. It runs the
+voice loop from ``voice/voice_command.py`` unchanged and connects its two
+hooks to the Task Manager:
+
+* A wake word is reported on ``/interaction/wake`` with the direction of
+  the voice. The Task Manager decides whether the base turns; if it
+  does, the loop waits for ``/task/status`` to reach ``LISTENING`` before
+  it beeps and records, exactly as it waited for the turn on Windows.
+* A transcribed command becomes one of the four spec tasks on
+  ``/task/submit`` (see ``task_parser``), and "stop" becomes ``CANCEL`` on
+  ``/task/control``.
+* While the robot waits for the user to load or empty its tray
+  (``WAIT_LOAD`` / ``WAIT_TAKE``), "done" and the like become ``CONFIRM``.
+* No command, or one that was not understood, becomes ``LISTEN_END``.
+
+The wake word, audio, speech-to-text and LLM stay inside this module, as
+the spec requires. Every step is written to a JSON-lines log, including
+where the user was heard after the turn (near 0 deg when the microphone
+and the base are lined up).
+
+Needs the workspace venv (speech models) and, for sound direction, the
+reSpeaker USB rule in ``config/99-mlkdrg-respeaker.rules``.
+"""
+
+import argparse
+from datetime import datetime
+import json
+import math
+from pathlib import Path
+import sys
+import threading
+import time
+from urllib.parse import urlparse
+
+from mlkdrg_control import direction_calibration, task_parser
+from mlkdrg_control.xvf_service import default_repo_dir, MicService
+import rclpy
+from rclpy.executors import ExternalShutdownException
+from rclpy.node import Node
+from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
+from xlerobot_interfaces.msg import TaskStatus
+from xlerobot_interfaces.srv import SubmitTask, TaskControl, Wake
+
+WAIT_STATES = ('WAIT_LOAD', 'WAIT_TAKE')
+
+
+class VoiceNode(Node):
+    """Connect the voice loop to the Task Manager."""
+
+    def __init__(self):
+        super().__init__('voice_node')
+        repo = default_repo_dir()
+        declare = self.declare_parameter
+        declare('voice_dir', str(repo / 'voice'))
+        declare('sound_dir', str(repo / 'sound_localization'))
+        # inprocess: start the microphone server here (sound direction).
+        # external: use the server already running at xvf_url.
+        # none: plain microphone, no direction and so no turn.
+        declare('mic_service', 'inprocess')
+        declare('xvf_url', 'http://127.0.0.1:8765')
+        declare('mic', '')
+        declare('speaker', '')
+        declare('threshold', 0.35)
+        declare('llm', 'gemini')
+        declare('use_llm', True)
+        # 0: use the sign saved by direction_calibrate.
+        declare('doa_sign', 0)
+        declare('min_doa_confidence', 0.5)
+        # A direction reading counts only while the microphone measures
+        # at least this much sound energy.
+        declare('min_doa_energy', direction_calibration.MIN_SPEECH_ENERGY)
+        declare('turn_wait_s', 25.0)
+        declare('save_recordings', True)
+        declare('log_dir', str(Path.home() / '.ros' / 'mlkdrg_voice_logs'))
+
+        log_dir = Path(str(self.get_parameter('log_dir').value))
+        log_dir.mkdir(parents=True, exist_ok=True)
+        self.log_path = log_dir / f'{datetime.now():%Y%m%d_%H%M%S}.jsonl'
+        self.turn_wait = float(self.get_parameter('turn_wait_s').value)
+        self.interaction = 0
+        self.ask = None
+        self.state = ''
+        self.turning = False
+        self.turn_over = threading.Event()
+
+        self.wake_client = self.create_client(Wake, '/interaction/wake')
+        self.submit_client = self.create_client(SubmitTask, '/task/submit')
+        self.control_client = self.create_client(
+            TaskControl, '/task/control'
+        )
+        self.create_subscription(
+            TaskStatus, '/task/status', self._on_status,
+            QoSProfile(
+                depth=10,
+                reliability=ReliabilityPolicy.RELIABLE,
+                durability=DurabilityPolicy.TRANSIENT_LOCAL,
+            ),
+        )
+
+    # ---- Task Manager link -------------------------------------------
+
+    def _on_status(self, message):
+        self.state = message.state
+        if message.state != 'TURNING_TO_USER':
+            self.turn_over.set()
+
+    def _call(self, client, request, timeout=3.0):
+        """Call a service from the voice thread and wait for the answer."""
+        if not client.wait_for_service(timeout_sec=timeout):
+            raise RuntimeError(f'{client.srv_name} is not available')
+        answered = threading.Event()
+        future = client.call_async(request)
+        future.add_done_callback(lambda _future: answered.set())
+        if not answered.wait(timeout):
+            raise RuntimeError(f'{client.srv_name} did not answer')
+        return future.result()
+
+    def control(self, operation):
+        """Send one ``/task/control`` operation for the current task."""
+        return self._call(
+            self.control_client, TaskControl.Request(operation=operation)
+        )
+
+    def log(self, event, **data):
+        """Append one event to the run's JSON-lines log."""
+        record = {
+            'time': datetime.now().isoformat(timespec='milliseconds'),
+            'interaction': self.interaction, 'event': event, **data,
+        }
+        with self.log_path.open('a', encoding='utf-8') as log_file:
+            log_file.write(json.dumps(record, default=str) + '\n')
+
+    def report(self, text, warn=False):
+        """
+        Say what was heard and what it became, where people look for it.
+
+        Goes to the terminal and to /rosout, which the debug console
+        shows in its log.
+        """
+        (self.get_logger().warning if warn else self.get_logger().info)(text)
+
+    # ---- hooks called by the voice loop ------------------------------
+
+    def turn(self, yaw_rad):
+        """
+        Wait while the base turns towards the speaker.
+
+        Called by the voice loop in its own thread while the answer
+        plays, after ``on_event('wake')`` has reported the wake word. The
+        Task Manager decided there whether to turn; this only waits for
+        the turn to end, so the beep comes once the robot faces the user.
+        """
+        if not self.turning:
+            return 0.0
+        started = time.monotonic()
+        if not self.turn_over.wait(self.turn_wait):
+            self.log('turn_wait_timeout')
+            raise RuntimeError('the turn did not finish in time')
+        seconds = round(time.monotonic() - started, 2)
+        self.log('turn_done', requested_deg=math.degrees(yaw_rad),
+                 seconds=seconds)
+        self.report(
+            f'Turn of {math.degrees(yaw_rad):+.0f} deg towards the voice '
+            f'finished in {seconds:.1f} s'
+        )
+        return yaw_rad
+
+    def on_event(self, name, **data):
+        """Take one event from the voice loop."""
+        if name == 'wake':
+            self.interaction += 1
+            self._on_wake(data['event'], data['turn_to'])
+        elif name == 'listening':
+            self.log(name)
+        elif name == 'no_command':
+            self.log(name)
+            self.report('Heard nothing: waiting for the wake word again')
+            self._end_listening()
+        elif name == 'command':
+            return self._on_command(data['text'], data['user_direction'])
+        return None
+
+    def _on_wake(self, event, turn_to):
+        request = Wake.Request(has_direction=turn_to is not None)
+        if turn_to is not None:
+            request.yaw_degrees = math.degrees(turn_to)
+        self.turning = False
+        self.turn_over.clear()
+        try:
+            response = self._call(self.wake_client, request)
+            self.turning = response.turning
+            outcome = {'accepted': response.accepted,
+                       'turning': response.turning,
+                       'state': response.state, 'error': response.error}
+            word = event.get('wake_word', '?')
+            if turn_to is None:
+                where = 'no reliable direction'
+            else:
+                where = (
+                    f'voice from {math.degrees(turn_to):+.0f} deg '
+                    f'(confidence {event.get("doa_confidence") or 0:.2f})'
+                )
+            if not response.accepted:
+                self.report(
+                    f'Wake word "{word}": {where}. Refused, robot is '
+                    f'{response.state} ({response.error}); "stop" still '
+                    'works', warn=True,
+                )
+            else:
+                action = ('turning to the voice' if response.turning
+                          else 'not turning')
+                self.report(
+                    f'Wake word "{word}": {where}. {action}, '
+                    f'robot is {response.state}'
+                )
+        except RuntimeError as problem:
+            outcome = {'error': str(problem)}
+            self.report(f'Wake word: task manager unreachable: {problem}',
+                        warn=True)
+        self.log('wake', wake_event=event, **outcome,
+                 turn_to_deg=None if turn_to is None
+                 else math.degrees(turn_to))
+
+    def _ask_or_end(self, kind):
+        """
+        Ask the user to repeat, or stop listening.
+
+        Returns 'ask' to make the voice loop ask and listen again. That
+        needs no call: the Task Manager stays LISTENING until a task is
+        submitted or its own listening timeout ends the interaction.
+        """
+        if task_parser.should_ask_again(kind, self.state):
+            self.log('ask')
+            self.report('Result: asking the user to say it again')
+            return 'ask'
+        self.report(f'Result: nothing to do, robot is {self.state or "?"}')
+        self._end_listening()
+        return None
+
+    def _end_listening(self):
+        try:
+            self.control('LISTEN_END')
+        except RuntimeError as problem:
+            self.log('task_manager_error', error=str(problem))
+
+    def _on_command(self, text, direction):
+        after_deg = None
+        if direction is not None:
+            # Where the user was while speaking: about 0 if the turn
+            # faced them.
+            after_deg = round(math.degrees(direction.yaw_rad), 1)
+            print(f'  [align] user at {after_deg:+.0f} deg after the turn '
+                  '(0 = facing them)')
+        where = '' if after_deg is None else f' (voice from {after_deg:+.0f} deg)'
+        if not text:
+            # Sound, but no words: noise, or speech that was not recognised.
+            self.log('command', text='', user_after_turn_deg=after_deg)
+            self.report(f'Heard sound but no words{where}')
+            return self._ask_or_end('unknown')
+        waiting = self.state in WAIT_STATES
+        parsed = task_parser.parse(text, self.ask, waiting)
+        self.log('command', text=text, parsed=vars(parsed),
+                 user_after_turn_deg=after_deg)
+        self.report(f'Heard: "{text}"{where}')
+        if parsed.kind == 'task':
+            meaning = f'task {parsed.task_type}'
+            if parsed.object_name:
+                meaning += f', object "{parsed.object_name}"'
+            if parsed.description:
+                meaning += f', description "{parsed.description}"'
+        elif parsed.kind == 'stop':
+            meaning = 'STOP (cancel the task)'
+        elif parsed.kind == 'confirm':
+            meaning = 'CONFIRM (hand-over done)'
+        else:
+            meaning = 'not a command'
+        self.report(f'Understood as: {meaning} [by {parsed.source}]',
+                    warn=parsed.kind == 'unknown')
+        try:
+            if parsed.kind == 'stop':
+                response = self.control('CANCEL')
+                outcome = ('cancel sent' if response.success
+                           else f'nothing to cancel ({response.error})')
+                self.log('stop', success=response.success,
+                         error=response.error)
+            elif parsed.kind == 'confirm':
+                response = self.control('CONFIRM')
+                outcome = ('confirmed' if response.success
+                           else f'not confirmed ({response.error})')
+                self.log('confirm', success=response.success,
+                         error=response.error)
+            elif parsed.kind == 'task':
+                request = SubmitTask.Request(
+                    task_type=parsed.task_type,
+                    object_name=parsed.object_name,
+                    description=parsed.description,
+                )
+                response = self._call(self.submit_client, request)
+                outcome = (f'accepted as {response.task_id}'
+                           if response.accepted
+                           else f'rejected: {response.error}')
+                self.log('task_submitted', task_type=parsed.task_type,
+                         accepted=response.accepted,
+                         task_id=response.task_id, error=response.error)
+            else:
+                if waiting:
+                    return None
+                return self._ask_or_end(parsed.kind)
+        except RuntimeError as problem:
+            outcome = f'failed: {problem}'
+            self.log('task_manager_error', error=str(problem))
+        self.report(f'Result: {outcome}', warn='reject' in outcome
+                    or 'failed' in outcome or 'not confirmed' in outcome)
+
+    # ---- the voice loop ----------------------------------------------
+
+    def run_voice_loop(self):
+        """Load the voice module and run its loop until Ctrl+C."""
+        param = self.get_parameter
+        voice_dir = Path(str(param('voice_dir').value))
+        if not (voice_dir / 'voice_command.py').exists():
+            self.get_logger().error(
+                f'voice module not found at {voice_dir}; set voice_dir'
+            )
+            return
+        sys.path.insert(0, str(voice_dir))
+        try:
+            import command_parser
+            import voice_command
+        except (ImportError, OSError) as problem:
+            self.get_logger().error(
+                f'Cannot load the voice module: {problem}. Run this node '
+                'with the workspace venv (pip install -r '
+                'voice/requirements.txt, python voice/download_models.py) '
+                'and install PortAudio (sudo apt install libportaudio2).'
+            )
+            return
+
+        llm = str(param('llm').value)
+        if bool(param('use_llm').value):
+            self.ask = task_parser.make_asker(command_parser.PROVIDERS[llm])
+
+        mode = str(param('mic_service').value)
+        url = str(param('xvf_url').value)
+        calibrated = direction_calibration.load()
+        if calibrated:
+            print(f'Direction: microphone {calibrated["front_device_deg"]:.1f}'
+                  f' deg is the front, sign {int(calibrated["sign"]):+d} '
+                  f'({calibrated["source"]})')
+        elif mode != 'none':
+            print('Direction not calibrated yet: run '
+                  '`ros2 run mlkdrg_control direction_calibrate` '
+                  'first for a real turn.')
+        service = None
+        if mode == 'inprocess':
+            address = urlparse(url)
+            service = MicService(
+                str(param('sound_dir').value),
+                address.hostname or '127.0.0.1', address.port or 8765,
+                offset_deg=calibrated['offset_deg'] if calibrated else None,
+                min_energy=float(param('min_doa_energy').value),
+            ).start()
+            time.sleep(1.5)  # first audio blocks and direction readings
+
+        sign = int(param('doa_sign').value)
+        if sign == 0:
+            sign = int(calibrated['sign']) if calibrated else 1
+
+        # The loop only transcribes; this node turns the text into a task.
+        argv = [
+            '--no-llm', '--llm', llm,
+            '--audio-source', 'local' if mode == 'none' else 'xvf',
+            '--xvf-url', url,
+            '--threshold', str(param('threshold').value),
+            '--doa-sign', str(sign),
+            '--min-doa-confidence', str(param('min_doa_confidence').value),
+        ]
+        for option in ('mic', 'speaker'):
+            if str(param(option).value):
+                argv += [f'--{option}', str(param(option).value)]
+        if not bool(param('save_recordings').value):
+            argv.append('--no-save')
+        parser = argparse.ArgumentParser(
+            parents=[voice_command.build_parser()]
+        )
+        print(f'Log:     {self.log_path}')
+        try:
+            voice_command.run(parser.parse_args(argv), self, self.on_event)
+        finally:
+            if service is not None:
+                service.stop()
+
+
+def main(args=None):
+    """Run the voice node."""
+    rclpy.init(args=args)
+    node = VoiceNode()
+
+    def spin():
+        try:
+            rclpy.spin(node)
+        except (KeyboardInterrupt, ExternalShutdownException):
+            pass
+
+    spinner = threading.Thread(target=spin, daemon=True)
+    spinner.start()
+    try:
+        node.run_voice_loop()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        if rclpy.ok():
+            rclpy.shutdown()
+        # Let the spin thread leave ROS before the interpreter exits.
+        spinner.join(2.0)
+
+
+if __name__ == '__main__':
+    main()

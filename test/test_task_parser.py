@@ -131,3 +131,13 @@ def test_waiting_still_understands_stop_and_nothing_else():
     assert task_parser.parse('stop, done', waiting=True).kind == 'stop'
     parsed = task_parser.parse('turn off the light', waiting=True)
     assert parsed.kind == 'unknown'
+
+
+def test_asks_again_only_for_something_not_understood_while_listening():
+    """Noise or unknown words keep the interaction open; the rest do not."""
+    assert task_parser.should_ask_again('unknown', 'LISTENING')
+    assert not task_parser.should_ask_again('task', 'LISTENING')
+    assert not task_parser.should_ask_again('stop', 'LISTENING')
+    # The Task Manager has stopped listening, or is in a hand-over.
+    for state in ('IDLE', 'WAIT_LOAD', 'WAIT_TAKE', 'NAVIGATING', ''):
+        assert not task_parser.should_ask_again('unknown', state)

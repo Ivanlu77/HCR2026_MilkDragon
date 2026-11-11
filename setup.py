@@ -48,6 +48,10 @@ setup(
             'move_to_server = mlkdrg_control.move_to_server:main',
             'task_manager = mlkdrg_control.task_manager_node:main',
             'sim_robot = mlkdrg_control.sim_robot:main',
+            'voice_node = mlkdrg_control.voice_node:main',
+            'debug_console = mlkdrg_control.debug_console:main',
+            'direction_calibrate = '
+            'mlkdrg_control.direction_calibrate:main',
         ],
     },
 )

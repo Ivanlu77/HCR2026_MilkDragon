@@ -107,6 +107,10 @@ class FsmConfig:
     listen_timeout_s: float = 30.0
     # A user closer to straight ahead than this is not turned towards.
     min_turn_deg: float = 10.0
+    # A second wake word, heard after the robot has already turned to
+    # the user, from further off straight ahead than this means the
+    # first turn missed: turn again. 0 or less: never turn again.
+    realign_min_deg: float = 20.0
     # Extra time for a result to arrive after a step's own timeout.
     result_margin_s: float = 5.0
     # Time for a cancelled step to confirm that it stopped.
@@ -232,6 +236,15 @@ class TaskFsm:
         voice module to wait for LISTENING before it records; otherwise
         it may record straight away.
         """
+        if self._should_realign(has_direction, yaw_degrees):
+            # The robot has turned to the user once, yet this wake word
+            # still comes from well off straight ahead: turn again.
+            self.listening = None
+            self.paused = None
+            self.io.log('wake', state=self.state, has_direction=True,
+                        yaw_degrees=yaw_degrees, turning=True, realign=True)
+            self._turn_to_user(yaw_degrees)
+            return True, True, ''
         if self.state in WAIT_STATES or self.state == 'LISTENING':
             # Already attending to the user. Do not turn: during a
             # hand-over the tray must stay facing them.
@@ -259,6 +272,30 @@ class TaskFsm:
         if not turning:
             self._listen()
             return True, False, ''
+        self._turn_to_user(yaw_degrees)
+        return True, True, ''
+
+    def _should_realign(self, has_direction, yaw_degrees):
+        """
+        Return whether a wake word heard after the turn asks for another.
+
+        Only between the turn to the user and a task: while LISTENING, or
+        paused at the ``turn_to_user`` breakpoint. Never during a
+        hand-over, where the tray must stay facing the user.
+        """
+        after_turn = self.state == 'LISTENING' or (
+            self.state == 'PAUSED' and self.task is None
+            and self.paused is not None and self.step == 'turn_to_user'
+        )
+        threshold = self.config.realign_min_deg
+        return (
+            after_turn and threshold > 0
+            and has_direction and math.isfinite(yaw_degrees)
+            and abs(yaw_degrees) >= threshold
+            and self._start_problem('TURN', None) is None
+        )
+
+    def _turn_to_user(self, yaw_degrees):
         self.step = 'turn_to_user'
         self._dispatch('TURN', float(yaw_degrees), interaction=True)
         self._set_state('TURNING_TO_USER')
@@ -266,7 +303,6 @@ class TaskFsm:
             self.active['command_id'], 'TURN', '', float(yaw_degrees),
             self.config.turn_timeout_s,
         )
-        return True, True, ''
 
     def _listen(self):
         self.step = 'listen'

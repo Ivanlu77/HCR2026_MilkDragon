@@ -20,6 +20,10 @@ Ported from ``odometry/phone_imu.py``:
   happens near motors, batteries and steel.
 
 Angles: ENU, radians counter-clockwise from east.
+
+Once a second the node also publishes ``/phone/compass_status``, a JSON
+string saying which port it listens on, which phone is sending, and how
+long ago a packet arrived and was used. The debug console shows it.
 """
 
 import collections
@@ -34,6 +38,7 @@ import rclpy
 from rclpy.node import Node
 from rclpy.time import Time
 from sensor_msgs.msg import Imu
+from std_msgs.msg import String
 
 
 def wrap(angle):
@@ -117,7 +122,14 @@ class PhoneCompass(Node):
         self.stats = {
             'packets': 0, 'published': 0, 'rejected': 0, 'ignored': 0,
             'field': float('nan'), 'yaw': None, 'sender': None,
+            # Wall-clock times, for the status topic.
+            'last_packet': None, 'last_used': None, 'ignored_sender': None,
         }
+        self.port = int(param('port').value)
+        self.status_pub = self.create_publisher(
+            String, '/phone/compass_status', 1
+        )
+        self.create_timer(1.0, self._publish_status)
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         port = int(param('port').value)
@@ -140,6 +152,7 @@ class PhoneCompass(Node):
             if self.phone_ip and address[0] != self.phone_ip:
                 with self.lock:
                     self.stats['ignored'] += 1
+                    self.stats['ignored_sender'] = address[0]
                 continue
             self._handle(packet, address[0])
 
@@ -148,6 +161,7 @@ class PhoneCompass(Node):
         with self.lock:
             self.stats['packets'] += 1
             self.stats['sender'] = sender
+            self.stats['last_packet'] = now
         sent = packet.get('t')
         yaw = packet.get('yaw_rv')
         if sent is None or yaw is None:
@@ -167,6 +181,7 @@ class PhoneCompass(Node):
                 self.stats['rejected'] += 1
                 return
             self.stats['published'] += 1
+            self.stats['last_used'] = now
 
         message = Imu()
         message.header.stamp = Time(
@@ -183,6 +198,28 @@ class PhoneCompass(Node):
         message.angular_velocity_covariance[0] = -1.0
         message.linear_acceleration_covariance[0] = -1.0
         self.publisher.publish(message)
+
+    def _publish_status(self):
+        now = time.time()
+        with self.lock:
+            stats = dict(self.stats)
+
+        def age(stamp):
+            return None if stamp is None else round(now - stamp, 2)
+
+        field = stats['field']
+        self.status_pub.publish(String(data=json.dumps({
+            'port': self.port,
+            'phone_ip': self.phone_ip,
+            'sender': stats['sender'],
+            'ignored_sender': stats['ignored_sender'],
+            'packet_age_s': age(stats['last_packet']),
+            'used_age_s': age(stats['last_used']),
+            'field_ut': None if math.isnan(field) else round(field, 1),
+            'bearing_deg': None if stats['yaw'] is None else round(
+                (90.0 - math.degrees(stats['yaw'])) % 360.0, 1
+            ),
+        })))
 
     def _report(self):
         with self.lock:

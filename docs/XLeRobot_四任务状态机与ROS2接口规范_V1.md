@@ -64,7 +64,7 @@
 |---|---|---|
 | `IDLE` | 等待唤醒词 | 收到唤醒（`/interaction/wake`） |
 | `TURNING_TO_USER` | 底盘原地转向声源方向 | 转向结束（成功、失败或超时都进入 `LISTENING`） |
-| `LISTENING` | 等语音模块录音、识别并提交指令 | 收到有效任务；没有指令或超时则回 `IDLE` |
+| `LISTENING` | 已面向用户，等语音模块提交指令；同时仍接受唤醒词 | 收到有效任务；再次唤醒且方向偏离较大则回到 `TURNING_TO_USER`；没有声音或超时则回 `IDLE` |
 | `NAVIGATING` | 导航至操作点或用户位置，或在用户面前转 180° | 导航/转向成功、底盘已停止 |
 | `MANIPULATING` | 执行机械臂操作 | 操作成功、完成验证、机械臂已收回 |
 | `WAIT_LOAD` | 托盘朝向用户，等用户把垃圾放上托盘 | 用户语音确认（`CONFIRM`） |
@@ -83,7 +83,10 @@ TURNING_TO_USER ──(无方向 / 用户已在正前方则跳过)──┐
   │ 转向结束                                        │
   ▼                                                 │
 LISTENING ◄─────────────────────────────────────────┘
-  │ 提交任务                    没有指令 / 超时 ──► IDLE
+  │   ├─ 再次唤醒，偏离 ≥ realign_min_deg ──► TURNING_TO_USER（转完回到 LISTENING，可反复）
+  │   ├─ 再次唤醒，偏离较小 ──► 不动，继续 LISTENING
+  │   └─ 噪声 / 没听懂 ──► 语音模块询问后继续 LISTENING
+  │ 提交任务                    没有声音 / 超时 ──► IDLE
   ▼
 ┌──────────────── FETCH_BOX / FETCH_TABLE ────────────────┐
 │ NAVIGATING(盒子/桌子) → MANIPULATING(抓取到托盘)         │
@@ -108,8 +111,9 @@ COMPLETED → IDLE
 **关于唤醒的几条规则**
 
 - `IDLE` 时唤醒：有可靠方向且偏离正前方不小于 10°（`min_turn_deg`）就转向，否则直接进入 `LISTENING`。转向失败不影响听指令。
+- `LISTENING` 时唤醒（机器人已经转向过用户）：有可靠方向且偏离正前方不小于 20°（`realign_min_deg`）说明上一次没转到位，或者换了一个人在别的方位叫它，**再转一次**，转完回到 `LISTENING`；可以一直这样循环。偏离小于该值不转，只把聆听计时重新开始。`realign_min_deg` 设为 0 则 `LISTENING` 时永不再转。调试时停在 `turn_to_user` 断点（`PAUSED`）按同一规则处理，偏离小则仍返回 `BUSY`。
 - `WAIT_LOAD` / `WAIT_TAKE` 时唤醒：**不转向**，状态不变。此时托盘正对着用户，一转就把托盘转走了。语音模块直接录音，等用户说确认。
-- 其他状态（机器人在移动或操作）唤醒：拒绝（`BUSY`），不打断任务。语音模块仍应录音，这样 "stop" 才能取消任务。
+- 其余状态（机器人在移动或操作）唤醒：拒绝（`BUSY`），不打断任务。语音模块仍应录音，这样 "stop" 才能取消任务。
 - `LISTENING` 超过 30 秒（`listen_timeout_s`）没有收到任务，回到 `IDLE`。
 - `WAIT_LOAD` / `WAIT_TAKE` 超过 120 秒（`wait_user_timeout_s`）没有确认，进入 `FAILED`。
 
@@ -429,7 +433,7 @@ string error           # "" / BUSY / FAILED_NEEDS_RESET
 
 | 返回 | 语音模块该做什么 |
 |---|---|
-| `accepted=true, turning=true` | 播放应答音；等 `/task/status` 的 `state` 变为 `LISTENING`；再播提示音并开始录音 |
+| `accepted=true, turning=true` | 播放应答音；等 `/task/status` 的 `state` 变为 `LISTENING`；再播提示音并开始录音。`IDLE` 时的第一次唤醒和 `LISTENING` 时的再次唤醒都可能得到这个返回 |
 | `accepted=true, turning=false` | 播放应答音后直接播提示音并录音（`state` 为 `LISTENING`、`WAIT_LOAD` 或 `WAIT_TAKE`） |
 | `accepted=false` | 机器人在忙。仍然录音，但只处理 "stop"（转成 `CANCEL`） |
 
@@ -448,10 +452,14 @@ string error           # "" / BUSY / FAILED_NEEDS_RESET
    stop / 停止类                  任意                     /task/control  CANCEL
    确认（done / 好了 / 拿走了）   WAIT_LOAD / WAIT_TAKE    /task/control  CONFIRM
    四种任务之一                   LISTENING                /task/submit
-   没有声音 / 听不懂              LISTENING                /task/control  LISTEN_END
+   唤醒词（等指令期间再次听到）   LISTENING                /interaction/wake（回到第 1 步）
+   噪声 / 听不懂                  LISTENING                不调用：询问用户后重新录音
+   没有声音                       LISTENING                /task/control  LISTEN_END
 ```
 
 - 当前状态从 `/task/status` 读（`RELIABLE + TRANSIENT_LOCAL`，后加入也能拿到最新一条）。
+- 等指令期间语音模块要同时检测唤醒词：听到就按第 1 步再调用一次 `/interaction/wake`，由 Task Manager 决定是否再转。
+- `LISTENING` 里听到噪声或没听懂：询问用户（提示音或语音，属于模块内部）后重新录音，不调用任何服务。Task Manager 保持 `LISTENING`，直到提交任务或 `listen_timeout_s` 到时回 `IDLE`；语音模块从 `/task/status` 看到不再是 `LISTENING` 就停止询问。
 - 在 `WAIT_LOAD` / `WAIT_TAKE` 里没听懂时什么都不用调，机器人继续等。
 - 任务坐标不由多模态模块提供，只给任务类型、物品名和描述。
 - `stop` 应在本地用关键词直接识别，不经过 LLM，保证断网也能停。

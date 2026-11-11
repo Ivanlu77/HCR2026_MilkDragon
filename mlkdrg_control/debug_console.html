@@ -1,0 +1,458 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MilkDragon debug console</title>
+<style>
+:root {
+  --bg: #f3f4f1; --panel: #ffffff; --line: #dfe1da; --ink: #1c211d;
+  --muted: #68706a; --accent: #1f6f5c; --accent-ink: #ffffff;
+  --ok: #2a8f5b; --warn: #c07a12; --error: #c5392f; --off: #a3a8a1;
+  --bp: #d23b30; --now: #e6f2ee; --done: #7c857e; --paused: #fbf0d6;
+  --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #131614; --panel: #1b1f1c; --line: #2c322e; --ink: #e7ebe6;
+    --muted: #8f9891; --accent: #4fb89c; --accent-ink: #0d1512;
+    --ok: #4cc083; --warn: #e0a440; --error: #ee6a5f; --off: #5c645e;
+    --bp: #f0584c; --now: #1c2f29; --done: #7d867f; --paused: #3a3118;
+  }
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0; background: var(--bg); color: var(--ink);
+  font: 14px/1.5 system-ui, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif;
+}
+header {
+  display: flex; align-items: center; gap: 16px; flex-wrap: wrap;
+  padding: 12px 20px; border-bottom: 1px solid var(--line); background: var(--panel);
+}
+h1 { font-size: 16px; margin: 0; letter-spacing: .02em; }
+h2 {
+  font-size: 12px; margin: 0 0 10px; color: var(--muted); font-weight: 600;
+  letter-spacing: .08em;
+}
+.pill {
+  display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px;
+  border-radius: 99px; border: 1px solid var(--line); font-size: 12px;
+}
+.pill.armed { border-color: var(--error); color: var(--error); font-weight: 600; }
+.pill.dry { color: var(--muted); }
+.spacer { flex: 1; }
+.dot { width: 9px; height: 9px; border-radius: 50%; background: var(--off); flex: none; }
+.dot.ok { background: var(--ok); } .dot.warn { background: var(--warn); }
+.dot.error { background: var(--error); }
+main {
+  display: grid; gap: 16px; padding: 16px 20px; align-items: start;
+  grid-template-columns: minmax(280px, 340px) minmax(380px, 1fr) minmax(280px, 400px);
+}
+@media (max-width: 1100px) { main { grid-template-columns: 1fr 1fr; } #log-panel { grid-column: 1 / -1; } }
+@media (max-width: 720px) { main { grid-template-columns: 1fr; padding: 12px; } }
+section { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; }
+.group + .group { margin-top: 16px; }
+.check { display: grid; grid-template-columns: 9px 1fr; gap: 2px 10px; padding: 6px 0; align-items: center; }
+.check + .check { border-top: 1px solid var(--line); }
+.check .name { font-weight: 500; }
+.check .detail { grid-column: 2; font-size: 12px; color: var(--muted); }
+.check.error .detail { color: var(--error); } .check.warn .detail { color: var(--warn); }
+.check .hint { grid-column: 2; font-size: 12px; color: var(--muted); word-break: break-all; }
+.summary { font-size: 12px; color: var(--muted); float: right; font-weight: 400; letter-spacing: 0; }
+
+.tabs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-bottom: 12px; }
+.tabs button {
+  padding: 8px 4px; border: 1px solid var(--line); background: transparent; color: var(--ink);
+  border-radius: 8px; cursor: pointer; font: inherit;
+}
+.tabs button small { display: block; color: var(--muted); font-family: var(--mono); font-size: 10px; }
+.tabs button.on { border-color: var(--accent); background: var(--now); font-weight: 600; }
+.tabs button:disabled { opacity: .45; cursor: not-allowed; }
+.options { display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: center; margin-bottom: 12px; font-size: 13px; }
+.options label { display: inline-flex; align-items: center; gap: 6px; }
+input[type=text], input[type=number] {
+  font: inherit; color: var(--ink); background: var(--bg); border: 1px solid var(--line);
+  border-radius: 6px; padding: 4px 8px;
+}
+input[type=number] { width: 72px; }
+input:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+.steps { border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.step {
+  display: grid; grid-template-columns: 30px 1fr auto; align-items: center; gap: 8px;
+  padding: 7px 10px 7px 4px; border-top: 1px solid var(--line); position: relative;
+}
+.step:first-child { border-top: 0; }
+.step.sep { border-top: 2px solid var(--line); }
+.step .gutter {
+  width: 30px; height: 26px; border: 0; background: transparent; cursor: pointer;
+  display: grid; place-items: center; padding: 0;
+}
+.step .gutter i {
+  width: 12px; height: 12px; border-radius: 50%; border: 1.5px solid var(--off); display: block;
+}
+.step .gutter:hover i { border-color: var(--bp); }
+.step.bp .gutter i { background: var(--bp); border-color: var(--bp); }
+.step .gutter:disabled { cursor: default; visibility: hidden; }
+.step .label b { font-family: var(--mono); font-weight: 600; font-size: 13px; }
+.step .label span { color: var(--muted); font-size: 12px; margin-left: 8px; }
+.step .label em { font-style: normal; color: var(--warn); font-size: 12px; display: block; }
+.step .side { font-size: 12px; color: var(--muted); display: flex; gap: 8px; align-items: center; }
+.step .side button {
+  font: inherit; font-size: 12px; border: 1px solid var(--line); background: transparent;
+  color: var(--muted); border-radius: 6px; padding: 1px 8px; cursor: pointer;
+}
+.step .side button.on { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+.step.skipped .label { opacity: .4; text-decoration: line-through; }
+.step.done .label b { color: var(--done); }
+.step.done .side::before { content: "✓ done"; color: var(--ok); }
+.step.now { background: var(--now); }
+.step.now .side::before { content: "▶ running"; color: var(--accent); font-weight: 600; }
+.step.paused { background: var(--paused); }
+.step.paused .side::before { content: "⏸ paused after this step"; color: var(--warn); font-weight: 600; }
+.step.failed .side::before { content: "✕ failed"; color: var(--error); font-weight: 600; }
+.legend { font-size: 12px; color: var(--muted); margin: 8px 2px 0; }
+.legend i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: var(--bp); vertical-align: -1px; }
+
+.bar { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; align-items: center; }
+.bar button {
+  font: inherit; font-weight: 600; padding: 9px 18px; border-radius: 8px; cursor: pointer;
+  border: 1px solid var(--line); background: transparent; color: var(--ink);
+}
+.bar button.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+.bar button.stop { border-color: var(--error); color: var(--error); }
+.bar button:disabled { opacity: .4; cursor: not-allowed; }
+.bar button[hidden] { display: none; }
+.notice { font-size: 12px; margin-top: 10px; color: var(--warn); min-height: 18px; }
+.notice.error { color: var(--error); }
+
+.state { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.state .big { font: 600 22px var(--mono); }
+.state .big.PAUSED { color: var(--warn); } .state .big.FAILED { color: var(--error); }
+.kv { display: grid; grid-template-columns: auto 1fr; gap: 2px 12px; font-size: 12px; margin-top: 8px; }
+.kv dt { color: var(--muted); } .kv dd { margin: 0; font-family: var(--mono); word-break: break-all; }
+.switch-card { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin-bottom: 10px; }
+.switch-card .top { display: flex; align-items: center; gap: 10px; }
+.switch-card .top b { flex: 1; }
+.toggle {
+  width: 42px; height: 24px; border-radius: 99px; border: 0; background: var(--off); position: relative;
+  cursor: pointer; padding: 0; flex: none; transition: background .15s;
+}
+.toggle::after {
+  content: ""; position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%;
+  background: #fff; transition: left .15s;
+}
+.toggle.on { background: var(--accent); } .toggle.on::after { left: 21px; }
+.toggle:disabled { opacity: .5; cursor: not-allowed; }
+.switch-card .line { display: flex; align-items: center; gap: 8px; font-size: 12px; margin-top: 6px; }
+.switch-card .line.warn { color: var(--warn); } .switch-card .line.error { color: var(--error); }
+.switch-card .line.off { color: var(--muted); }
+.switch-card .kv { margin-top: 6px; }
+.switch-card .hint { font-size: 12px; color: var(--muted); margin-top: 6px; }
+#log {
+  margin-top: 12px; height: 420px; overflow: auto; font: 12px/1.55 var(--mono);
+  border-top: 1px solid var(--line); padding-top: 8px;
+}
+#log div { white-space: pre-wrap; word-break: break-word; }
+#log .t { color: var(--muted); } #log .WARN { color: var(--warn); } #log .ERROR { color: var(--error); }
+#log .src { color: var(--muted); }
+</style>
+</head>
+<body>
+<header>
+  <h1>MilkDragon debug console</h1>
+  <span class="pill" id="link"><span class="dot"></span><span>Connecting</span></span>
+  <span class="pill dry" id="motors">Motor state unknown</span>
+  <span class="spacer"></span>
+  <span class="pill" id="state-pill"><span class="dot"></span><span>—</span></span>
+</header>
+<main>
+  <section>
+    <div class="group"><h2>Module switches</h2><div id="switches"></div></div>
+    <div class="group"><h2>Hardware <span class="summary" id="hw-sum"></span></h2><div id="hardware"></div></div>
+    <div class="group"><h2>Software <span class="summary" id="sw-sum"></span></h2><div id="software"></div></div>
+  </section>
+
+  <section>
+    <h2>Debug run</h2>
+    <div class="tabs" id="tabs"></div>
+    <div class="options">
+      <label id="object-wrap">Object <input type="text" id="object" size="10" placeholder="optional"></label>
+      <label><input type="checkbox" id="all"> Single step (pause after every step)</label>
+    </div>
+    <div class="steps" id="steps"></div>
+    <p class="legend">Click a dot on the left to set a breakpoint <i></i>: the run pauses <b>after</b> that step. "Start here" skips the earlier steps; the robot must already be where that step expects.</p>
+    <div class="bar">
+      <button class="primary" id="start">▶ Start</button>
+      <button class="primary" id="continue" hidden>Continue</button>
+      <button class="primary" id="confirm" hidden>User confirmed</button>
+      <button id="reset" hidden>Reset</button>
+      <span class="spacer"></span>
+      <button class="stop" id="cancel">■ Cancel</button>
+    </div>
+    <div class="notice" id="notice"></div>
+  </section>
+
+  <section id="log-panel">
+    <h2>Status</h2>
+    <div class="state"><span class="big" id="big">—</span><span id="state-text"></span></div>
+    <dl class="kv" id="kv"></dl>
+    <div id="log"></div>
+  </section>
+</main>
+
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+const TASK_NAMES = {FETCH_BOX: 'Fetch from box', FETCH_TABLE: 'Fetch from table', TURN_OFF_LIGHT: 'Turn off light', THROW_TRASH: 'Throw trash'};
+const STEP_TEXT = {
+  turn_to_user: 'Turn to the voice', listen: 'Listen for the command',
+  go_to_source: 'Drive to the pick-up point', pick: 'Arm picks onto the tray', go_to_user: 'Drive to the user',
+  present_tray: 'Turn 180° so the tray faces the user', wait_take: 'Wait for the user to take the item', wait_load: 'Wait for the user to load the trash',
+  go_to_bin: 'Drive to the bin', drop: 'Arm drops the trash', go_to_switch: 'Drive to the light switch',
+  switch_off: 'Arm turns off the light', return_home: 'Return home',
+};
+const STATE_TEXT = {
+  '': 'Task Manager not running', IDLE: 'Idle, waiting for a wake word', TURNING_TO_USER: 'Turning to the user', LISTENING: 'Waiting for a command',
+  NAVIGATING: 'Base moving', MANIPULATING: 'Arm working', WAIT_LOAD: 'Waiting for the user to load the trash and confirm',
+  WAIT_TAKE: 'Waiting for the user to take the item and confirm', RETURNING: 'Returning home', PAUSED: 'Paused at a breakpoint, robot stopped',
+  COMPLETED: 'Task completed', FAILED: 'Task failed: clear the scene, then reset', CANCELED: 'Canceled',
+};
+const ERROR_TEXT = {
+  TASK_MANAGER_UNAVAILABLE: 'The Task Manager does not answer: start task_manager.launch.py first',
+  BUSY: 'The Task Manager is busy (not idle)', FAILED_NEEDS_RESET: 'The last task failed: click Reset first',
+  UNKNOWN_START_STEP: 'The start step is not part of this task', NOT_PAUSED: 'Not at a breakpoint',
+  NOT_OWNED: 'Started by the launch file; cannot be switched off here', UNKNOWN_SWITCH: 'No such switch',
+  NOT_WAITING: 'Not waiting for a user confirmation', NOT_FAILED: 'Not in the failed state', NO_ACTIVE_TASK: 'No task is running',
+};
+
+// What the user chose; kept across reloads.
+const choice = {task: 'FETCH_BOX', bp: [], all: false, startAt: '', object: ''};
+try { Object.assign(choice, JSON.parse(localStorage.getItem('mlkdrg-debug') || '{}')); } catch (e) {}
+const save = () => { try { localStorage.setItem('mlkdrg-debug', JSON.stringify(choice)); } catch (e) {} };
+
+let flows = null, snap = null, lastEvent = 0, adopted = false, sawInteraction = false;
+const drawn = {};
+function draw(id, html) { if (drawn[id] !== html) { drawn[id] = html; $(id).innerHTML = html; } }
+
+async function post(path, body) {
+  try {
+    const r = await fetch(path, {method: 'POST', headers: {'Content-Type': 'application/json', 'X-Debug-Console': '1'}, body: JSON.stringify(body)});
+    return await r.json();
+  } catch (e) { return {ok: false, error: 'The console backend does not answer'}; }
+}
+function notice(text, error) { const n = $('notice'); n.textContent = text || ''; n.className = 'notice' + (error ? ' error' : ''); }
+function explain(reply) { if (reply.ok) notice(''); else notice(ERROR_TEXT[reply.error] || reply.error || 'Operation failed', true); }
+
+const active = () => snap && snap.task.state && snap.task.state !== 'IDLE';
+const shownTask = () => (active() && snap.task.task_type) || choice.task;
+const pauseList = () => choice.all ? ['all'] : choice.bp;
+const pushBreakpoints = () => post('/api/breakpoints', {pause_after: pauseList(), start_at: choice.startAt});
+
+function checkIndex() {
+  const index = {};
+  if (snap) for (const g of ['hardware', 'software']) for (const c of snap.checks[g]) index[c.id] = c;
+  return index;
+}
+
+function renderChecks() {
+  for (const [group, id, sum] of [['hardware', 'hardware', 'hw-sum'], ['software', 'software', 'sw-sum']]) {
+    const list = snap.checks[group];
+    draw(id, list.map(c => `<div class="check ${c.status}"><span class="dot ${c.status}"></span><span class="name">${esc(c.name)}</span>
+      <span class="detail">${esc(c.detail)}</span>${c.hint && c.status !== 'ok' ? `<span class="hint">${esc(c.hint)}</span>` : ''}</div>`).join(''));
+    $(sum).textContent = `${list.filter(c => c.status === 'ok').length} / ${list.length} ok`;
+  }
+}
+
+function renderSwitches() {
+  draw('switches', (snap.switches || []).map(s => `<div class="switch-card">
+    <div class="top"><b>${esc(s.name)}</b>
+      <button class="toggle ${s.on ? 'on' : ''}" data-switch="${esc(s.id)}" data-on="${s.on ? 1 : 0}" role="switch" aria-checked="${s.on}"
+        aria-label="${esc(s.name)}" title="${esc(s.locked ? s.locked_reason : s.on ? 'Switch off' : 'Switch on')}" ${s.locked ? 'disabled' : ''}></button></div>
+    <div class="line ${s.status}"><span class="dot ${s.status}"></span>${esc(s.detail)}</div>
+    <dl class="kv">${s.info.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl>
+    ${s.hint ? `<div class="hint">${esc(s.hint)}</div>` : ''}${s.locked ? `<div class="hint">${esc(s.locked_reason)}</div>` : ''}
+  </div>`).join(''));
+}
+
+function renderSteps() {
+  const task = shownTask(), running = active(), index = checkIndex();
+  const t = snap ? snap.task : {state: '', step: ''};
+  const interaction = flows.interaction, steps = flows.tasks[task];
+  const names = interaction.concat(steps).map(s => s.name);
+  if (!steps.some(s => s.name === choice.startAt)) choice.startAt = '';
+  const startIndex = choice.startAt ? steps.findIndex(s => s.name === choice.startAt) : 0;
+  const at = running ? names.indexOf(t.step) : -1;
+  const inTask = running && !!t.task_type;
+  const missing = new Set();
+
+  const row = (s, i, isTask) => {
+    const cls = ['step'];
+    const skipped = !running && isTask && i - interaction.length < startIndex;
+    if (isTask && i === interaction.length) cls.push('sep');
+    if (skipped) cls.push('skipped');
+    if (!choice.all && choice.bp.includes(s.name)) cls.push('bp');
+    if (choice.all) cls.push('bp');
+    if (running && at >= 0) {
+      if (i === at) cls.push(t.state === 'PAUSED' ? 'paused' : t.state === 'FAILED' ? 'failed' : t.state === 'COMPLETED' ? 'done' : 'now');
+      // A task submitted directly never went through the interaction.
+      else if (i < at && (isTask || sawInteraction)) cls.push('done');
+    }
+    const last = isTask && i === names.length - 1;
+    const lacks = skipped ? [] : s.needs.filter(n => index[n] && index[n].status !== 'ok').map(n => index[n].name);
+    if (!running) lacks.forEach(n => missing.add(n));
+    const target = s.kind === 'NAVIGATE' ? ` → ${s.target}` : '';
+    return `<div class="${cls.join(' ')}">
+      <button class="gutter" data-bp="${s.name}" title="${last ? 'No pause after the last step' : 'Pause after this step'}" ${last || choice.all ? 'disabled' : ''}><i></i></button>
+      <div class="label"><b>${s.name}</b><span>${esc(STEP_TEXT[s.name] || '')}${esc(target)}</span>
+        ${lacks.length && !running ? `<em>Not ready: ${esc(lacks.join(', '))}</em>` : ''}</div>
+      <div class="side">${isTask && !running ? `<button data-start="${s.name}" class="${choice.startAt === s.name ? 'on' : ''}">${choice.startAt === s.name ? 'Start here ✓' : 'Start here'}</button>` : ''}</div>
+    </div>`;
+  };
+  draw('steps', interaction.map((s, i) => row(s, i, false)).join('') + steps.map((s, i) => row(s, i + interaction.length, true)).join(''));
+
+  draw('tabs', Object.keys(flows.tasks).map(k =>
+    `<button data-task="${k}" class="${k === task ? 'on' : ''}" ${running ? 'disabled' : ''}>${TASK_NAMES[k] || k}<small>${k}</small></button>`).join(''));
+  $('object-wrap').style.display = task.startsWith('FETCH') ? '' : 'none';
+  return [...missing];
+}
+
+function renderState() {
+  const t = snap.task, s = t.state;
+  $('big').textContent = s || 'offline'; $('big').className = 'big ' + s;
+  $('state-text').textContent = STATE_TEXT[s] || '';
+  const pill = $('state-pill');
+  pill.lastElementChild.textContent = s || 'Task Manager not running';
+  pill.firstElementChild.className = 'dot ' + (!s ? '' : s === 'FAILED' ? 'error' : s === 'PAUSED' || s.startsWith('WAIT') ? 'warn' : 'ok');
+  const rows = [['Task', t.task_type ? `${t.task_type}  ${t.task_id}` : '—'], ['Step', t.step || '—'],
+    ['Command', t.command_id || '—'], ['Error', t.error || '—']];
+  const voice = snap.voice || {};
+  for (const [label, key] of [['Wake', 'wake'], ['Heard', 'heard'], ['Understood as', 'understood'], ['Result', 'result']])
+    if (voice[key]) rows.push([label, voice[key]]);
+  if (snap.pending) rows.push(['To submit', `${snap.pending} (waiting for the wake word; sent once LISTENING)`]);
+  draw('kv', rows.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join(''));
+
+  const motors = $('motors');
+  const base = checkIndex().base;
+  if (!base || base.status !== 'ok') { motors.textContent = 'Base not running'; motors.className = 'pill dry'; }
+  else if (snap.hardware_enabled) { motors.textContent = '⚠ Motors enabled: the robot will really move'; motors.className = 'pill armed'; }
+  else { motors.textContent = 'Dry run: no motor writes'; motors.className = 'pill dry'; }
+}
+
+function renderButtons(missing) {
+  const s = snap.task.state, up = !!s;
+  const waiting = s === 'IDLE' && !!snap.pending;
+  $('start').hidden = s !== 'IDLE' && up;
+  $('start').disabled = !up || waiting;
+  $('start').textContent = waiting ? 'Waiting for the wake word…' : '▶ Start';
+  $('continue').hidden = s !== 'PAUSED';
+  $('confirm').hidden = !(s === 'WAIT_LOAD' || s === 'WAIT_TAKE');
+  $('reset').hidden = s !== 'FAILED';
+  $('cancel').disabled = !up || (s === 'IDLE' && !waiting) || s === 'FAILED';
+  $('object').disabled = active() || waiting;
+  const n = $('notice');
+  if (!n.classList.contains('error')) {
+    if (!up) n.textContent = 'Task Manager not running: ros2 launch mlkdrg_control task_manager.launch.py';
+    else if (s === 'IDLE' && missing.length) n.textContent = `Modules this run needs are not ready: ${missing.join(', ')}. You can still start; the run will fail at those steps.`;
+    else n.textContent = '';
+  }
+}
+
+function renderLog(events) {
+  if (!events.length) return;
+  const log = $('log'), stick = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
+  for (const e of events) {
+    lastEvent = Math.max(lastEvent, e.id);
+    const d = document.createElement('div');
+    const time = new Date(e.time * 1000).toLocaleTimeString('zh-CN', {hour12: false});
+    d.innerHTML = `<span class="t">${time}</span> <span class="src">${esc(e.source)}</span> <span class="${e.level}">${esc(e.text)}</span>`;
+    log.appendChild(d);
+  }
+  while (log.childElementCount > 400) log.firstChild.remove();
+  if (stick) log.scrollTop = log.scrollHeight;
+}
+
+function render() {
+  if (!flows || !snap) return;
+  renderChecks(); renderSwitches(); renderState();
+  renderButtons(renderSteps());
+}
+
+async function poll() {
+  const link = $('link');
+  try {
+    if (!flows) flows = await (await fetch('/api/flows')).json();
+    const next = await (await fetch('/api/state?after=' + lastEvent)).json();
+    if (snap === null && next.events.length && lastEvent === 0) $('log').innerHTML = '';
+    snap = next;
+    if (!active()) sawInteraction = false;
+    else if (!snap.task.task_type || snap.task.step === 'listen') sawInteraction = true;
+    // On first contact with a running task, show its breakpoints
+    // rather than overwrite them with the ones saved in the browser.
+    if (!adopted && snap.task.state) {
+      adopted = true;
+      if (active()) {
+        const p = snap.debug.pause_after;
+        choice.all = p.includes('all'); if (!choice.all) choice.bp = p;
+        choice.startAt = snap.debug.start_at;
+        syncInputs();
+      }
+    }
+    link.firstElementChild.className = 'dot ok'; link.lastElementChild.textContent = 'Console connected';
+    renderLog(snap.events); render();
+  } catch (e) {
+    link.firstElementChild.className = 'dot error'; link.lastElementChild.textContent = 'Console backend disconnected';
+  }
+  setTimeout(poll, 500);
+}
+
+function syncInputs() {
+  $('object').value = choice.object; $('all').checked = choice.all;
+}
+
+$('tabs').addEventListener('click', e => {
+  const b = e.target.closest('[data-task]'); if (!b || b.disabled) return;
+  choice.task = b.dataset.task; choice.startAt = ''; save(); render();
+});
+$('steps').addEventListener('click', e => {
+  const bp = e.target.closest('[data-bp]'), st = e.target.closest('[data-start]');
+  if (bp && !bp.disabled) {
+    const name = bp.dataset.bp, i = choice.bp.indexOf(name);
+    if (i >= 0) choice.bp.splice(i, 1); else choice.bp.push(name);
+    save(); render();
+    if (active()) pushBreakpoints().then(r => { if (!r.ok) explain(r); });
+  } else if (st) {
+    choice.startAt = choice.startAt === st.dataset.start ? '' : st.dataset.start;
+    save(); render();
+  }
+});
+$('switches').addEventListener('click', async e => {
+  const b = e.target.closest('[data-switch]'); if (!b || b.disabled) return;
+  b.disabled = true;
+  explain(await post('/api/switch', {id: b.dataset.switch, on: b.dataset.on !== '1'}));
+  delete drawn.switches;
+});
+$('object').addEventListener('input', e => { choice.object = e.target.value; save(); });
+$('all').addEventListener('change', e => {
+  choice.all = e.target.checked; save(); render();
+  if (active()) pushBreakpoints().then(r => { if (!r.ok) explain(r); });
+});
+
+$('start').addEventListener('click', async () => {
+  if (snap && snap.hardware_enabled &&
+      !confirm('Motors are enabled: the robot will really move after the wake word.\nMake sure the area is clear and someone is watching before you start.')) return;
+  $('start').disabled = true; notice('');
+  explain(await post('/api/start', {
+    task_type: choice.task, object_name: choice.object, pause_after: pauseList(), start_at: choice.startAt,
+  }));
+});
+for (const [id, operation] of [['continue', 'CONTINUE'], ['confirm', 'CONFIRM'], ['reset', 'RESET'], ['cancel', 'CANCEL']])
+  $(id).addEventListener('click', async () => explain(await post('/api/control', {operation})));
+
+syncInputs();
+poll();
+</script>
+</body>
+</html>
