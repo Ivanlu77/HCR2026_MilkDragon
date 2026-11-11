@@ -1,0 +1,457 @@
+"""
+Navigation action server: ``/navigation/move_to`` (``MoveTo.action``).
+
+Three kinds of goal, chosen by ``target_type``:
+
+``TURN``
+    Turn in place by ``yaw_degrees`` (counter-clockwise positive), closed
+    loop on the heading. Needs only the base (``base.launch.py``): no map
+    and no Nav2. Heading is the wheel encoders corrected by the phone
+    compass when the ``phone_compass`` node is publishing; see
+    ``base_turn.HeadingEstimator``.
+
+``WAYPOINT`` / ``POSE``
+    Drive to a named waypoint or a map pose with Nav2's
+    ``navigate_to_pose``, after RTAB-Map has confirmed where the robot
+    is. Needs ``navigation.launch.py``. With ``simulate_navigation:=true``
+    these goals succeed after a delay without moving, for testing task
+    flows before the map and waypoints exist.
+
+Cancelling a goal stops the base. One goal runs at a time; a new goal is
+rejected while another is running.
+
+Everything runs in one thread. The goal callback is a coroutine that
+waits with ``await``, so sensor messages and cancel requests are handled
+while a goal is in progress; all callbacks share one reentrant group for
+that reason.
+"""
+
+import math
+from pathlib import Path
+import time
+
+from action_msgs.msg import GoalStatus
+from ament_index_python.packages import get_package_share_directory
+from geometry_msgs.msg import Twist
+from mlkdrg_control import base_turn
+from mlkdrg_control.async_util import sleep
+from mlkdrg_control.nav_goal import load_waypoint, make_goal_pose
+from nav2_msgs.action import NavigateToPose
+from nav_msgs.msg import Odometry
+import rclpy
+from rclpy.action import ActionClient, ActionServer
+from rclpy.action import CancelResponse, GoalResponse
+from rclpy.callback_groups import ReentrantCallbackGroup
+from rclpy.executors import ExternalShutdownException
+from rclpy.node import Node
+from rclpy.qos import qos_profile_sensor_data
+from rclpy.task import Future
+from rclpy.time import Time
+from rtabmap_msgs.msg import Info
+from sensor_msgs.msg import Imu
+from tf2_ros import Buffer, TransformListener
+from xlerobot_interfaces.action import MoveTo
+
+
+def yaw_of(orientation):
+    """Return the yaw of a quaternion that rotates about +z."""
+    return 2.0 * math.atan2(orientation.z, orientation.w)
+
+
+def stamp_seconds(stamp):
+    """Return a message stamp as float seconds."""
+    return stamp.sec + stamp.nanosec * 1e-9
+
+
+class GoalError(Exception):
+    """A goal ended without success; the message is the error code."""
+
+
+class MoveToServer(Node):
+    """Serve MoveTo goals with in-place turns and Nav2."""
+
+    def __init__(self):
+        super().__init__('move_to_server')
+        default_waypoints = str(
+            Path(get_package_share_directory('mlkdrg_control'))
+            / 'config' / 'waypoints.yaml'
+        )
+        declare = self.declare_parameter
+        declare('waypoint_file', default_waypoints)
+        declare('map_frame', 'map')
+        declare('base_frame', 'base_link')
+        declare('require_localization', True)
+        declare('localization_timeout_s', 60.0)
+        declare('server_timeout_s', 30.0)
+        declare('nav_timeout_s', 180.0)
+        declare('simulate_navigation', False)
+        declare('simulated_navigation_s', 3.0)
+        # Turning.
+        declare('cmd_vel_topic', '/cmd_vel')
+        declare('wheel_odom_topic', '/wheel/odom')
+        declare('compass_topic', '/phone/imu')
+        declare('use_compass', True)
+        declare('turn_max_rate', base_turn.MAX_RATE)
+        declare('turn_min_rate', base_turn.MIN_RATE)
+        declare('turn_gain', base_turn.GAIN)
+        declare('turn_tolerance_deg', math.degrees(base_turn.TOLERANCE))
+        declare('control_rate_hz', 50.0)
+        declare('odom_timeout_s', 0.5)
+
+        self.map_frame = str(self.get_parameter('map_frame').value)
+        self.base_frame = str(self.get_parameter('base_frame').value)
+        self.group = ReentrantCallbackGroup()
+        self.busy = False
+        self.turn = None      # the turn in progress, run by _turn_tick
+        self.estimator = base_turn.HeadingEstimator()
+        self.matched = False
+
+        self.cmd_pub = self.create_publisher(
+            Twist, str(self.get_parameter('cmd_vel_topic').value), 10
+        )
+        self.create_subscription(
+            Odometry, str(self.get_parameter('wheel_odom_topic').value),
+            self._on_wheel_odom, 50, callback_group=self.group,
+        )
+        if bool(self.get_parameter('use_compass').value):
+            self.create_subscription(
+                Imu, str(self.get_parameter('compass_topic').value),
+                self._on_compass, 50, callback_group=self.group,
+            )
+        self.create_subscription(
+            Info, '/rtabmap/info', self._on_info, qos_profile_sensor_data,
+            callback_group=self.group,
+        )
+        self.buffer = Buffer()
+        # Its own thread: the listener's callbacks would otherwise wait
+        # for a goal in progress.
+        self.listener = TransformListener(
+            self.buffer, self, spin_thread=True
+        )
+        self.nav_client = ActionClient(
+            self, NavigateToPose, 'navigate_to_pose',
+            callback_group=self.group,
+        )
+        self.server = ActionServer(
+            self, MoveTo, '/navigation/move_to',
+            execute_callback=self._execute,
+            goal_callback=self._on_goal,
+            cancel_callback=lambda _goal: CancelResponse.ACCEPT,
+            callback_group=self.group,
+        )
+        self.create_timer(
+            1.0 / float(self.get_parameter('control_rate_hz').value),
+            self._turn_tick, callback_group=self.group,
+        )
+        self.get_logger().info('MoveTo server ready on /navigation/move_to')
+
+    # ---- sensors -----------------------------------------------------
+
+    def _now(self):
+        return self.get_clock().now().nanoseconds * 1e-9
+
+    def _on_wheel_odom(self, message):
+        self.estimator.add_wheel(
+            stamp_seconds(message.header.stamp),
+            yaw_of(message.pose.pose.orientation),
+        )
+
+    def _on_compass(self, message):
+        self.estimator.add_compass(
+            stamp_seconds(message.header.stamp),
+            yaw_of(message.orientation), self._now(),
+        )
+
+    def _on_info(self, message):
+        if message.loop_closure_id or message.proximity_detection_id:
+            self.matched = True
+
+    # ---- goals -------------------------------------------------------
+
+    def _on_goal(self, _request):
+        if self.busy:
+            self.get_logger().warn('Rejecting a goal: one is running')
+            return GoalResponse.REJECT
+        self.busy = True
+        return GoalResponse.ACCEPT
+
+    def _sleep(self, seconds):
+        return sleep(self, seconds, self.group)
+
+    async def _execute(self, handle):
+        goal = handle.request
+        result = MoveTo.Result()
+        label = f'{goal.target_type} [{goal.command_id}]'
+        try:
+            if goal.target_type == 'TURN':
+                result.turned_degrees = await self._turn(handle)
+            elif goal.target_type in ('WAYPOINT', 'POSE'):
+                await self._navigate(handle)
+            else:
+                raise GoalError('INVALID_TARGET')
+            result.success = True
+        except GoalError as failure:
+            result.error = str(failure)
+            turned = getattr(failure, 'turned_degrees', 0.0)
+            result.turned_degrees = turned
+        except Exception as failure:  # noqa: B902
+            self.get_logger().error(f'{label} crashed: {failure!r}')
+            result.error = 'INTERNAL_ERROR'
+        finally:
+            self.turn = None
+            self._stop_base()
+            self.busy = False
+
+        if result.success:
+            self.get_logger().info(f'{label} succeeded')
+            handle.succeed()
+        elif result.error == 'CANCELED' and handle.is_cancel_requested:
+            self.get_logger().warn(f'{label} canceled')
+            handle.canceled()
+        else:
+            self.get_logger().error(f'{label} failed: {result.error}')
+            handle.abort()
+        return result
+
+    def _stop_base(self):
+        # omni_drive also stops by itself 0.5 s after the last command.
+        for _ in range(3):
+            self.cmd_pub.publish(Twist())
+
+    # ---- turning -----------------------------------------------------
+
+    async def _turn(self, handle):
+        """Turn in place by the goal's angle; return the measured turn."""
+        goal = handle.request
+        if not math.isfinite(goal.yaw_degrees):
+            raise GoalError('INVALID_TARGET')
+        param = self.get_parameter
+        max_rate = float(param('turn_max_rate').value)
+        odom_timeout = float(param('odom_timeout_s').value)
+        target = math.radians(goal.yaw_degrees)
+        timeout = goal.timeout_s if goal.timeout_s > 0 else (
+            base_turn.turn_timeout(target, max_rate)
+        )
+
+        # Wait briefly for the first wheel reading.
+        deadline = time.monotonic() + 2.0
+        while True:
+            heading = self.estimator.heading()
+            age = self.estimator.wheel_age(self._now())
+            if heading is not None and age <= odom_timeout:
+                break
+            if time.monotonic() > deadline:
+                raise GoalError('NO_ODOMETRY')
+            await self._sleep(0.05)
+
+        source = self.estimator.source(self._now())
+        self.get_logger().info(
+            f'Turning {goal.yaw_degrees:+.1f} deg, heading from {source}'
+        )
+        progress = base_turn.TurnProgress(heading, target)
+        done = Future(executor=self.executor)
+        self.turn = {
+            'handle': handle,
+            'progress': progress,
+            'epoch': self.estimator.epoch,
+            'deadline': time.monotonic() + timeout,
+            'max_rate': max_rate,
+            'min_rate': float(param('turn_min_rate').value),
+            'gain': float(param('turn_gain').value),
+            'tolerance': math.radians(
+                float(param('turn_tolerance_deg').value)
+            ),
+            'odom_timeout': odom_timeout,
+            'ticks': 0,
+            'done': done,
+        }
+        failure = await done   # _turn_tick drives the turn from here
+        epoch = self.turn['epoch']
+        self.turn = None
+
+        self._stop_base()
+        # Let the base settle so the reported turn includes its run-on.
+        await self._sleep(0.2)
+        if self.estimator.epoch == epoch:
+            progress.update(self.estimator.heading())
+        turned = math.degrees(progress.turned)
+        self.get_logger().info(
+            f'Turned {turned:+.1f} of {goal.yaw_degrees:+.1f} deg'
+        )
+        if failure:
+            problem = GoalError(failure)
+            problem.turned_degrees = turned
+            raise problem
+        return turned
+
+    def _turn_tick(self):
+        """Advance the turn in progress by one control step."""
+        turn = self.turn
+        if turn is None or turn['done'].done():
+            return
+        heading = self.estimator.heading()
+        if self.estimator.epoch != turn['epoch']:
+            # The compass appeared or came back: the heading jumped to
+            # its reference. That is not rotation.
+            turn['epoch'] = self.estimator.epoch
+            turn['progress'].rebase(heading)
+        error = turn['progress'].update(heading)
+        if abs(error) <= turn['tolerance']:
+            failure = ''
+        elif turn['handle'].is_cancel_requested:
+            failure = 'CANCELED'
+        elif self.estimator.wheel_age(self._now()) > turn['odom_timeout']:
+            failure = 'NO_ODOMETRY'
+        elif time.monotonic() > turn['deadline']:
+            failure = 'TIMEOUT'
+        else:
+            failure = None
+        if failure is not None:
+            self.cmd_pub.publish(Twist())
+            turn['done'].set_result(failure)
+            return
+        command = Twist()
+        command.angular.z = base_turn.turn_rate(
+            error, turn['gain'], turn['max_rate'], turn['min_rate']
+        )
+        self.cmd_pub.publish(command)
+        turn['ticks'] += 1
+        if turn['ticks'] % 10 == 0:
+            turn['handle'].publish_feedback(MoveTo.Feedback(
+                stage='TURNING',
+                angle_remaining_degrees=math.degrees(error),
+            ))
+
+    # ---- navigation --------------------------------------------------
+
+    def _target_pose(self, goal):
+        if goal.target_type == 'WAYPOINT':
+            if not goal.waypoint:
+                raise GoalError('INVALID_TARGET')
+            path = str(self.get_parameter('waypoint_file').value)
+            try:
+                return load_waypoint(path, goal.waypoint)
+            except (OSError, KeyError, ValueError) as problem:
+                self.get_logger().error(str(problem))
+                raise GoalError('UNKNOWN_WAYPOINT') from problem
+        pose = (goal.x, goal.y, goal.yaw_degrees)
+        if not all(math.isfinite(value) for value in pose):
+            raise GoalError('INVALID_TARGET')
+        return pose
+
+    async def _wait(self, handle, seconds):
+        """Pause, but raise as soon as the goal is cancelled."""
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            if handle.is_cancel_requested:
+                raise GoalError('CANCELED')
+            await self._sleep(0.05)
+
+    async def _navigate(self, handle):
+        goal = handle.request
+        param = self.get_parameter
+        timeout = goal.timeout_s if goal.timeout_s > 0 else (
+            float(param('nav_timeout_s').value)
+        )
+        deadline = time.monotonic() + timeout
+        feedback = MoveTo.Feedback()
+
+        if bool(param('simulate_navigation').value):
+            # No map or waypoints are needed to rehearse a task flow.
+            target = goal.waypoint or f'({goal.x:.2f}, {goal.y:.2f})'
+            self.get_logger().warn(
+                f'SIMULATED navigation to {target}: not moving'
+            )
+            feedback.stage = 'MOVING'
+            handle.publish_feedback(feedback)
+            await self._wait(
+                handle, float(param('simulated_navigation_s').value)
+            )
+            return
+
+        x, y, yaw = self._target_pose(goal)
+        if bool(param('require_localization').value):
+            feedback.stage = 'LOCALIZING'
+            handle.publish_feedback(feedback)
+            limit = min(deadline, time.monotonic() + float(
+                param('localization_timeout_s').value
+            ))
+            while not (self.matched and self.buffer.can_transform(
+                    self.map_frame, self.base_frame, Time())):
+                if time.monotonic() > limit:
+                    raise GoalError('NOT_LOCALIZED')
+                await self._wait(handle, 0.2)
+
+        limit = time.monotonic() + float(param('server_timeout_s').value)
+        while not self.nav_client.server_is_ready():
+            if time.monotonic() > min(limit, deadline):
+                raise GoalError('NAV_UNAVAILABLE')
+            await self._wait(handle, 0.2)
+
+        nav_goal = NavigateToPose.Goal()
+        nav_goal.pose = make_goal_pose(
+            x, y, yaw, self.map_frame, self.get_clock().now().to_msg()
+        )
+        feedback.stage = 'MOVING'
+
+        def on_feedback(message):
+            feedback.distance_remaining_m = (
+                message.feedback.distance_remaining
+            )
+            feedback.number_of_recoveries = (
+                message.feedback.number_of_recoveries
+            )
+            handle.publish_feedback(feedback)
+
+        send_future = self.nav_client.send_goal_async(
+            nav_goal, feedback_callback=on_feedback
+        )
+        limit = time.monotonic() + 10.0
+        while not send_future.done():
+            if time.monotonic() > limit:
+                raise GoalError('NAV_UNAVAILABLE')
+            await self._sleep(0.05)
+        nav_handle = send_future.result()
+        if nav_handle is None or not nav_handle.accepted:
+            raise GoalError('REJECTED')
+
+        result_future = nav_handle.get_result_async()
+        stop_reason = None
+        while not result_future.done():
+            if stop_reason is None:
+                if handle.is_cancel_requested:
+                    stop_reason = 'CANCELED'
+                elif time.monotonic() > deadline:
+                    stop_reason = 'TIMEOUT'
+                if stop_reason:
+                    nav_handle.cancel_goal_async()
+                    # Nav2 should confirm within a few seconds.
+                    deadline = time.monotonic() + 5.0
+            elif time.monotonic() > deadline:
+                break
+            await self._sleep(0.05)
+        if stop_reason:
+            raise GoalError(stop_reason)
+        status = result_future.result().status
+        if status == GoalStatus.STATUS_CANCELED:
+            raise GoalError('CANCELED')
+        if status != GoalStatus.STATUS_SUCCEEDED:
+            raise GoalError('ABORTED')
+
+
+def main(args=None):
+    """Run the MoveTo action server."""
+    rclpy.init(args=args)
+    node = MoveToServer()
+    try:
+        rclpy.spin(node)
+    except (KeyboardInterrupt, ExternalShutdownException):
+        pass
+    finally:
+        node.destroy_node()
+        if rclpy.ok():
+            rclpy.shutdown()
+
+
+if __name__ == '__main__':
+    main()

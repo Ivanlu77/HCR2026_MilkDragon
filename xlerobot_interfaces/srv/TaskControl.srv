@@ -1,0 +1,8 @@
+# Control the current task (/task/control).
+string task_id        # "" means the current task
+string command_id
+string operation      # CANCEL / CONFIRM / LISTEN_END / CONTINUE / RESET
+---
+bool success
+string state
+string error

@@ -1,0 +1,189 @@
+"""
+Start the Task Manager with the modules it drives.
+
+Default: the base (dry run), the MoveTo server and the Task Manager.
+That is enough for the turn towards the user after a wake word, which
+needs no map. See docs/LAUNCH_INSTRUCTIONS.md for the full procedure.
+
+    ros2 launch mlkdrg_control task_manager.launch.py
+    ros2 launch mlkdrg_control task_manager.launch.py \
+        enable_hardware:=true 'wheel_ids:=[7,8,9]'
+
+Options:
+
+``nav:=sim``
+    Waypoint goals succeed without moving, so task flows can be run
+    before the map and waypoints exist. Turns are still real.
+``arm:=sim``
+    Add the simulated arm and robot state, for running task flows
+    before the arm module exists.
+``pause_after:="['go_to_source', 'pick']"``
+    Breakpoints: stop in PAUSED after these steps until CONTINUE is sent
+    on /task/control. ``"['all']"`` pauses after every step.
+``start_at:=pick``
+    Start tasks at this step, skipping the earlier ones.
+``console:=true``
+    Start the browser debug console (http://127.0.0.1:8090). Not on this
+    branch yet: the ``debug_console`` and ``voice_node`` executables are
+    still being tested on the robot, so ``console:=true`` and
+    ``voice:=true`` fail here until they are merged.
+    ``console_host:=0.0.0.0`` opens it to other machines on the network.
+``voice:=true``
+    Add the voice node (wake word, sound direction, speech to task).
+``base:=false``
+    Do not start the base here, because ``navigation.launch.py`` is
+    already running it. Then also pass ``cmd_vel_topic:=/cmd_vel_turn``
+    so turns go through twist_mux instead of straight to the wheels.
+
+Motor writes are off unless ``enable_hardware:=true``.
+"""
+
+from pathlib import Path
+from typing import List
+
+from ament_index_python.packages import (
+    get_package_prefix,
+    get_package_share_directory,
+)
+from launch import LaunchDescription
+from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription
+from launch.conditions import IfCondition
+from launch.launch_description_sources import PythonLaunchDescriptionSource
+from launch.substitutions import EqualsSubstitution, LaunchConfiguration
+from launch_ros.actions import Node
+from launch_ros.parameter_descriptions import ParameterValue
+
+
+def generate_launch_description():
+    """Start the base, the MoveTo server and the Task Manager."""
+    share = Path(get_package_share_directory('mlkdrg_control'))
+    prefix = Path(get_package_prefix('mlkdrg_control'))
+    venv_python = prefix.parent.parent / 'venv' / 'bin' / 'python'
+
+    def flag(name):
+        return ParameterValue(LaunchConfiguration(name), value_type=bool)
+
+    def chosen(name, value):
+        return EqualsSubstitution(LaunchConfiguration(name), value)
+
+    base = IncludeLaunchDescription(
+        PythonLaunchDescriptionSource(
+            str(share / 'launch' / 'base.launch.py')
+        ),
+        condition=IfCondition(LaunchConfiguration('base')),
+        launch_arguments={
+            name: LaunchConfiguration(name) for name in (
+                'enable_hardware', 'port', 'wheel_ids', 'wheel_signs',
+                'encoder_signs', 'use_mouse', 'use_compass', 'phone_ip',
+            )
+        }.items(),
+    )
+
+    move_to = Node(
+        package='mlkdrg_control',
+        executable='move_to_server',
+        output='screen',
+        parameters=[{
+            'cmd_vel_topic': LaunchConfiguration('cmd_vel_topic'),
+            'use_compass': flag('use_compass'),
+            'simulate_navigation': ParameterValue(
+                chosen('nav', 'sim'), value_type=bool
+            ),
+        }],
+    )
+
+    manager = Node(
+        package='mlkdrg_control',
+        executable='task_manager',
+        output='screen',
+        parameters=[{
+            'require_robot_state': flag('require_robot_state'),
+            'debug_pause_after': ParameterValue(
+                LaunchConfiguration('pause_after'), value_type=List[str]
+            ),
+            'debug_start_at': ParameterValue(
+                LaunchConfiguration('start_at'), value_type=str
+            ),
+        }],
+    )
+
+    sim = Node(
+        package='mlkdrg_control',
+        executable='sim_robot',
+        condition=IfCondition(chosen('arm', 'sim')),
+        output='screen',
+    )
+
+    console = Node(
+        package='mlkdrg_control',
+        executable='debug_console',
+        condition=IfCondition(LaunchConfiguration('console')),
+        output='screen',
+        parameters=[{
+            'host': LaunchConfiguration('console_host'),
+            'port': ParameterValue(
+                LaunchConfiguration('console_port'), value_type=int
+            ),
+            'wheel_port': LaunchConfiguration('port'),
+        }],
+    )
+
+    voice = Node(
+        package='mlkdrg_control',
+        executable='voice_node',
+        # The speech models are installed in the workspace venv.
+        prefix=LaunchConfiguration('venv_python'),
+        condition=IfCondition(LaunchConfiguration('voice')),
+        output='screen',
+        emulate_tty=True,
+        parameters=[{
+            'speaker': LaunchConfiguration('speaker'),
+            'llm': LaunchConfiguration('llm'),
+            'mic_service': LaunchConfiguration('mic_service'),
+        }],
+    )
+
+    return LaunchDescription([
+        DeclareLaunchArgument('venv_python', default_value=str(venv_python)),
+        DeclareLaunchArgument('base', default_value='true'),
+        DeclareLaunchArgument('enable_hardware', default_value='false'),
+        DeclareLaunchArgument(
+            'port',
+            default_value=(
+                '/dev/serial/by-id/'
+                'usb-1a86_USB_Single_Serial_58CD176774-if00'
+            ),
+        ),
+        DeclareLaunchArgument('wheel_ids', default_value='[0, 0, 0]'),
+        DeclareLaunchArgument('wheel_signs', default_value='[1, 1, 1]'),
+        DeclareLaunchArgument('encoder_signs', default_value='[0, 0, 0]'),
+        DeclareLaunchArgument('use_mouse', default_value='true'),
+        # Phone compass: corrects the wheel heading during turns.
+        DeclareLaunchArgument('use_compass', default_value='true'),
+        DeclareLaunchArgument('phone_ip', default_value=''),
+        DeclareLaunchArgument('cmd_vel_topic', default_value='/cmd_vel'),
+        DeclareLaunchArgument(
+            'nav', default_value='real', choices=['real', 'sim']
+        ),
+        DeclareLaunchArgument(
+            'arm', default_value='real', choices=['real', 'sim']
+        ),
+        # An empty list cannot be passed as a parameter; '' means none.
+        DeclareLaunchArgument('pause_after', default_value="['']"),
+        DeclareLaunchArgument('start_at', default_value=''),
+        # Off by default on this branch: debug_console is not included yet.
+        DeclareLaunchArgument('console', default_value='false'),
+        DeclareLaunchArgument('console_host', default_value='127.0.0.1'),
+        DeclareLaunchArgument('console_port', default_value='8090'),
+        DeclareLaunchArgument('require_robot_state', default_value='false'),
+        DeclareLaunchArgument('voice', default_value='false'),
+        DeclareLaunchArgument('speaker', default_value=''),
+        DeclareLaunchArgument('llm', default_value='gemini'),
+        DeclareLaunchArgument('mic_service', default_value='inprocess'),
+        base,
+        move_to,
+        manager,
+        sim,
+        console,
+        voice,
+    ])

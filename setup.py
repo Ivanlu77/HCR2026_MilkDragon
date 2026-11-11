@@ -9,6 +9,7 @@ setup(
     name=package_name,
     version='0.0.0',
     packages=find_packages(exclude=['test']),
+    package_data={package_name: ['*.html']},
     data_files=[
         ('share/ament_index/resource_index/packages',
             ['resource/' + package_name]),
@@ -18,6 +19,7 @@ setup(
         (join('share', package_name, 'urdf'), glob('urdf/*.xacro')),
         (join('share', package_name, 'config'), glob('config/*.rviz')),
         (join('share', package_name, 'config'), glob('config/*.rules')),
+        (join('share', package_name, 'config'), glob('config/*.json')),
         (join('share', package_name, 'scripts'),
             ['scripts/teleop_terminal.sh']),
     ],
@@ -43,6 +45,9 @@ setup(
             'mouse_odom = mlkdrg_control.mouse_odom:main',
             'phone_compass = mlkdrg_control.phone_compass:main',
             'mouse_distance_test = mlkdrg_control.mouse_distance_test:main',
+            'move_to_server = mlkdrg_control.move_to_server:main',
+            'task_manager = mlkdrg_control.task_manager_node:main',
+            'sim_robot = mlkdrg_control.sim_robot:main',
         ],
     },
 )

@@ -1,0 +1,317 @@
+"""
+Task Manager node: runs tasks and reports their state.
+
+Interfaces (see the interface spec in ``docs/``):
+
+* ``/interaction/wake`` (``Wake.srv``): the wake word was heard; turn to
+  face the speaker, then listen.
+* ``/task/submit`` (``SubmitTask.srv``): start a task.
+* ``/task/control`` (``TaskControl.srv``): ``CANCEL`` the current task,
+  ``CONFIRM`` that the user has loaded or emptied the tray,
+  ``LISTEN_END`` when no command was heard, ``CONTINUE`` from a
+  breakpoint, or ``RESET`` after a failure.
+* ``/task/status`` (``TaskStatus.msg``): published on every change, and
+  kept for late subscribers.
+* ``/navigation/move_to`` (``MoveTo.action``) and
+  ``/manipulation/execute`` (``ArmTask.action``): the modules it drives.
+* ``/robot/state`` (``RobotState.msg``): tray and safety observations.
+
+The state machine itself is ``task_fsm.TaskFsm``; this node only connects
+it to ROS. Every step is also written to a JSON-lines log, one file per
+run, under ``log_dir``.
+"""
+
+from datetime import datetime
+import json
+from pathlib import Path
+
+from action_msgs.msg import GoalStatus
+from mlkdrg_control.task_fsm import FsmConfig, TaskFsm
+from rcl_interfaces.msg import SetParametersResult
+import rclpy
+from rclpy.action import ActionClient
+from rclpy.executors import ExternalShutdownException
+from rclpy.node import Node
+from rclpy.parameter import Parameter
+from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
+from xlerobot_interfaces.action import ArmTask, MoveTo
+from xlerobot_interfaces.msg import RobotState, TaskStatus
+from xlerobot_interfaces.srv import SubmitTask, TaskControl, Wake
+
+ROBOT_STATE_FIELDS = (
+    'tray_state', 'empty_stable_seconds',
+    'base_stopped', 'base_stopped_valid',
+    'arms_stowed', 'arms_stowed_valid',
+    'hands_clear', 'hands_clear_valid',
+    'departure_area_clear', 'departure_area_clear_valid',
+    'safety_ok', 'safety_ok_valid',
+)
+
+
+class TaskManager(Node):
+    """Connect the task state machine to ROS."""
+
+    def __init__(self):
+        super().__init__('task_manager')
+        config = self.config = FsmConfig()
+        for name, default in vars(config).items():
+            if name == 'debug_pause_after':
+                # An empty list has no type of its own in ROS.
+                self.declare_parameter(name, Parameter.Type.STRING_ARRAY)
+            else:
+                self.declare_parameter(name, default)
+            self._apply(name, self.get_parameter(name).value)
+        # Breakpoints and timeouts may be changed while running:
+        #   ros2 param set /task_manager debug_pause_after "['pick']"
+        self.add_on_set_parameters_callback(self._on_parameters)
+        self.declare_parameter(
+            'log_dir', str(Path.home() / '.ros' / 'mlkdrg_task_logs')
+        )
+        log_dir = Path(str(self.get_parameter('log_dir').value))
+        log_dir.mkdir(parents=True, exist_ok=True)
+        self.log_path = log_dir / f'{datetime.now():%Y%m%d_%H%M%S}.jsonl'
+
+        self.robot_state_message = None
+        self.robot_state_received = None
+        self.goal_handle = None
+        self.cancel_wanted = False
+
+        self.status_pub = self.create_publisher(
+            TaskStatus, '/task/status',
+            QoSProfile(
+                depth=10,
+                reliability=ReliabilityPolicy.RELIABLE,
+                durability=DurabilityPolicy.TRANSIENT_LOCAL,
+            ),
+        )
+        self.nav_client = ActionClient(self, MoveTo, '/navigation/move_to')
+        self.arm_client = ActionClient(
+            self, ArmTask, '/manipulation/execute'
+        )
+        self.create_subscription(
+            RobotState, '/robot/state', self._on_robot_state, 10
+        )
+        self.fsm = TaskFsm(self, config)
+        self.create_service(Wake, '/interaction/wake', self._on_wake)
+        self.create_service(SubmitTask, '/task/submit', self._on_submit)
+        self.create_service(TaskControl, '/task/control', self._on_control)
+        self.create_timer(0.1, self.fsm.tick)
+
+        self.publish_status(self.fsm.status())
+        if not config.require_robot_state:
+            self.get_logger().warn(
+                'require_robot_state is false: the base and arm are '
+                'started without checking /robot/state'
+            )
+        self.get_logger().info(f'Task manager ready; log: {self.log_path}')
+
+    def _apply(self, name, value):
+        if name == 'debug_pause_after':
+            # Unset, or [''] to clear it from the command line.
+            value = tuple(str(step) for step in value or () if step)
+        setattr(self.config, name, value)
+
+    def _on_parameters(self, parameters):
+        for parameter in parameters:
+            if hasattr(self.config, parameter.name):
+                self._apply(parameter.name, parameter.value)
+                self.get_logger().info(
+                    f'{parameter.name} = '
+                    f'{getattr(self.config, parameter.name)!r}'
+                )
+        return SetParametersResult(successful=True)
+
+    # ---- what the state machine calls --------------------------------
+
+    def navigation_ready(self):
+        """Return whether the MoveTo server is up."""
+        return self.nav_client.server_is_ready()
+
+    def arm_ready(self):
+        """Return whether the ArmTask server is up."""
+        return self.arm_client.server_is_ready()
+
+    def robot_state(self):
+        """Return the latest robot state as a dict, or None."""
+        message = self.robot_state_message
+        if message is None:
+            return None
+        state = {name: getattr(message, name) for name in ROBOT_STATE_FIELDS}
+        age = self.get_clock().now() - self.robot_state_received
+        state['age_s'] = age.nanoseconds * 1e-9
+        return state
+
+    def publish_status(self, status):
+        """Publish one ``/task/status`` message."""
+        message = TaskStatus()
+        message.header.stamp = self.get_clock().now().to_msg()
+        message.task_id = status['task_id']
+        message.task_type = status['task_type']
+        message.state = status['state']
+        message.step = status['step']
+        message.active_command_id = status['active_command_id']
+        message.error = status['error']
+        self.status_pub.publish(message)
+
+    def log(self, event, **data):
+        """Append one event to the run's JSON-lines log."""
+        record = {
+            'time': datetime.now().isoformat(timespec='milliseconds'),
+            'event': event, **data,
+        }
+        with self.log_path.open('a', encoding='utf-8') as log_file:
+            log_file.write(json.dumps(record, default=str) + '\n')
+        if event == 'state':
+            text = data['state'] + (
+                f' ({data["error"]})' if data['error'] else ''
+            )
+            if data['state'] == 'PAUSED':
+                text += (f' after {self.fsm.step!r}: send CONTINUE or '
+                         'CANCEL on /task/control')
+            self.get_logger().info(f'State: {text}')
+        elif event in ('wake', 'task_accepted', 'step_start', 'step_done',
+                       'step_abort', 'cancel_requested',
+                       'user_confirmed'):
+            details = ' '.join(f'{k}={v}' for k, v in data.items())
+            self.get_logger().info(f'{event}: {details}')
+
+    def start_navigation(self, command_id, target_type, waypoint,
+                         yaw_degrees, timeout_s):
+        """Send a MoveTo goal."""
+        goal = MoveTo.Goal()
+        goal.task_id = self._task_id()
+        goal.command_id = command_id
+        goal.target_type = target_type
+        goal.waypoint = waypoint
+        goal.yaw_degrees = float(yaw_degrees)
+        goal.timeout_s = float(timeout_s)
+        self._send(self.nav_client, goal, command_id)
+
+    def start_arm(self, command_id, operation, target_id, object_name,
+                  description, timeout_s):
+        """Send an ArmTask goal."""
+        goal = ArmTask.Goal()
+        goal.task_id = self._task_id()
+        goal.command_id = command_id
+        goal.operation = operation
+        goal.target_id = target_id
+        goal.object_name = object_name
+        goal.description = description
+        goal.timeout_s = float(timeout_s)
+        self._send(self.arm_client, goal, command_id)
+
+    def _task_id(self):
+        # The turn after a wake word belongs to no task.
+        return self.fsm.task['id'] if self.fsm.task else ''
+
+    def cancel_active(self):
+        """Cancel the goal that is running."""
+        if self.goal_handle is not None:
+            self.goal_handle.cancel_goal_async()
+        else:
+            # The server has not answered yet; cancel once it accepts.
+            self.cancel_wanted = True
+
+    # ---- actions -----------------------------------------------------
+
+    def _send(self, client, goal, command_id):
+        self.goal_handle = None
+        self.cancel_wanted = False
+        future = client.send_goal_async(goal)
+        future.add_done_callback(
+            lambda done: self._on_goal_response(done, command_id)
+        )
+
+    def _on_goal_response(self, future, command_id):
+        handle = future.result()
+        if handle is None or not handle.accepted:
+            self.fsm.step_result(command_id, False, 'REJECTED')
+            return
+        active = self.fsm.active
+        if active is None or active['command_id'] != command_id:
+            handle.cancel_goal_async()  # the task moved on meanwhile
+            return
+        self.goal_handle = handle
+        if self.cancel_wanted:
+            handle.cancel_goal_async()
+        handle.get_result_async().add_done_callback(
+            lambda done: self._on_result(done, command_id)
+        )
+
+    def _on_result(self, future, command_id):
+        wrapped = future.result()
+        result = wrapped.result
+        self.goal_handle = None
+        error = result.error
+        if not result.success and not error:
+            error = ('CANCELED'
+                     if wrapped.status == GoalStatus.STATUS_CANCELED
+                     else 'ABORTED')
+        info = {}
+        if hasattr(result, 'turned_degrees'):
+            info['turned_degrees'] = round(result.turned_degrees, 1)
+        if hasattr(result, 'arms_stowed'):
+            info['arms_stowed'] = result.arms_stowed
+            if result.success and not result.arms_stowed:
+                # The arm must be stowed before the base may move again.
+                self.fsm.step_result(
+                    command_id, False, 'ARMS_NOT_STOWED', info
+                )
+                return
+        self.fsm.step_result(command_id, result.success, error, info)
+
+    # ---- services and topics -----------------------------------------
+
+    def _on_robot_state(self, message):
+        self.robot_state_message = message
+        self.robot_state_received = self.get_clock().now()
+
+    def _on_wake(self, request, response):
+        accepted, turning, error = self.fsm.wake(
+            request.has_direction, request.yaw_degrees
+        )
+        response.accepted = accepted
+        response.turning = turning
+        response.state = self.fsm.state
+        response.error = error
+        return response
+
+    def _on_submit(self, request, response):
+        accepted, task_id, error = self.fsm.submit(
+            request.task_type, request.object_name, request.description
+        )
+        response.accepted = accepted
+        response.task_id = task_id
+        response.error = error
+        if not accepted:
+            self.get_logger().warn(
+                f'Rejected {request.task_type or "(no type)"}: {error}'
+            )
+        return response
+
+    def _on_control(self, request, response):
+        success, state, error = self.fsm.control(
+            request.task_id, request.operation
+        )
+        response.success = success
+        response.state = state
+        response.error = error
+        return response
+
+
+def main(args=None):
+    """Run the task manager."""
+    rclpy.init(args=args)
+    node = TaskManager()
+    try:
+        rclpy.spin(node)
+    except (KeyboardInterrupt, ExternalShutdownException):
+        pass
+    finally:
+        node.destroy_node()
+        if rclpy.ok():
+            rclpy.shutdown()
+
+
+if __name__ == '__main__':
+    main()

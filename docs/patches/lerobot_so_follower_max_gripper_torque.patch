@@ -1,0 +1,72 @@
+diff --git a/src/lerobot/robots/so_follower/config_so_follower.py b/src/lerobot/robots/so_follower/config_so_follower.py
+index af4dda78..f3c97325 100644
+--- a/src/lerobot/robots/so_follower/config_so_follower.py
++++ b/src/lerobot/robots/so_follower/config_so_follower.py
+@@ -46,6 +46,9 @@ class SOFollowerConfig:
+     position_i_coefficient: int = 0
+     position_d_coefficient: int = 32
+ 
++    # STS3215 gripper maximum torque, in 0.1% units (0-1000).
++    max_gripper_torque: int = 500
++
+     # Number of extra attempts when a `sync_read` of the motors fails. Feetech buses can occasionally
+     # return a corrupted status packet ("Incorrect status packet!"), especially when several joints move
+     # at once, which otherwise aborts the control loop. Retries are immediate (no sleep) and only happen on
+@@ -57,7 +60,14 @@ class SOFollowerConfig:
+ @RobotConfig.register_subclass("so100_follower")
+ @dataclass
+ class SOFollowerRobotConfig(RobotConfig, SOFollowerConfig):
+-    pass
++    def __post_init__(self):
++        super().__post_init__()
++        if (
++            isinstance(self.max_gripper_torque, bool)
++            or not isinstance(self.max_gripper_torque, int)
++            or not 0 <= self.max_gripper_torque <= 1000
++        ):
++            raise ValueError("max_gripper_torque must be an integer in [0, 1000]")
+ 
+ 
+ SO100FollowerConfig = SOFollowerRobotConfig
+diff --git a/src/lerobot/robots/so_follower/so_follower.py b/src/lerobot/robots/so_follower/so_follower.py
+index be78bc96..2cf01708 100644
+--- a/src/lerobot/robots/so_follower/so_follower.py
++++ b/src/lerobot/robots/so_follower/so_follower.py
+@@ -152,7 +152,7 @@ class SOFollower(Robot):
+                 self.bus.write("D_Coefficient", motor, self.config.position_d_coefficient)
+ 
+                 if motor == "gripper":
+-                    self.bus.write("Max_Torque_Limit", motor, 500)  # 50% of max torque to avoid burnout
++                    self.bus.write("Max_Torque_Limit", motor, self.config.max_gripper_torque)
+                     self.bus.write("Protection_Current", motor, 250)  # 50% of max current to avoid burnout
+                     self.bus.write("Overload_Torque", motor, 25)  # 25% torque when overloaded
+ 
+diff --git a/tests/robots/test_so100_follower.py b/tests/robots/test_so100_follower.py
+index f50216cc..a4435ac0 100644
+--- a/tests/robots/test_so100_follower.py
++++ b/tests/robots/test_so100_follower.py
+@@ -162,3 +162,24 @@ def test_configure_writes_position_pid_coefficients():
+     bus_mock.write.assert_any_call("P_Coefficient", "shoulder_pan", 32)
+     bus_mock.write.assert_any_call("I_Coefficient", "shoulder_pan", 1)
+     bus_mock.write.assert_any_call("D_Coefficient", "shoulder_pan", 16)
++
++
++def test_configure_limits_only_gripper_torque():
++    bus_mock = _make_bus_mock()
++    bus_mock.motors = ["shoulder_pan", "gripper"]
++    robot = MagicMock()
++    robot.bus = bus_mock
++    robot.config = SO100FollowerConfig(port="/dev/null", max_gripper_torque=300)
++
++    SO100Follower.configure(robot)
++
++    torque_writes = [
++        call.args for call in bus_mock.write.call_args_list if call.args[0] == "Max_Torque_Limit"
++    ]
++    assert torque_writes == [("Max_Torque_Limit", "gripper", 300)]
++
++
++@pytest.mark.parametrize("torque", [-1, 1001, True])
++def test_gripper_torque_rejects_invalid_values(torque):
++    with pytest.raises(ValueError, match="max_gripper_torque"):
++        SO100FollowerConfig(port="/dev/null", max_gripper_torque=torque)

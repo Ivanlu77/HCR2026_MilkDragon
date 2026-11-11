@@ -1,0 +1,9 @@
+# Submit one structured task to the Task Manager (/task/submit).
+# Accepted while IDLE, and while LISTENING after a wake word.
+string task_type       # FETCH_BOX / FETCH_TABLE / TURN_OFF_LIGHT / THROW_TRASH
+string object_name     # fetch tasks: what to fetch; otherwise ""
+string description     # features of the object the user gave; may be ""
+---
+bool accepted
+string task_id
+string error

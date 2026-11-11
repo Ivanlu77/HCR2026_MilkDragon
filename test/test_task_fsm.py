@@ -1,0 +1,536 @@
+"""Tests for the task state machine."""
+
+from mlkdrg_control.task_fsm import FsmConfig, TaskFsm
+
+import pytest
+
+
+class FakeClock:
+    """A clock the test moves by hand."""
+
+    def __init__(self):
+        self.now = 0.0
+
+    def __call__(self):
+        return self.now
+
+
+class FakeIo:
+    """Records what the state machine asks for."""
+
+    def __init__(self):
+        self.nav_up = True
+        self.arm_up = True
+        self.goals = []
+        self.cancels = 0
+        self.statuses = []
+        self.events = []
+        self.state = None
+
+    def navigation_ready(self):
+        return self.nav_up
+
+    def arm_ready(self):
+        return self.arm_up
+
+    def start_navigation(self, command_id, target_type, waypoint,
+                         yaw_degrees, timeout_s):
+        self.goals.append(
+            ('nav', command_id, target_type, waypoint, yaw_degrees)
+        )
+
+    def start_arm(self, command_id, operation, target_id, object_name,
+                  description, timeout_s):
+        self.goals.append(
+            ('arm', command_id, operation, target_id, object_name)
+        )
+
+    def cancel_active(self):
+        self.cancels += 1
+
+    def robot_state(self):
+        return self.state
+
+    def publish_status(self, status):
+        self.statuses.append(dict(status))
+
+    def log(self, event, **data):
+        self.events.append((event, data))
+
+    def set_state(self, tray='EMPTY', stable=0.0, age=0.0, **flags):
+        self.state = {'tray_state': tray, 'empty_stable_seconds': stable,
+                      'age_s': age}
+        for name in ('base_stopped', 'arms_stowed', 'hands_clear',
+                     'departure_area_clear', 'safety_ok'):
+            self.state[name] = flags.get(name, True)
+            self.state[f'{name}_valid'] = True
+
+    def states(self):
+        """Return the published states without repeats."""
+        seen = []
+        for status in self.statuses:
+            if not seen or seen[-1] != status['state']:
+                seen.append(status['state'])
+        return seen
+
+
+@pytest.fixture
+def setup():
+    """Return a state machine with fake io and clock."""
+    io, clock = FakeIo(), FakeClock()
+    return TaskFsm(io, FsmConfig(), clock), io, clock
+
+
+def finish(fsm, io, success=True, error=''):
+    """Report the result of the goal that was sent last."""
+    return fsm.step_result(io.goals[-1][1], success, error)
+
+
+def test_wake_turns_to_the_user_then_listens(setup):
+    """A wake word turns the base, then waits for the command."""
+    fsm, io, _ = setup
+    assert fsm.wake(True, 60.0) == (True, True, '')
+    assert io.goals == [('nav', 'nav_001', 'TURN', '', 60.0)]
+    assert fsm.state == 'TURNING_TO_USER'
+    finish(fsm, io)
+    assert fsm.state == 'LISTENING'
+    assert fsm.submit('TURN_OFF_LIGHT')[0]
+    assert io.states() == ['TURNING_TO_USER', 'LISTENING', 'NAVIGATING']
+
+
+def test_wake_without_a_useful_direction_listens_at_once(setup):
+    """No direction, or a user already in front, means no turn."""
+    fsm, io, _ = setup
+    assert fsm.wake(False) == (True, False, '')
+    assert fsm.state == 'LISTENING'
+    assert fsm.control('', 'LISTEN_END') == (True, 'IDLE', '')
+    assert fsm.wake(True, 4.0) == (True, False, '')
+    assert fsm.state == 'LISTENING'
+    assert io.goals == []
+
+
+def test_failed_turn_still_listens(setup):
+    """A turn that fails must not stop the robot hearing the command."""
+    fsm, io, _ = setup
+    fsm.wake(True, 90.0)
+    finish(fsm, io, success=False, error='TIMEOUT')
+    assert fsm.state == 'LISTENING'
+
+
+def test_listening_times_out_to_idle(setup):
+    """With no command, the robot goes back to waiting for a wake word."""
+    fsm, io, clock = setup
+    fsm.wake(False)
+    clock.now += fsm.config.listen_timeout_s + 1
+    fsm.tick()
+    assert fsm.state == 'IDLE'
+
+
+def test_wake_is_refused_while_moving(setup):
+    """A wake word does not interrupt a task that is under way."""
+    fsm, io, _ = setup
+    fsm.submit('TURN_OFF_LIGHT')
+    assert fsm.wake(True, 90.0) == (False, False, 'BUSY')
+    assert len(io.goals) == 1
+
+
+def test_cancel_during_the_turn_to_the_user(setup):
+    """Stop during the wake turn ends the interaction."""
+    fsm, io, _ = setup
+    fsm.wake(True, 90.0)
+    assert fsm.control('', 'CANCEL')[0]
+    assert io.cancels == 1
+    finish(fsm, io, success=False, error='CANCELED')
+    assert fsm.state == 'IDLE'
+
+
+def test_turn_off_light_flow(setup):
+    """Go to the switch, operate it, come home."""
+    fsm, io, _ = setup
+    fsm.submit('TURN_OFF_LIGHT')
+    assert io.goals[-1][2:4] == ('WAYPOINT', 'light_switch')
+    finish(fsm, io)
+    assert io.goals[-1] == (
+        'arm', 'arm_002', 'TURN_OFF_LIGHT', 'light_switch', ''
+    )
+    assert fsm.state == 'MANIPULATING'
+    finish(fsm, io)
+    assert io.goals[-1][2:4] == ('WAYPOINT', 'home')
+    assert fsm.state == 'RETURNING'
+    finish(fsm, io)
+    assert io.states() == [
+        'NAVIGATING', 'MANIPULATING', 'RETURNING', 'COMPLETED', 'IDLE',
+    ]
+
+
+def test_throw_trash_collects_from_the_user_first(setup):
+    """Drive to the user, present the tray, wait, then go to the bin."""
+    fsm, io, _ = setup
+    fsm.submit('THROW_TRASH')
+    assert io.goals[-1][2:4] == ('WAYPOINT', 'user_delivery')
+    finish(fsm, io)
+    assert io.goals[-1][2:5] == ('TURN', '', 180.0)
+    assert fsm.state == 'NAVIGATING'
+    finish(fsm, io)
+    assert fsm.state == 'WAIT_LOAD'
+    assert len(io.goals) == 2
+
+    # A wake word now must not turn the tray away from the user.
+    assert fsm.wake(True, 170.0) == (True, False, '')
+    assert fsm.state == 'WAIT_LOAD'
+    assert len(io.goals) == 2
+    assert fsm.control('', 'CONFIRM') == (True, 'NAVIGATING', '')
+    assert io.goals[-1][2:4] == ('WAYPOINT', 'rubbish_bin')
+    finish(fsm, io)
+    assert io.goals[-1][2:4] == ('DROP_TRASH', 'rubbish_bin')
+    finish(fsm, io)
+    assert io.goals[-1][2:4] == ('WAYPOINT', 'home')
+    finish(fsm, io)
+    assert fsm.state == 'IDLE'
+
+
+def test_fetch_presents_the_tray_and_waits_for_the_user(setup):
+    """A fetch task goes home only after the user says they took it."""
+    fsm, io, _ = setup
+    fsm.submit('FETCH_TABLE', object_name='pen', description='red')
+    assert io.goals[-1][3] == 'table'
+    finish(fsm, io)
+    assert io.goals[-1] == ('arm', 'arm_002', 'PICK_TO_TRAY', 'table', 'pen')
+    finish(fsm, io)
+    assert io.goals[-1][3] == 'user_delivery'
+    finish(fsm, io)
+    assert io.goals[-1][2:5] == ('TURN', '', 180.0)
+    finish(fsm, io)
+    assert fsm.state == 'WAIT_TAKE'
+
+    # The tray is not watched: only the user's word ends the wait.
+    io.set_state(tray='EMPTY', stable=10.0)
+    fsm.tick()
+    assert fsm.state == 'WAIT_TAKE'
+    assert fsm.control('', 'CONFIRM') == (True, 'RETURNING', '')
+    assert io.goals[-1][3] == 'home'
+    finish(fsm, io)
+    assert fsm.state == 'IDLE'
+
+
+def test_confirm_only_counts_during_a_hand_over(setup):
+    """CONFIRM outside WAIT_LOAD / WAIT_TAKE is refused."""
+    fsm, io, _ = setup
+    assert fsm.control('', 'CONFIRM') == (False, 'IDLE', 'NOT_WAITING')
+    fsm.submit('TURN_OFF_LIGHT')
+    assert fsm.control('', 'CONFIRM')[2] == 'NOT_WAITING'
+
+
+def test_hand_over_times_out(setup):
+    """The wait for the user is bounded."""
+    fsm, io, clock = setup
+    fsm.submit('THROW_TRASH')
+    finish(fsm, io)
+    finish(fsm, io)
+    clock.now += fsm.config.wait_user_timeout_s + 1
+    fsm.tick()
+    assert fsm.state == 'FAILED'
+    assert fsm.error == 'WAIT_LOAD_TIMEOUT'
+
+
+def test_busy_and_invalid_tasks_are_rejected(setup):
+    """Only one valid task runs at a time."""
+    fsm, io, _ = setup
+    assert fsm.submit('DANCE') == (False, '', 'INVALID_TASK')
+    assert fsm.submit('FETCH_BOX') == (False, '', 'INVALID_TASK')
+    assert fsm.submit('THROW_TRASH')[0]
+    assert fsm.submit('TURN_OFF_LIGHT') == (False, '', 'BUSY')
+
+
+def test_failure_stops_the_task_and_needs_a_reset(setup):
+    """A failed step is not followed by the next one."""
+    fsm, io, _ = setup
+    fsm.submit('TURN_OFF_LIGHT')
+    finish(fsm, io, success=False, error='ABORTED')
+    assert fsm.state == 'FAILED'
+    assert fsm.error == 'ABORTED'
+    assert len(io.goals) == 1
+    assert fsm.submit('THROW_TRASH') == (False, '', 'FAILED_NEEDS_RESET')
+    assert fsm.control('', 'RESET') == (True, 'IDLE', '')
+    assert fsm.submit('THROW_TRASH')[0]
+
+
+def test_late_and_repeated_results_are_ignored(setup):
+    """Only the running goal's result moves the task on."""
+    fsm, io, _ = setup
+    fsm.submit('TURN_OFF_LIGHT')
+    first = io.goals[-1][1]
+    assert fsm.step_result('nav_999', True) is False
+    assert fsm.step_result(first, True) is True
+    assert fsm.step_result(first, True) is False
+    assert len(io.goals) == 2
+
+
+def test_cancel_waits_for_the_stop_confirmation(setup):
+    """CANCELED is only reported once the goal has ended."""
+    fsm, io, _ = setup
+    fsm.submit('TURN_OFF_LIGHT')
+    assert fsm.control('', 'CANCEL') == (True, 'NAVIGATING', '')
+    assert io.cancels == 1
+    assert fsm.state == 'NAVIGATING'
+    finish(fsm, io, success=False, error='CANCELED')
+    assert io.states() == ['NAVIGATING', 'CANCELED', 'IDLE']
+    assert len(io.goals) == 1
+
+
+def test_cancel_without_confirmation_fails(setup):
+    """An executor that never confirms leaves the task FAILED."""
+    fsm, io, clock = setup
+    fsm.submit('TURN_OFF_LIGHT')
+    fsm.control('', 'CANCEL')
+    clock.now += fsm.config.cancel_timeout_s + 1
+    fsm.tick()
+    assert fsm.state == 'FAILED'
+    assert fsm.error == 'STOP_NOT_CONFIRMED'
+
+
+def test_cancel_while_waiting_for_the_user(setup):
+    """With nothing moving, cancel takes effect at once."""
+    fsm, io, _ = setup
+    fsm.submit('FETCH_BOX', object_name='pen')
+    for _ in range(4):
+        finish(fsm, io)
+    assert fsm.state == 'WAIT_TAKE'
+    assert fsm.control('task_001', 'CANCEL') == (True, 'IDLE', '')
+    assert io.cancels == 0
+
+
+def test_cancel_checks_the_task(setup):
+    """Cancel needs a running task and the right id."""
+    fsm, io, _ = setup
+    assert fsm.control('', 'CANCEL') == (False, 'IDLE', 'NO_ACTIVE_TASK')
+    fsm.submit('THROW_TRASH')
+    assert fsm.control('task_042', 'CANCEL')[2] == 'TASK_MISMATCH'
+    assert fsm.control('', 'DANCE')[2] == 'UNKNOWN_OPERATION'
+    assert fsm.control('', 'RESET')[2] == 'NOT_FAILED'
+
+
+def test_step_timeout_cancels_then_fails(setup):
+    """A step that overruns is cancelled and the task fails."""
+    fsm, io, clock = setup
+    fsm.submit('TURN_OFF_LIGHT')
+    clock.now += fsm.config.nav_timeout_s + fsm.config.result_margin_s + 1
+    fsm.tick()
+    assert io.cancels == 1
+    assert fsm.state == 'NAVIGATING'
+    finish(fsm, io, success=False, error='CANCELED')
+    assert fsm.state == 'FAILED'
+    assert fsm.error == 'TIMEOUT'
+
+
+def test_missing_server_fails_after_a_short_wait(setup):
+    """A step waits briefly for its action server, then gives up."""
+    fsm, io, clock = setup
+    io.nav_up = False
+    fsm.submit('TURN_OFF_LIGHT')
+    assert io.goals == []
+    assert fsm.state == 'NAVIGATING'
+    clock.now += 1.0
+    io.nav_up = True
+    fsm.tick()
+    assert len(io.goals) == 1
+
+    io.arm_up = False
+    finish(fsm, io)
+    assert len(io.goals) == 1
+    clock.now += fsm.config.precondition_timeout_s + 1
+    fsm.tick()
+    assert fsm.state == 'FAILED'
+    assert fsm.error == 'ARM_SERVER_UNAVAILABLE'
+
+
+def checked(io, clock):
+    """Return a state machine that checks /robot/state."""
+    return TaskFsm(io, FsmConfig(require_robot_state=True), clock)
+
+
+def test_base_does_not_move_with_the_arms_out():
+    """Interlock: the base waits for the arms to be stowed."""
+    io, clock = FakeIo(), FakeClock()
+    fsm = checked(io, clock)
+    io.set_state(arms_stowed=False)
+    fsm.submit('TURN_OFF_LIGHT')
+    assert io.goals == []
+    clock.now += fsm.config.precondition_timeout_s + 1
+    fsm.tick()
+    assert fsm.state == 'FAILED'
+    assert fsm.error == 'ARMS_NOT_STOWED'
+
+
+def test_arm_does_not_move_while_the_base_moves():
+    """Interlock: the arm waits for the base to stop."""
+    io, clock = FakeIo(), FakeClock()
+    fsm = checked(io, clock)
+    io.set_state()
+    fsm.submit('TURN_OFF_LIGHT')
+    io.set_state(base_stopped=False)
+    finish(fsm, io)
+    assert len(io.goals) == 1
+    io.set_state()
+    fsm.tick()
+    assert io.goals[-1][0] == 'arm'
+
+
+def test_unknown_state_blocks_motion():
+    """No observation, or an old one, is treated as unsafe."""
+    io, clock = FakeIo(), FakeClock()
+    fsm = checked(io, clock)
+    fsm.submit('TURN_OFF_LIGHT')
+    assert io.goals == []
+    io.set_state(age=3.0)
+    fsm.tick()
+    assert io.goals == []
+    clock.now += fsm.config.precondition_timeout_s + 1
+    fsm.tick()
+    assert fsm.error == 'ROBOT_STATE_STALE'
+
+
+def test_pick_is_verified_on_the_tray():
+    """The arm reporting success is not enough: the tray must be loaded."""
+    io, clock = FakeIo(), FakeClock()
+    fsm = checked(io, clock)
+    io.set_state(tray='EMPTY')
+    fsm.submit('FETCH_BOX', object_name='pen')
+    finish(fsm, io)
+    finish(fsm, io)
+    assert fsm.state == 'MANIPULATING'
+    assert len(io.goals) == 2
+    clock.now += fsm.config.precondition_timeout_s + 1
+    fsm.tick()
+    assert fsm.state == 'FAILED'
+    assert fsm.error == 'VERIFICATION_FAILED'
+
+
+def test_trash_needs_a_loaded_tray_and_an_empty_one_after():
+    """DROP_TRASH is checked before and after."""
+    io, clock = FakeIo(), FakeClock()
+    fsm = checked(io, clock)
+    io.set_state(tray='EMPTY')
+    fsm.submit('THROW_TRASH')
+    finish(fsm, io)
+    finish(fsm, io)
+    io.set_state(tray='LOADED')
+    fsm.control('', 'CONFIRM')
+    finish(fsm, io)
+    assert io.goals[-1][2] == 'DROP_TRASH'
+    finish(fsm, io)
+    assert fsm.state == 'MANIPULATING'   # tray still reads LOADED
+    io.set_state(tray='EMPTY')
+    fsm.tick()
+    assert fsm.state == 'RETURNING'
+
+
+def test_tray_emptying_on_the_way_is_a_failure():
+    """An item that vanishes in transit was dropped, not delivered."""
+    io, clock = FakeIo(), FakeClock()
+    fsm = checked(io, clock)
+    io.set_state(tray='EMPTY')
+    fsm.submit('FETCH_BOX', object_name='pen')
+    finish(fsm, io)
+    io.set_state(tray='LOADED')
+    finish(fsm, io)
+    assert io.goals[-1][3] == 'user_delivery'
+    io.set_state(tray='EMPTY')
+    fsm.tick()
+    assert io.cancels == 1
+    finish(fsm, io, success=False, error='CANCELED')
+    assert fsm.state == 'FAILED'
+    assert fsm.error == 'TRAY_EMPTIED_IN_TRANSIT'
+
+
+def paused_setup(*steps, start_at=''):
+    """Return a state machine with breakpoints after ``steps``."""
+    io, clock = FakeIo(), FakeClock()
+    config = FsmConfig(debug_pause_after=steps, debug_start_at=start_at)
+    return TaskFsm(io, config, clock), io, clock
+
+
+def test_breakpoint_pauses_after_a_step_until_continue():
+    """The task stops with nothing running, and CONTINUE carries on."""
+    fsm, io, _ = paused_setup('go_to_user')
+    fsm.submit('THROW_TRASH')
+    assert fsm.status()['step'] == 'go_to_user'
+    finish(fsm, io)
+    assert fsm.state == 'PAUSED'
+    assert fsm.status()['step'] == 'go_to_user'
+    assert len(io.goals) == 1
+    assert fsm.submit('TURN_OFF_LIGHT') == (False, '', 'BUSY')
+    assert fsm.wake(True, 90.0) == (False, False, 'BUSY')
+    assert fsm.control('', 'CONTINUE') == (True, 'NAVIGATING', '')
+    assert io.goals[-1][2] == 'TURN'
+    finish(fsm, io)
+    assert fsm.state == 'WAIT_LOAD'
+
+
+def test_pause_all_single_steps_and_skips_the_last_step():
+    """'all' pauses after every step except the final one."""
+    fsm, io, _ = paused_setup('all')
+    fsm.submit('TURN_OFF_LIGHT')
+    finish(fsm, io)
+    assert fsm.state == 'PAUSED'
+    fsm.control('', 'CONTINUE')
+    finish(fsm, io)
+    assert fsm.state == 'PAUSED'
+    fsm.control('', 'CONTINUE')
+    finish(fsm, io)
+    assert fsm.state == 'IDLE'
+
+
+def test_breakpoint_after_a_hand_over():
+    """A wait step that the user confirms can be a breakpoint too."""
+    fsm, io, _ = paused_setup('wait_load')
+    fsm.submit('THROW_TRASH')
+    finish(fsm, io)
+    finish(fsm, io)
+    assert fsm.control('', 'CONFIRM') == (True, 'PAUSED', '')
+    assert len(io.goals) == 2
+
+
+def test_breakpoints_in_the_interaction():
+    """The turn to the user and listening are steps like any other."""
+    fsm, io, _ = paused_setup('turn_to_user', 'listen')
+    fsm.wake(True, 60.0)
+    finish(fsm, io)
+    assert fsm.state == 'PAUSED'
+    assert fsm.status()['step'] == 'turn_to_user'
+    assert fsm.control('', 'CONTINUE') == (True, 'LISTENING', '')
+    assert fsm.submit('TURN_OFF_LIGHT')[0]
+    assert fsm.state == 'PAUSED'
+    assert fsm.status()['step'] == 'listen'
+    assert len(io.goals) == 1
+    fsm.control('', 'CONTINUE')
+    assert io.goals[-1][3] == 'light_switch'
+
+
+def test_cancel_from_a_breakpoint():
+    """CANCEL ends a paused task or a paused interaction."""
+    fsm, io, _ = paused_setup('all')
+    fsm.submit('TURN_OFF_LIGHT')
+    finish(fsm, io)
+    assert fsm.control('', 'CANCEL') == (True, 'IDLE', '')
+    assert io.states()[-2:] == ['CANCELED', 'IDLE']
+    fsm.wake(True, 60.0)
+    finish(fsm, io)
+    assert fsm.control('', 'CANCEL') == (True, 'IDLE', '')
+    assert fsm.control('', 'CONTINUE') == (False, 'IDLE', 'NOT_PAUSED')
+
+
+def test_start_at_skips_the_earlier_steps():
+    """A task can begin part way, with the skipped steps taken as done."""
+    fsm, io, _ = paused_setup(start_at='drop')
+    fsm.submit('THROW_TRASH')
+    assert io.goals == [('arm', 'arm_001', 'DROP_TRASH', 'rubbish_bin', '')]
+    assert fsm.task['tray_loaded'] is True
+    finish(fsm, io)
+    assert io.goals[-1][3] == 'home'
+
+
+def test_start_at_must_be_a_step_of_the_task():
+    """A start step from another task is refused, not ignored."""
+    fsm, io, _ = paused_setup(start_at='drop')
+    assert fsm.submit('TURN_OFF_LIGHT') == (False, '', 'UNKNOWN_START_STEP')

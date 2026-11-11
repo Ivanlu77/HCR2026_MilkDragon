@@ -10,6 +10,12 @@ twist_mux:
         topic: /cmd_vel_teleop
         timeout: 0.5
         priority: 100
+      turn:
+        # In-place turns from move_to_server (MoveTo TURN goals) when it
+        # runs alongside Nav2. Above Nav2, below the keyboard.
+        topic: /cmd_vel_turn
+        timeout: 0.5
+        priority: 50
       navigation:
         # collision_monitor output (see config/nav2.yaml).
         topic: /cmd_vel_nav_safe

@@ -63,3 +63,7 @@ htmlcov/
 .DS_Store
 Thumbs.db
 /HCR2026_MilkDragon/
+
+# Voice: downloaded models (voice/download_models.py) and saved recordings
+/voice/models/
+/voice/recordings/
