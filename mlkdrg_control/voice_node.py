@@ -79,6 +79,8 @@ class VoiceNode(Node):
         log_dir = Path(str(self.get_parameter('log_dir').value))
         log_dir.mkdir(parents=True, exist_ok=True)
         self.log_path = log_dir / f'{datetime.now():%Y%m%d_%H%M%S}.jsonl'
+        # One readable line per spoken command, kept across runs.
+        self.commands_path = log_dir / 'commands.log'
         self.turn_wait = float(self.get_parameter('turn_wait_s').value)
         self.interaction = 0
         self.ask = None
@@ -132,6 +134,19 @@ class VoiceNode(Node):
         }
         with self.log_path.open('a', encoding='utf-8') as log_file:
             log_file.write(json.dumps(record, default=str) + '\n')
+
+    def log_command(self, text, meaning, source, trace):
+        """Append what was heard and what it became to commands.log."""
+        parts = [f'{datetime.now():%Y-%m-%d %H:%M:%S}', f'state {self.state}',
+                 f'heard: "{text}"', f'understood: {meaning}']
+        by = f'by {source}'
+        if 'llm_seconds' in trace:
+            by += f' (LLM call {trace["llm_seconds"]} s)'
+        parts.append(by)
+        if 'llm_error' in trace:
+            parts.append(f'LLM failed: {trace["llm_error"]}')
+        with self.commands_path.open('a', encoding='utf-8') as log_file:
+            log_file.write(' | '.join(parts) + '\n')
 
     def report(self, text, warn=False):
         """
@@ -261,9 +276,10 @@ class VoiceNode(Node):
             self.report(f'Heard sound but no words{where}')
             return self._ask_or_end('unknown')
         waiting = self.state in WAIT_STATES
-        parsed = task_parser.parse(text, self.ask, waiting)
-        self.log('command', text=text, parsed=vars(parsed),
-                 user_after_turn_deg=after_deg)
+        trace = {}
+        parsed = task_parser.parse(text, self.ask, waiting, trace)
+        self.log('command', text=text, parsed=vars(parsed), llm=trace,
+                 state=self.state, user_after_turn_deg=after_deg)
         self.report(f'Heard: "{text}"{where}')
         if parsed.kind == 'task':
             meaning = f'task {parsed.task_type}'
@@ -277,8 +293,15 @@ class VoiceNode(Node):
             meaning = 'CONFIRM (hand-over done)'
         else:
             meaning = 'not a command'
+        if parsed.source == 'llm' and parsed.reply:
+            # The LLM's confirmation, or its question when it is unsure.
+            meaning += f'; reply: "{parsed.reply}"'
         self.report(f'Understood as: {meaning} [by {parsed.source}]',
                     warn=parsed.kind == 'unknown')
+        if 'llm_error' in trace:
+            self.report(f'LLM failed, keyword rules used: '
+                        f'{trace["llm_error"]}', warn=True)
+        self.log_command(text, meaning, parsed.source, trace)
         try:
             if parsed.kind == 'stop':
                 response = self.control('CANCEL')

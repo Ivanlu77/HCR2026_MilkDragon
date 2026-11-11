@@ -141,3 +141,23 @@ def test_asks_again_only_for_something_not_understood_while_listening():
     # The Task Manager has stopped listening, or is in a hand-over.
     for state in ('IDLE', 'WAIT_LOAD', 'WAIT_TAKE', 'NAVIGATING', ''):
         assert not task_parser.should_ask_again('unknown', state)
+
+
+def test_trace_records_the_llm_answer_and_its_failure():
+    trace = {}
+    answer = '{"understood": true, "task_type": "TURN_OFF_LIGHT"}'
+    task_parser.parse('turn off the light', lambda text: answer, trace=trace)
+    assert trace['llm_raw'] == answer
+    assert 'llm_seconds' in trace and 'llm_error' not in trace
+
+    def broken(text):
+        raise RuntimeError('no network')
+
+    trace = {}
+    parsed = task_parser.parse('turn off the light', broken, trace=trace)
+    assert parsed.source == 'rules'
+    assert trace['llm_error'] == 'no network'
+
+    trace = {}
+    task_parser.parse('stop', broken, trace=trace)
+    assert trace == {}

@@ -15,6 +15,7 @@ from dataclasses import dataclass
 import json
 import os
 import re
+import time
 
 TASK_TYPES = ('FETCH_BOX', 'FETCH_TABLE', 'TURN_OFF_LIGHT', 'THROW_TRASH')
 STOP_WORDS = re.compile(
@@ -142,7 +143,7 @@ def should_ask_again(kind, state):
     return kind == 'unknown' and state == 'LISTENING'
 
 
-def parse(text, ask=None, waiting=False):
+def parse(text, ask=None, waiting=False, trace=None):
     """
     Return what a transcribed command asks for.
 
@@ -152,7 +153,14 @@ def parse(text, ask=None, waiting=False):
     ``waiting`` is true while the robot waits for the user to load or
     empty its tray. Then the only things to understand are "stop" and a
     confirmation, and neither needs the LLM.
+
+    ``trace``, if given, is a dict that receives what happened with the
+    LLM: ``llm_raw`` (its answer as sent), ``llm_seconds`` and, when the
+    call or its answer was no good, ``llm_error``. It stays empty when
+    the LLM was not asked.
     """
+    if trace is None:
+        trace = {}
     if STOP_WORDS.search(text):
         return Parsed('stop', reply='Stopping.')
     if waiting:
@@ -160,9 +168,15 @@ def parse(text, ask=None, waiting=False):
             return Parsed('confirm', reply='Okay.')
         return Parsed('unknown', reply='Say "done" when you are ready.')
     if ask is not None:
+        started = time.monotonic()
         try:
-            return from_llm_json(ask(text))
+            trace['llm_raw'] = ask(text)
+            trace['llm_seconds'] = round(time.monotonic() - started, 2)
+            return from_llm_json(trace['llm_raw'])
         except Exception as problem:  # noqa: B902
+            trace.setdefault(
+                'llm_seconds', round(time.monotonic() - started, 2))
+            trace['llm_error'] = str(problem)
             print(f'  LLM unavailable ({problem}); using keyword rules')
     return parse_rules(text)
 
