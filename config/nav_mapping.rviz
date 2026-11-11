@@ -81,7 +81,7 @@ Visualization Manager:
       Value: false
     - Class: rviz_default_plugins/Map
       Name: Global costmap
-      Enabled: false
+      Enabled: true
       Topic:
         Value: /global_costmap/costmap
         Depth: 1

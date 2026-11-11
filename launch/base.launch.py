@@ -50,7 +50,7 @@ def generate_launch_description():
         try:
             pid = int(keyboard_pid_file.read_text())
             command = Path(f'/proc/{pid}/cmdline').read_bytes()
-            if b'teleop_twist_keyboard' in command:
+            if b'keyboard_teleop' in command:
                 os.kill(pid, signal.SIGINT)
         except (FileNotFoundError, PermissionError, ProcessLookupError,
                 ValueError):
@@ -108,6 +108,11 @@ def generate_launch_description():
                 LaunchConfiguration('control_rate_hz'), value_type=float
             ),
             'odom_source': LaunchConfiguration('odom_source'),
+            # Wheel speed error as a fraction of speed (plus a floor at
+            # rest). Far above the mouse's 2 %, so the EKF takes
+            # translation from the mouse and uses the wheels only while
+            # the mouse is silent. See config/ekf.yaml.
+            'odom_linear_stddev': 0.5,
             'odom_topic': '/wheel/odom',
             # The EKF owns odom -> base_link; without it the drive does.
             'publish_odom_tf': ParameterValue(
@@ -156,8 +161,9 @@ def generate_launch_description():
     )
 
     keyboard = Node(
-        package='teleop_twist_keyboard',
-        executable='teleop_twist_keyboard',
+        # W/S, A/D and Q/E, as the debug console's keyboard drive.
+        package='mlkdrg_control',
+        executable='keyboard_teleop',
         condition=IfCondition(LaunchConfiguration('teleop')),
         prefix=(
             f'gnome-terminal --wait -- {terminal_helper} '

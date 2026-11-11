@@ -8,6 +8,9 @@
 #   * Wheel and mouse odometry contribute vx and vy (velocities, not pose).
 #     Fusing velocity rather than absolute pose keeps a single integrator
 #     inside the filter and avoids fighting over an accumulated drift.
+#     Translation is the mouse's: the wheels report a variance hundreds
+#     of times larger (odom_linear_stddev in base.launch.py), so they
+#     only count while the mouse is silent.
 #   * The IMU contributes vyaw only. Madgwick runs without a magnetometer,
 #     so its absolute yaw has an arbitrary origin and would be a bogus
 #     global heading reference; its gyro rate, however, is far better than
@@ -54,6 +57,10 @@ ekf_filter_node:
     # Optical floor mouse: body vx, vy only. It is immune to wheel slip
     # and reports a much smaller covariance, so it dominates translation;
     # if it loses the floor it stops publishing and odom0 takes over.
+    # No twist rejection threshold here, on purpose: when the mouse and
+    # the wheels disagree widely the robot is being pushed by hand or the
+    # wheels are slipping, and the mouse is the one that is right. With a
+    # threshold the filter threw the mouse away in exactly those cases.
     odom1: /mouse/odom
     odom1_config: [false, false, false,
                    false, false, false,
@@ -64,7 +71,6 @@ ekf_filter_node:
     odom1_nodelay: true
     odom1_differential: false
     odom1_relative: false
-    odom1_twist_rejection_threshold: 3.0
 
     imu0: /oak/imu/data_filtered
     imu0_config: [false, false, false,
