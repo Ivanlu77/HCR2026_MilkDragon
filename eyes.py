@@ -5,6 +5,7 @@ onto that sphere, gives the eye's optical axis. Subpixel iris centres come from 
 from MediaPipe's own iris landmark. The optical axis sits ~5 degrees off the line of sight and the eyeball centre
 varies between people, so absolute accuracy needs the one-point calibration (look at the lens).
 """
+from collections import deque
 from dataclasses import dataclass, field
 
 import cv2
@@ -67,11 +68,19 @@ class EyeModel:
     def raw_angles(self, pose, name, iris_px):
         return head_angles(pose.R.T @ self.optical_axis(pose, name, iris_px))
 
-    def gaze(self, pose, irises):
+    def gaze(self, pose, irises, eye_pitch=None):
         """irises: {eye name: iris centre px}. Both eyes' calibrated directions are averaged."""
+        return self.gaze_from_angles(pose, {name: self.raw_angles(pose, name, px) for name, px in irises.items()}, eye_pitch)
+
+    def gaze_from_angles(self, pose, raw, eye_pitch=None):
+        """raw: {eye name: uncalibrated (yaw, pitch) relative to the head}. eye_pitch, when given, replaces every
+        eye's vertical angle: seen from below, the iris's height between the lids says little about where the eye
+        points (it reads about the same for every target), so the head's pitch is the better guess."""
         dirs, origins, eyes = [], [], {}
-        for name, px in irises.items():
-            yaw, pitch = self.raw_angles(pose, name, px) - self.offsets[name]
+        for name, angles in raw.items():
+            yaw, pitch = np.asarray(angles, float) - self.offsets[name]
+            if eye_pitch is not None:
+                pitch = eye_pitch
             eyes[name] = (float(yaw), float(pitch))
             dirs.append(pose.R @ from_head_angles(yaw, pitch))
             origins.append(self.eyeball_center(pose, name))
@@ -80,13 +89,14 @@ class EyeModel:
         d = np.mean(dirs, axis=0)
         return Gaze(np.mean(origins, axis=0), d / np.linalg.norm(d), eyes)
 
+    def lens_angles(self, pose, name):
+        """True (yaw, pitch) relative to the head of an eye looking straight into the lens."""
+        E = self.eyeball_center(pose, name)
+        return head_angles(pose.R.T @ (-E / np.linalg.norm(E)))
+
     def calibration_error(self, pose, irises):
         """Per eye, measured minus true (yaw, pitch) while the person looks straight into the lens."""
-        out = {}
-        for name, px in irises.items():
-            E = self.eyeball_center(pose, name)
-            out[name] = self.raw_angles(pose, name, px) - head_angles(pose.R.T @ (-E / np.linalg.norm(E)))
-        return out
+        return {name: self.raw_angles(pose, name, px) - self.lens_angles(pose, name) for name, px in irises.items()}
 
     def calibrate(self, samples):
         """samples: list of calibration_error() results; the median per eye becomes that eye's offset."""
@@ -94,6 +104,58 @@ class EyeModel:
             got = [s[name] for s in samples if name in s]
             if got:
                 self.offsets[name] = np.median(got, axis=0)
+
+
+class IrisFusion:
+    """Per eye, one steady angle stream from two readings of the iris: the full-resolution refinement (precise, but
+    found in only some frames) and MediaPipe's landmark (every frame, but read several degrees off from it).
+    Switching between them frame by frame made the gaze jump, so the difference is tracked while both are there and
+    a frame without a refined iris uses the landmark corrected by it. A median over the last few frames then drops
+    single-frame misreads."""
+
+    def __init__(self, median_frames=5, bias_alpha=0.1):
+        self.alpha = bias_alpha
+        self.bias = {name: None for name in EYES}  # refined minus landmark raw angles
+        self.recent = {name: deque(maxlen=median_frames) for name in EYES}
+
+    def update(self, name, landmark, refined=None):
+        """Raw (yaw, pitch) from the landmark and, when found, from the refined iris. Returns this frame's fused
+        reading (before the median)."""
+        landmark = np.asarray(landmark, float)
+        if refined is not None:
+            fused = np.asarray(refined, float)
+            diff = fused - landmark
+            self.bias[name] = diff if self.bias[name] is None else (1 - self.alpha) * self.bias[name] + self.alpha * diff
+        else:
+            fused = landmark if self.bias[name] is None else landmark + self.bias[name]
+        self.recent[name].append(fused)
+        return fused
+
+    def filtered(self):
+        return {name: np.median(r, axis=0) for name, r in self.recent.items() if r}
+
+    def reset(self):
+        """Face lost: the next frames may be someone else, so start the median afresh (the bias is kept)."""
+        for r in self.recent.values():
+            r.clear()
+
+
+class GazeSmoother:
+    """Exponential smoothing of a Gaze ray: alpha near 1 follows quickly, near 0 is steadier but lags."""
+
+    def __init__(self, alpha=0.35):
+        self.alpha, self.state = alpha, None
+
+    def __call__(self, gaze):
+        if gaze is None or self.state is None:
+            self.state = gaze
+            return gaze
+        a = self.alpha
+        d = (1 - a) * self.state.direction + a * gaze.direction
+        gaze.origin = (1 - a) * self.state.origin + a * gaze.origin
+        gaze.direction = d / np.linalg.norm(d)
+        self.state = gaze
+        return gaze
 
 
 def refine_iris(gray, guess, radius, contour, search=0.5, min_contrast=4.0):

@@ -4,7 +4,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from eyes import EYE_RADIUS, EyeModel, from_head_angles, refine_iris
+from eyes import EYE_RADIUS, EyeModel, IrisFusion, from_head_angles, refine_iris
 from head_pose import HeadPose
 
 MODEL = Path(__file__).parent / "models" / "canonical_face_model.obj"
@@ -70,6 +70,24 @@ def test_optical_axis_and_calibration():
     gaze = model.gaze(pose, irises)
     to_lens = -gaze.origin / np.linalg.norm(gaze.origin)
     assert np.degrees(np.arccos(np.clip(gaze.direction @ to_lens, -1, 1))) < 0.1
+
+
+def test_iris_fusion_has_no_jumps_when_refinement_drops_out():
+    """The landmark reads 6 deg off the refined iris. Refinement found in only some frames must not make the
+    fused yaw jump by those 6 degrees, and a single wild landmark frame is removed by the median."""
+    fusion = IrisFusion(median_frames=5)
+    rng = np.random.default_rng(0)
+    out = []
+    for i in range(200):
+        true = 10.0
+        landmark = (true + 6.0 + rng.normal(0, 0.5), 2.0)
+        if i == 120:
+            landmark = (true + 40.0, 2.0)  # a misread
+        refined = (true + rng.normal(0, 0.3), 2.0) if rng.random() < 0.4 else None
+        fusion.update("left", landmark, refined)
+        out.append(fusion.filtered()["left"][0])
+    out = np.array(out[30:])  # after the correction has settled
+    assert np.abs(out - 10.0).max() < 1.5, np.abs(out - 10.0).max()
 
 
 if __name__ == "__main__":
