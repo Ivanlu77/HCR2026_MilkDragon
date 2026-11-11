@@ -73,6 +73,13 @@ python scan_servos_win.py COM4 20     # read-only scan: ids, position, volts, te
 python live_leader.py COM4 12         # stream joint positions for 12s while you move it
 ```
 
+## Base odometry + teleop — from a Windows PC
+
+See `odometry/` — keyboard driving of the omni base with a live map in metres, using an
+optical mouse under the chassis for translation and a phone (Android app included) as a
+compass for absolute heading, plus a tape-measure calibration routine and one-key return
+to home.
+
 ## Web control app
 
 See `webctl/` — a FastAPI server plus browser UI with logins and roles, a

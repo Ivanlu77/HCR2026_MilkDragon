@@ -11,3 +11,13 @@ webctl/.secret
 # voice: downloaded models (voice/download_models.py) and saved command recordings
 voice/models/
 voice/recordings/
+
+# odometry: run logs and Android build outputs (build.py recreates the debug keystore)
+odometry/logs/
+odometry/phone_imu_app/build/
+*.apk
+*.apk.idsig
+*.keystore
+
+# task_manager: run logs
+task_manager/logs/
