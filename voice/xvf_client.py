@@ -74,10 +74,11 @@ class DirectionHistory:
                 self.samples.clear()
             self.listening = listening
 
-    def estimate(self, now):
-        """Circular mean of the readings in the window, or None if there are none."""
+    def estimate(self, now, window=None):
+        """Circular mean of the readings in the last window seconds (default: the wake window), or None."""
+        window = self.window if window is None else window
         with self.lock:
-            angles = [angle for t, angle in self.samples if now - t <= self.window]
+            angles = [angle for t, angle in self.samples if now - t <= window]
         if not angles:
             return None
         s = sum(math.sin(a) for a in angles) / len(angles)

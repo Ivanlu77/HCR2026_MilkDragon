@@ -78,8 +78,8 @@ def level_bar(block, speaking, elapsed):
     print(f"\r  {elapsed:4.1f}s [{'#' * n:<30}] {state}", end="", flush=True)
 
 
-def main():
-    parser = argparse.ArgumentParser()
+def build_parser():
+    parser = argparse.ArgumentParser(add_help=False)
     parser.add_argument("--mic", help="input device index or name substring (default: reSpeaker, else system default)")
     parser.add_argument("--speaker", help="output device index or name substring, or 'default' "
                                           "(default: reSpeaker output, else system default)")
@@ -94,7 +94,19 @@ def main():
                         help="-1 if the mounted mic array's angle runs clockwise")
     parser.add_argument("--min-doa-confidence", type=float, default=0.5, help="below this the robot doesn't turn")
     parser.add_argument("--turn-speed", type=float, default=60.0, help="deg/s of the simulated turn")
+    return parser
+
+
+def main():
+    parser = argparse.ArgumentParser(parents=[build_parser()])
     args = parser.parse_args()
+    run(args, SimulatedTurn(args.turn_speed))
+
+
+def run(args, turner, on_event=None):
+    """The voice loop. turner.turn(yaw_rad) turns the robot. on_event(name, **data) is told what happens:
+    wake, listening, command, no_command."""
+    on_event = on_event or (lambda name, **data: None)
     command_parser.provider = args.llm
     use_xvf = args.audio_source == "xvf"
 
@@ -137,7 +149,6 @@ def main():
         blocks.put(indata[:, 0].copy())
 
     directions = DirectionHistory(sign=args.doa_sign) if use_xvf else None
-    turner = SimulatedTurn(args.turn_speed)  # replace with the real base controller when it's connected
     if use_xvf:
         audio = XvfClient(args.xvf_url, blocks, BLOCK_SIZE, directions)
     else:
@@ -153,7 +164,9 @@ def main():
                 block = blocks.get()
                 now = time.monotonic()
                 if directions:
-                    directions.set_listening(mode == "wake")  # don't turn towards our own voice
+                    # Only the user's speech counts: not our own voice or a turn in progress. Readings during the
+                    # command are kept too: the robot has stopped by then, so they show where the user is now.
+                    directions.set_listening(response is None and mode in ("wake", "command"))
                 # Ignore the mic during the answer, the turn and the beep so none of them can trigger the wake word
                 # or end up in the command. The beep tells the user the robot has finished and is listening.
                 if response is not None:
@@ -170,6 +183,7 @@ def main():
                         command_start = now
                         heard_speech = False
                         print("Speak your command now...")
+                        on_event("listening")
 
                 if mode == "wake":
                     scores = wake_model.predict(block)
@@ -178,10 +192,12 @@ def main():
                         print(f"\nWake word: {name} (score {score:.3f})")
                         direction = directions.estimate(now) if directions else None
                         frame_id = directions.frame_id if directions else ""
-                        print(f"  wake event: {json.dumps(build_wake_event(name, direction, frame_id))}")
+                        event = build_wake_event(name, direction, frame_id)
+                        print(f"  wake event: {json.dumps(event)}")
                         turn_to = direction.yaw_rad if direction and direction.confidence >= args.min_doa_confidence else None
                         if use_xvf and turn_to is None:
                             print("  [turn] skipped: no reliable direction")
+                        on_event("wake", event=event, turn_to=turn_to)
                         sd.play(sounds[name], rate, device=speaker)
                         # sd.play can take ~0.5 s to open the device, so time the answer from when it returns.
                         ack_end = time.monotonic() + len(sounds[name]) / rate + MUTE_TAIL
@@ -202,6 +218,7 @@ def main():
                     vad.flush()  # out of time: take whatever was said so far
                     if vad.empty():
                         print("\nNo command heard, going back to sleep.")
+                        on_event("no_command")
                         mode = "wake"
                         wake_model.reset()
                         continue
@@ -214,8 +231,11 @@ def main():
                 if not args.no_save:
                     print(f"  saved {save_recording(command).relative_to(VOICE_DIR.parent)}")
                 print(f'  >>> "{text}"' if text else "  >>> (nothing recognised)")
-                if text and not args.no_llm:
-                    command_parser.handle(text)
+                # Where the user was while giving the command: about 0 if the turn faced them.
+                spoken = len(command) / SAMPLE_RATE + END_SILENCE
+                user_direction = directions.estimate(now, window=spoken) if directions else None
+                plan = command_parser.handle(text) if text and not args.no_llm else None
+                on_event("command", text=text, plan=plan, user_direction=user_direction)
 
                 mode = "wake"
                 wake_model.reset()
