@@ -4,6 +4,25 @@ A local web application for monitoring the reSpeaker XVF3800 USB audio stream, a
 
 The application uses the existing device firmware and USB audio routing. Its web UI does not expose device-setting or routing writes. Device control telemetry is read through the official XVF3800 USB control protocol. The source includes the PyUSB dependency and its BSD-3-Clause license under `vendor/`.
 
+## On the robot
+
+`voice_node` does not run `server.py`. It starts the same server (capture,
+denoiser, tracker and this HTTP API on `127.0.0.1:8765`) inside its own
+process through `mlkdrg_control/xvf_service.py`, with three differences:
+
+- The direction is read over USB in-process, so no `sudo` helper is needed
+  once `config/99-mlkdrg-respeaker.rules` is installed.
+- It is read about 30 times a second, and the speech flag is cleared while
+  the microphone measures almost no sound energy.
+- The robot-front offset comes from the clap calibration
+  (`ros2 run mlkdrg_control direction_calibrate`, saved in
+  `~/.ros/mlkdrg_direction_calibration.json`) and overrides `orientation.json`.
+
+See [voice/README.md](../voice/README.md). The rest of this page describes
+the server run by itself (`python3 server.py`), which is how to see the web
+page and test the microphone without ROS. Do not run it at the same time as
+`voice_node`: only one process can own the microphone.
+
 ## Features
 
 - Detects the XVF3800 ALSA capture device by its USB audio name.
