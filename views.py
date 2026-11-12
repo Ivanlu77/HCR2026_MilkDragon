@@ -65,46 +65,65 @@ def camera_view(bgr, faces, poses, K, dist, mirror, gaze=None):
     return img
 
 
-def wall_view(poses, hits, trails, mirror, gaze_hit=None, gaze_trail=(), half_width=1.0):
-    """The vertical plane through the camera, seen by the person facing it. A ring marks where each head points
-    and, for the first face, a white dot where the eyes look."""
+def angle_view(fld, target, eye=None, rays=None, trail=(), top=25, s=2.3):
+    """What the person sees, as angles from their eyes: across is the horizontal direction (0 = toward the camera,
+    the person's left on the left), up and down is the elevation (0 = level). Each table is the patch of directions
+    it covers, so a ray inside a patch is a look at that table. Unlike a landing point on a plane, angles stay
+    bounded and keep the scale of the noise the same everywhere. eye: field-frame point (m), else the nominal spot.
+    rays: {"gaze"/"head": field-frame direction}; trail: recent rays used to decide."""
     w, h = PANEL_W, PANEL_H
     img = np.full((h, w, 3), BG, np.uint8)
-    s, cx, cy = w / (2 * half_width), w // 2, h // 2
+    eye = np.array([*fld.person_pos, fld.eye_height]) if eye is None else np.asarray(eye, float)
+    to_cam = fld.camera_pos[:2] - eye[:2]
+    ref = np.arctan2(to_cam[1], to_cam[0])
 
-    def to_px(p):
-        x = -p[0] if mirror else p[0]
-        return cx + x * s, cy + p[1] * s
+    def angles(v):
+        """Field-frame directions (n, 3) -> (yaw from the camera, positive = person's left; elevation), deg."""
+        v = np.atleast_2d(v)
+        yaw = (np.degrees(np.arctan2(v[:, 1], v[:, 0]) - ref) + 180) % 360 - 180
+        return np.c_[yaw, np.degrees(np.arctan2(v[:, 2], np.hypot(v[:, 0], v[:, 1])))]
 
-    for cm in range(-100, 101, 20):
-        x = int(cx + cm / 100 * s)
+    def to_px(a):
+        return np.c_[w / 2 - a[:, 0] * s, 10 + (top - a[:, 1]) * s]
+
+    for deg in range(-90, 91, 30):
+        x = int(w / 2 - deg * s)
         cv2.line(img, (x, 0), (x, h), GRID, 1)
-        if cm and cm % 40 == 0:
-            _text(img, f"{cm}", (x + 3, h - 6))
-    for cm in range(-60, 61, 20):
-        y = int(cy + cm / 100 * s)
-        cv2.line(img, (0, y), (w, y), GRID, 1)
-    cv2.rectangle(img, (cx - 9, cy - 5), (cx + 9, cy + 5), (220, 220, 220), 1)
-    _text(img, "camera", (cx + 12, cy + 4))
-    _text(img, "cm", (w - 24, h - 6))
+        _text(img, f"{deg:+d}" if deg else "0", (x + 3, h - 6))
+    for deg in range(0, -91, -30):
+        y = int(10 + (top - deg) * s)
+        cv2.line(img, (0, y), (w, y), GRID if deg else (90, 90, 90), 1)
+        _text(img, f"{deg}", (3, y - 3))
+    _text(img, "<- person's left", (8, 22))
+    _text(img, "right ->", (w - 64, 22))
 
-    for i, (pose, hit, trail) in enumerate(zip(poses, hits, trails)):
-        color = FACE_COLORS[i % 3]
-        if len(trail) > 1:
-            pts = np.array([_clip(to_px(p), w, h)[0] for p in trail], np.int32)
-            cv2.polylines(img, [pts], False, tuple(c // 2 for c in color), 1, cv2.LINE_AA)
-        if hit is not None:
-            pt, _ = _clip(to_px(hit), w, h)
-            cv2.circle(img, pt, 10, color, 2, cv2.LINE_AA)
-        elif pose is not None:
-            _text(img, "head not facing this plane", (10, 20 + 18 * i), color)
+    current = target.get("table") if target else None
+    for box in (*fld.tables, fld.robot):
+        hull = cv2.convexHull(to_px(angles(box.samples - eye)).astype(np.float32)).astype(np.int32)
+        if box is fld.robot:
+            cv2.polylines(img, [hull], True, (160, 160, 160), 1, cv2.LINE_AA)
+            label_color = MUTED
+        else:
+            color = TABLE_ACTIVE if box.id == current else TABLE_COLOR
+            cv2.fillPoly(img, [hull], tuple(c // 3 for c in color))
+            cv2.polylines(img, [hull], True, color, 2 if box.id == current else 1, cv2.LINE_AA)
+            label_color = (230, 230, 230) if box.id == current else MUTED
+        c = hull.reshape(-1, 2).mean(0)
+        _text(img, box.id, (int(c[0]) - 4 * len(box.id), int(c[1]) + 4), label_color)
+    cam = to_px(angles(fld.camera_pos - eye))[0]
+    cv2.rectangle(img, (int(cam[0]) - 6, int(cam[1]) - 4), (int(cam[0]) + 6, int(cam[1]) + 4), (220, 220, 220), 1)
 
-    if len(gaze_trail) > 1:
-        pts = np.array([_clip(to_px(p), w, h)[0] for p in gaze_trail], np.int32)
+    if len(trail) > 1:
+        pts = np.array([_clip(p, w, h)[0] for p in to_px(angles(np.array(trail)))], np.int32)
         cv2.polylines(img, [pts], False, (140, 140, 140), 1, cv2.LINE_AA)
-    if gaze_hit is not None:
-        pt, outside = _clip(to_px(gaze_hit), w, h)
-        cv2.circle(img, pt, 6, GAZE, 2 if outside else -1, cv2.LINE_AA)
+    rays = rays or {}
+    used = target.get("source") if target else None
+    if "head" in rays:
+        pt, _ = _clip(to_px(angles(rays["head"]))[0], w, h)
+        cv2.circle(img, pt, 10, FACE_COLORS[0], 3 if used == "head" else 1, cv2.LINE_AA)
+    if "gaze" in rays:
+        pt, outside = _clip(to_px(angles(rays["gaze"]))[0], w, h)
+        cv2.circle(img, pt, 6, GAZE, -1 if used == "gaze" and not outside else 1, cv2.LINE_AA)
     return img
 
 
@@ -181,3 +200,61 @@ def eyes_view(gray, overlay, mirror):
         _text(panel, text, (int(ox + x * scale) - 4, max(12, int(oy + y * scale) - 8)), (220, 220, 220), 0.5)
     _text(panel, f"full-res crop {w}x{h}", (8, EYES_H - 8))
     return panel
+
+
+FIELD_H = 380
+TABLE_COLOR, TABLE_ACTIVE = (90, 90, 90), (60, 200, 255)
+
+
+def field_view(fld, target, person=None, ray=None):
+    """The test field from above, 12 o'clock at the top: tables (the one being looked at highlighted), the robot
+    and its camera, the person and the ray used to decide. person/ray are field-frame (m)."""
+    w, h = PANEL_W, FIELD_H
+    img = np.full((h, w, 3), BG, np.uint8)
+    pts = np.array([p for t in fld.tables for p in (t.lo[:2], t.hi[:2])] + [-fld.area / 2, fld.area / 2])
+    lo, hi = pts.min(0) - 0.08, pts.max(0) + 0.08
+    s = min((w - 10) / (hi[0] - lo[0]), (h - 10) / (hi[1] - lo[1]))
+    ox, oy = (w - s * (hi[0] - lo[0])) / 2, (h - s * (hi[1] - lo[1])) / 2
+
+    def px(p):
+        return int(round(ox + (p[0] - lo[0]) * s)), int(round(oy + (hi[1] - p[1]) * s))
+
+    a = fld.area / 2
+    cv2.rectangle(img, px((-a[0], a[1])), px((a[0], -a[1])), GRID, 1)
+    current = target.get("table") if target else None
+    for t in fld.tables:
+        active = t.id == current
+        color = TABLE_ACTIVE if active else TABLE_COLOR
+        p0, p1 = px((t.lo[0], t.hi[1])), px((t.hi[0], t.lo[1]))
+        cv2.rectangle(img, p0, p1, tuple(c // 3 for c in color), -1)
+        cv2.rectangle(img, p0, p1, color, 2 if active else 1)
+        c = px(t.center)
+        _text(img, t.id, (c[0] - 4 * len(t.id), c[1] + 4), (230, 230, 230) if active else MUTED, 0.45)
+    r0, r1 = fld.robot_center - fld.robot_size / 2, fld.robot_center + fld.robot_size / 2
+    cv2.rectangle(img, px((r0[0], r1[1])), px((r1[0], r0[1])), (160, 160, 160), 1)
+    _text(img, "robot", (px(fld.robot_center)[0] - 18, px(fld.robot_center)[1] + 4))
+    cam = px(fld.camera_pos)
+    look = fld.R[:, 2][:2]
+    if np.linalg.norm(look) > 1e-6:
+        look = look / np.linalg.norm(look)
+        cv2.arrowedLine(img, cam, px(fld.camera_pos[:2] + 0.15 * look), (220, 220, 220), 1, cv2.LINE_AA, tipLength=0.3)
+    cv2.circle(img, cam, 4, (220, 220, 220), -1, cv2.LINE_AA)
+
+    nominal = px(fld.person_pos)
+    cv2.circle(img, nominal, int(0.18 * s), GRID, 1, cv2.LINE_AA)
+    if person is not None:
+        p = px(person)
+        cv2.circle(img, p, int(0.09 * s), FACE_COLORS[0], 2, cv2.LINE_AA)
+        if ray is not None and np.linalg.norm(ray[:2]) > 1e-6:
+            d = ray[:2] / np.linalg.norm(ray[:2])
+            cv2.arrowedLine(img, p, px(person[:2] + 1.6 * d), GAZE, 2, cv2.LINE_AA, tipLength=0.04)
+    status = "looking at: " + (current or ("robot" if target and target.get("robot") else "-"))
+    if target and target.get("via_robot"):
+        status += " (past the robot)"
+    if target and target.get("source") == "lost":
+        status += f"  (face lost {target.get('lost_s', 0)} s)"
+    elif target and target.get("source"):
+        status += f"  ({target['source']})"
+    _text(img, status, (8, 16), (230, 230, 230), 0.5)
+    _text(img, "12 o'clock up", (8, h - 8))
+    return img
