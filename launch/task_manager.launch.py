@@ -22,6 +22,10 @@ Options:
     on /task/control. ``"['all']"`` pauses after every step.
 ``start_at:=pick``
     Start tasks at this step, skipping the earlier ones.
+``wait_for_start:=false``
+    Let any wake word start the interaction. By default (with the
+    console) a wake word is only taken after Start is pressed there.
+
 ``console:=false``
     Do not start the browser debug console (http://127.0.0.1:8090).
     ``console_host:=0.0.0.0`` opens it to other machines on the network.
@@ -105,6 +109,7 @@ def generate_launch_description():
         output='screen',
         parameters=[{
             'require_robot_state': flag('require_robot_state'),
+            'wake_needs_start': flag('wait_for_start'),
             'realign_min_deg': ParameterValue(
                 LaunchConfiguration('realign_min_deg'), value_type=float
             ),
@@ -183,6 +188,12 @@ def generate_launch_description():
         DeclareLaunchArgument('pause_after', default_value="['']"),
         DeclareLaunchArgument('start_at', default_value=''),
         DeclareLaunchArgument('console', default_value='true'),
+        # true: a wake word starts nothing until Start is pressed in the
+        # console. Follows ``console``: without the page nobody could
+        # press Start.
+        DeclareLaunchArgument(
+            'wait_for_start', default_value=LaunchConfiguration('console')
+        ),
         DeclareLaunchArgument('console_host', default_value='127.0.0.1'),
         DeclareLaunchArgument('console_port', default_value='8090'),
         DeclareLaunchArgument('require_robot_state', default_value='false'),

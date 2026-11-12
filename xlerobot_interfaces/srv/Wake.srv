@@ -3,7 +3,7 @@
 bool has_direction     # false: the direction of the voice is unknown or unreliable
 float32 yaw_degrees    # where the voice came from, relative to the robot front, counter-clockwise positive
 ---
-bool accepted          # false while the robot is moving (BUSY) or FAILED; "stop" may still be sent
+bool accepted          # false while the robot is moving (BUSY), FAILED, or not started (NOT_STARTED); "stop" may still be sent
 bool turning           # true: wait for /task/status LISTENING before recording the command
 string state           # the Task Manager's state after this call
 string error

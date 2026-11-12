@@ -161,3 +161,34 @@ def test_trace_records_the_llm_answer_and_its_failure():
     trace = {}
     task_parser.parse('stop', broken, trace=trace)
     assert trace == {}
+
+
+# ---- a task chosen by hand -------------------------------------------
+
+def test_preset_is_the_task_whatever_was_said():
+    """Neither the words nor the LLM are asked."""
+    asked = []
+    preset = task_parser.preset_task('THROW_TRASH')
+    for text in ('turn off the light', ''):
+        parsed = task_parser.parse(text, asked.append, preset=preset)
+        assert (parsed.kind, parsed.task_type, parsed.source) == (
+            'task', 'THROW_TRASH', 'manual')
+    assert asked == []
+
+
+def test_preset_still_obeys_stop_and_the_hand_over():
+    preset = task_parser.preset_task('THROW_TRASH')
+    assert task_parser.parse('stop now', preset=preset).kind == 'stop'
+    parsed = task_parser.parse('done', waiting=True, preset=preset)
+    assert parsed.kind == 'confirm'
+
+
+def test_preset_fetch_always_has_something_to_fetch():
+    """The Task Manager refuses a fetch with no object and no description."""
+    named = task_parser.preset_task('FETCH_BOX', ' cup ')
+    assert (named.object_name, named.description) == ('cup', '')
+    unnamed = task_parser.preset_task('FETCH_TABLE')
+    assert unnamed.object_name == '' and unnamed.description
+    # Only a fetch has an object.
+    assert task_parser.preset_task('TURN_OFF_LIGHT', 'cup').object_name == ''
+    assert task_parser.preset_task('DANCE') is None

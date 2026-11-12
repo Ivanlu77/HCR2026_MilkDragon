@@ -116,99 +116,97 @@ def test_compass_disturbed_is_connected_but_flagged():
     assert (state['status'], state['connected']) == ('warn', True)
 
 
-def waiting_console(state='IDLE', nodes=('voice_node',)):
+def waiting_console(state='IDLE', nodes=('voice_node',), arm_error=''):
     """Return a stand-in console in ``state`` that records what it does."""
     import threading
 
     console = SimpleNamespace(
-        lock=threading.Lock(), pending=None, nodes=set(nodes),
+        lock=threading.Lock(), nodes=set(nodes),
         status=SimpleNamespace(state=state) if state else None,
-        submitted=[], notes=[], controls=[],
-        set_debug=lambda pause_after, start_at: '',
+        notes=[], controls=[], debug=[], understanding=[],
+        control_client=None,
     )
-    console._submit_later = console.submitted.append
+    console.set_debug = lambda pause_after, start_at: console.debug.append(
+        (pause_after, start_at)
+    ) or ''
+    console.set_understanding = lambda *how: console.understanding.append(
+        how
+    ) or ''
     console._note = lambda level, text: console.notes.append((level, text))
-    console._event = lambda level, source, text: console.notes.append(
-        (level, text)
-    )
     console._call = lambda client, request: console.controls.append(
         request.operation
-    ) or SimpleNamespace(success=True, error='')
-    console.control_client = None
+    ) or SimpleNamespace(success=not arm_error, error=arm_error)
     return console
 
 
-def status(console, state):
-    console.status = SimpleNamespace(state=state)
-    DebugConsole._on_status(console, console.status)
-
-
-def test_start_waits_for_the_wake_word_and_never_wakes_the_robot():
-    """Start only remembers the task: nothing is sent until a real wake."""
+def test_start_arms_the_wake_word_and_never_wakes_the_robot():
+    """Start sends ARM and the chosen task; the robot is not woken."""
     console = waiting_console()
-    reply = DebugConsole.start(console, {'task_type': 'TURN_OFF_LIGHT'})
+    reply = DebugConsole.start(console, {
+        'understand': 'manual', 'task_type': 'FETCH_BOX',
+        'object_name': 'cup', 'pause_after': ['pick'],
+        'start_at': 'pick',
+    })
     assert reply == {'ok': True}
-    assert console.pending['task_type'] == 'TURN_OFF_LIGHT'
-    assert console.submitted == []
+    assert console.controls == ['ARM']
+    assert console.debug == [(['pick'], 'pick')]
+    assert console.understanding == [('manual', 'FETCH_BOX', 'cup')]
     assert not hasattr(DebugConsole, 'wake_client')
-    # Idle status messages while waiting do not drop the task.
-    status(console, 'IDLE')
-    assert console.pending is not None
+    assert not hasattr(DebugConsole, '_submit_later')
 
 
-def test_task_is_submitted_after_a_real_wake():
-    """Wake word, turn, breakpoint, then LISTENING: the task goes in."""
+def test_start_with_the_llm_leaves_the_task_to_the_voice_node():
+    """No task and no start step are sent: the LLM chooses the task."""
     console = waiting_console()
-    DebugConsole.start(console, {'task_type': 'THROW_TRASH'})
-    for state in ('TURNING_TO_USER', 'PAUSED'):
-        status(console, state)
-        assert console.submitted == []
-    status(console, 'LISTENING')
-    assert [task['task_type'] for task in console.submitted] == [
-        'THROW_TRASH'
-    ]
-    assert console.pending is None
+    reply = DebugConsole.start(console, {
+        'understand': 'llm', 'task_type': 'FETCH_BOX',
+        'object_name': 'cup', 'start_at': 'pick',
+    })
+    assert reply == {'ok': True}
+    assert console.debug == [([], '')]
+    assert console.understanding == [('llm', '', '')]
+    assert console.controls == ['ARM']
 
 
-def test_interaction_that_ends_early_drops_the_task():
-    """Woken, then back to IDLE without listening: nothing is submitted."""
+def test_start_by_hand_needs_one_of_the_tasks():
     console = waiting_console()
-    DebugConsole.start(console, {'task_type': 'THROW_TRASH'})
-    status(console, 'TURNING_TO_USER')
-    status(console, 'IDLE')
-    assert console.pending is None and console.submitted == []
-
-
-def test_start_while_listening_submits_at_once():
-    """The user already woke the robot by voice."""
-    console = waiting_console('LISTENING')
-    assert DebugConsole.start(console, {'task_type': 'THROW_TRASH'})['ok']
-    assert len(console.submitted) == 1 and console.pending is None
+    reply = DebugConsole.start(console, {'understand': 'manual'})
+    assert reply == {'ok': False, 'error': 'INVALID_TASK'}
+    reply = DebugConsole.start(console, {'understand': 'guess'})
+    assert reply == {'ok': False, 'error': 'INVALID_MODE'}
+    assert console.controls == []
 
 
 def test_start_is_refused_while_busy_or_offline():
-    """No task is remembered unless the robot is idle."""
-    for state, error in (('NAVIGATING', 'BUSY'),
+    for state, error in (('NAVIGATING', 'BUSY'), ('LISTENING', 'BUSY'),
+                         ('WAIT_WAKE', 'BUSY'),
+                         ('FAILED', 'FAILED_NEEDS_RESET'),
                          ('', 'TASK_MANAGER_UNAVAILABLE')):
         console = waiting_console(state)
-        reply = DebugConsole.start(console, {'task_type': 'THROW_TRASH'})
+        reply = DebugConsole.start(console, {'task_type': 'FETCH_BOX'})
         assert reply == {'ok': False, 'error': error}
-        assert console.pending is None
+        assert console.controls == []
 
 
-def test_start_warns_when_the_voice_node_is_not_running():
-    """Without the voice node no wake word can arrive."""
+def test_start_needs_the_voice_node():
+    """Without it nothing hears the wake word or submits the task."""
     console = waiting_console(nodes=())
-    DebugConsole.start(console, {'task_type': 'THROW_TRASH'})
-    assert any(level == 'WARN' for level, _ in console.notes)
+    reply = DebugConsole.start(console, {'task_type': 'FETCH_BOX'})
+    assert reply == {'ok': False, 'error': 'VOICE_NODE_UNAVAILABLE'}
+    assert console.controls == []
 
 
-def test_cancel_while_waiting_only_stops_waiting():
-    """Nothing runs yet, so no CANCEL reaches the Task Manager."""
-    console = waiting_console()
-    DebugConsole.start(console, {'task_type': 'THROW_TRASH'})
+def test_start_reports_what_the_task_manager_refuses():
+    console = waiting_console(arm_error='BUSY')
+    reply = DebugConsole.start(console, {'task_type': 'FETCH_BOX'})
+    assert reply == {'ok': False, 'error': 'BUSY'}
+
+
+def test_cancel_goes_to_the_task_manager():
+    """Also while waiting for the wake word: that is a state there."""
+    console = waiting_console('WAIT_WAKE')
     assert DebugConsole.control(console, {'operation': 'CANCEL'})['ok']
-    assert console.pending is None and console.controls == []
+    assert console.controls == ['CANCEL']
 
 
 def test_voice_lines_show_what_was_heard_and_what_it_became():

@@ -6,8 +6,9 @@ Interfaces (see the interface spec in ``docs/``):
 * ``/interaction/wake`` (``Wake.srv``): the wake word was heard; turn to
   face the speaker, then listen.
 * ``/task/submit`` (``SubmitTask.srv``): start a task.
-* ``/task/control`` (``TaskControl.srv``): ``CANCEL`` the current task,
-  ``CONFIRM`` that the user has loaded or emptied the tray,
+* ``/task/control`` (``TaskControl.srv``): ``ARM`` to take the next wake
+  word (needed when ``wake_needs_start`` is true), ``CANCEL`` the current
+  task, ``CONFIRM`` that the user has loaded or emptied the tray,
   ``LISTEN_END`` when no command was heard, ``CONTINUE`` from a
   breakpoint, or ``RESET`` after a failure.
 * ``/task/status`` (``TaskStatus.msg``): published on every change, and
@@ -169,7 +170,7 @@ class TaskManager(Node):
                 text += (f' after {self.fsm.step!r}: send CONTINUE or '
                          'CANCEL on /task/control')
             self.get_logger().info(f'State: {text}')
-        elif event in ('wake', 'task_accepted', 'step_start', 'step_done',
+        elif event in ('wake', 'wake_ignored', 'armed', 'task_accepted', 'step_start', 'step_done',
                        'step_abort', 'cancel_requested',
                        'user_confirmed'):
             details = ' '.join(f'{k}={v}' for k, v in data.items())

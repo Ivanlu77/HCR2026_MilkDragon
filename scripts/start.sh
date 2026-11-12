@@ -23,6 +23,9 @@ Options:
   --dry         Do not write to the motors
   --voice       Start the voice node (voice:=true speaker:=default)
   --no-voice    Do not start the voice node
+  --lan         Let other computers on the local network open the console
+                (console_host:=0.0.0.0). The page has no password: anyone on
+                the network can then drive the robot.
   --build       Force a rebuild
   --no-build    Skip the build check
   --no-browser  Do not open the debug console page
@@ -35,7 +38,8 @@ overrides the defaults above. Examples:
   start.sh --dry --no-voice
   start.sh nomap --hw --voice "pause_after:=['turn_to_user']"
   start.sh sim "pause_after:=['all']"
-  start.sh llm:=deepseek console_host:=0.0.0.0
+  start.sh --lan             (console reachable at http://<robot IP>:8090)
+  start.sh llm:=deepseek
   start.sh map:=2            (map set 2; see config/map_sets.yaml)
 
 API keys (GEMINI_API_KEY, ...) can be kept in a .env file in the workspace
@@ -53,7 +57,7 @@ ROS_SETUP=/opt/ros/jazzy/setup.bash
 WHEEL_PORT=/dev/serial/by-id/usb-1a86_USB_Single_Serial_58CD176774-if00
 WHEEL_IDS='[7,8,9]'
 
-mode=full hw="" voice="" build=auto browser=true dry_run=false
+mode=full hw="" voice="" build=auto browser=true dry_run=false lan=false
 extra=()
 for arg in "$@"; do
     case "$arg" in
@@ -62,6 +66,7 @@ for arg in "$@"; do
         --dry) hw=false ;;
         --voice) voice=true ;;
         --no-voice) voice=false ;;
+        --lan) lan=true ;;
         --build) build=force ;;
         --no-build) build=skip ;;
         --no-browser) browser=false ;;
@@ -150,6 +155,7 @@ if $hw; then
     if [[ "$mode" == full ]]; then nav_args+=("${hw_args[@]}"); else tm_args+=("${hw_args[@]}"); fi
 fi
 $voice && tm_args+=(voice:=true speaker:=default)
+$lan && tm_args+=(console_host:=0.0.0.0)
 tm_args+=("${extra[@]}")
 # Navigation must load the same map set as the tasks' waypoints.
 for item in "${extra[@]}"; do
@@ -223,6 +229,13 @@ fi
 
 if [[ "$console" == true ]]; then
     say "debug console: $console_url"
+    console_host="$(arg_value console_host "$($lan && echo 0.0.0.0 || echo 127.0.0.1)")"
+    if [[ "$console_host" == 0.0.0.0 ]]; then
+        for address in $(hostname -I 2>/dev/null); do
+            [[ "$address" == *:* ]] || say "  from other computers: http://$address:$console_port"
+        done
+        warn "the console is open to the local network and has no password: anyone on it can drive the robot"
+    fi
     if $browser && [[ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]] && command -v xdg-open >/dev/null; then
         (
             for _ in $(seq 60); do

@@ -17,15 +17,19 @@ are being used. A module that something else started (a launch file) is
 shown as running but cannot be switched off from the page. To add a
 switch, add an entry to ``SWITCHES``.
 
-It only uses the Task Manager's public interface (``/task/submit``,
-``/task/control``, ``/task/status`` and the two debug parameters), so it
+It only uses the Task Manager's public interface (``/task/control``,
+``/task/status`` and the two debug parameters) and the voice node's
+``understand`` parameters, so it
 can be started and stopped at any time. It works with
 nothing else running, in which case it shows the devices only.
 
 The page never wakes the robot and never asks it to turn. "Start" sets
-the breakpoints and remembers the chosen task; the run begins when the
-voice node hears the wake word on the microphone, and the task is
-submitted once the state machine is LISTENING.
+the breakpoints, tells the voice node how to understand the command
+(by the LLM, or always as the task chosen on the page) and sends ``ARM``:
+the state machine then waits in WAIT_WAKE for the wake word heard on the
+microphone. The robot turns and listens the same way for every task;
+the voice node submits the task. Without Start a wake word starts
+nothing, when the Task Manager runs with ``wake_needs_start``.
 
 The page can also drive the base by hand: with its "Keyboard drive"
 switch on, W/S drive forward and back, A/D slide left and right, and Q/E
@@ -319,7 +323,6 @@ class DebugConsole(Node):
         self.nodes = set()
         self.events = collections.deque(maxlen=300)
         self.event_count = 0
-        self.pending = None     # the task to submit once LISTENING
         self.voice = {}         # the voice node's latest lines, by kind
         self.children = {}      # switch id -> the process started for it
         self.compass = None     # (arrival time, status from the node)
@@ -382,6 +385,9 @@ class DebugConsole(Node):
         self.set_task_params = self.create_client(
             SetParameters, '/task_manager/set_parameters'
         )
+        self.set_voice_params = self.create_client(
+            SetParameters, '/voice_node/set_parameters'
+        )
         self.set_move_params = self.create_client(
             SetParameters, '/move_to_server/set_parameters'
         )
@@ -392,10 +398,13 @@ class DebugConsole(Node):
             node: self.create_client(
                 GetParameters, f'/{node}/get_parameters'
             )
-            for node in ('task_manager', 'omni_drive', 'move_to_server')
+            for node in ('task_manager', 'omni_drive', 'move_to_server',
+                         'voice_node')
         }
         self.wanted = {
-            'task_manager': ['debug_pause_after', 'debug_start_at'],
+            'task_manager': ['debug_pause_after', 'debug_start_at',
+                             'wake_needs_start'],
+            'voice_node': ['understand', 'manual_task', 'manual_object'],
             'omni_drive': ['enable_hardware'],
             'move_to_server': ['simulate_navigation'],
         }
@@ -431,24 +440,6 @@ class DebugConsole(Node):
     def _on_status(self, message):
         with self.lock:
             self.status = message
-            pending = self.pending
-            if pending is None:
-                return
-            if message.state == 'LISTENING':
-                self.pending = None
-            elif message.state in ('IDLE', 'FAILED'):
-                if not pending['woken']:
-                    return  # still waiting for the wake word
-                self.pending = None
-                pending = None
-                self._event('WARN', 'debug_console',
-                            'The interaction ended before the task was submitted; '
-                            'no task was sent')
-            else:
-                pending['woken'] = True  # turning to the user, or paused
-                return
-        if pending:
-            self._submit_later(pending)
 
     def _on_log(self, message):
         if message.name in LOGGED_NODES and message.level >= Log.INFO:
@@ -1093,7 +1084,6 @@ class DebugConsole(Node):
                 'error': status.error if status else '',
             }
             events = [e for e in self.events if e['id'] > after]
-            pending = self.pending['task_type'] if self.pending else ''
         if not self.submit_client.service_is_ready():
             # The last status is latched; do not show it as current.
             task['state'] = ''
@@ -1102,7 +1092,17 @@ class DebugConsole(Node):
             'checks': checks,
             'switches': self.switches(),
             'task': task,
-            'pending': pending,
+            # False: any wake word starts the interaction, Start or not.
+            'wake_needs_start': bool(
+                self.remote.get(('task_manager', 'wake_needs_start'))
+            ),
+            # How the voice node understands a command right now.
+            'understand': {
+                'mode': self.remote.get(('voice_node', 'understand')) or '',
+                'task': self.remote.get(('voice_node', 'manual_task')) or '',
+                'object':
+                    self.remote.get(('voice_node', 'manual_object')) or '',
+            },
             'voice': dict(self.voice),
             'drive': dict(
                 zip(('topic', 'listening'), self._drive_output()[1:]),
@@ -1168,78 +1168,78 @@ class DebugConsole(Node):
             self.remote['task_manager', 'debug_start_at'] = str(start_at)
         return ''
 
-    def _submit_request(self, task):
-        return SubmitTask.Request(
-            task_type=task['task_type'],
-            object_name=task.get('object_name', ''),
-            description='debug console',
-        )
-
-    def _submit_later(self, task):
-        """Submit from the ROS thread, where waiting is not allowed."""
-        if not self.submit_client.service_is_ready():
-            self._note('ERROR', 'The Task Manager is gone; no task was sent')
-            return
-        future = self.submit_client.call_async(self._submit_request(task))
-
-        def report(done):
-            response = done.result()
-            if response.accepted:
-                self._note('INFO', f'Submitted {task["task_type"]}'
-                                   f' ({response.task_id})')
-            else:
-                self._note('ERROR', f'Task rejected: {response.error}')
-
-        future.add_done_callback(report)
+    def set_understanding(self, mode, task_type, object_name):
+        """Tell the voice node how to understand. Returns an error or ''."""
+        values = {'understand': mode, 'manual_task': task_type,
+                  'manual_object': object_name}
+        response = self._call(self.set_voice_params, SetParameters.Request(
+            parameters=[
+                Parameter(name, Parameter.Type.STRING, value)
+                .to_parameter_msg()
+                for name, value in values.items()
+            ]
+        ))
+        if response is None:
+            return 'VOICE_NODE_UNAVAILABLE'
+        for result in response.results:
+            if not result.successful:
+                return result.reason or 'PARAMETER_REJECTED'
+        for name, value in values.items():
+            self.remote['voice_node', name] = value
+        return ''
 
     def start(self, body):
-        """Set the breakpoints and start the run. Returns a reply dict."""
-        task_type = str(body.get('task_type', ''))
-        if task_type not in TASK_FLOWS:
-            return {'ok': False, 'error': 'INVALID_TASK'}
-        task = {
-            'task_type': task_type,
-            'object_name': str(body.get('object_name', '')),
-        }
-        error = self.set_debug(
-            body.get('pause_after', []), body.get('start_at', '')
-        )
-        if error:
-            return {'ok': False, 'error': error}
+        """
+        Set up a run and wait for the wake word. Returns a reply dict.
 
-        # The page never wakes the robot: every run starts with the wake
-        # word heard by the microphone. Remember the task until then.
+        ``understand`` is ``manual`` (the run does ``task_type``, whatever
+        is said) or ``llm`` (the voice node understands the command).
+        The page never wakes the robot: the run begins with the wake
+        word heard by the microphone.
+        """
+        mode = str(body.get('understand', 'manual'))
+        task_type = str(body.get('task_type', ''))
+        if mode not in ('manual', 'llm'):
+            return {'ok': False, 'error': 'INVALID_MODE'}
+        if mode == 'manual' and task_type not in TASK_FLOWS:
+            return {'ok': False, 'error': 'INVALID_TASK'}
         with self.lock:
             state = self.status.state if self.status else ''
-            if state == 'IDLE':
-                self.pending = dict(task, woken=False)
         if not state:
             return {'ok': False, 'error': 'TASK_MANAGER_UNAVAILABLE'}
-        if state == 'LISTENING':
-            # Already woken by voice: submit straight away.
-            self._submit_later(task)
-            return {'ok': True}
+        if state == 'FAILED':
+            return {'ok': False, 'error': 'FAILED_NEEDS_RESET'}
         if state != 'IDLE':
             return {'ok': False, 'error': 'BUSY'}
         if 'voice_node' not in self.nodes:
-            self._note('WARN', 'The voice node is not running: start with '
-                               'voice:=true to hear the wake word')
-        self._note('INFO', f'Ready: say the wake word to start {task_type}')
+            # Nothing would hear the wake word or submit the task.
+            return {'ok': False, 'error': 'VOICE_NODE_UNAVAILABLE'}
+        manual = mode == 'manual'
+        error = self.set_debug(
+            body.get('pause_after', []),
+            # The LLM may choose a task that does not have this step.
+            body.get('start_at', '') if manual else '',
+        ) or self.set_understanding(
+            mode, task_type if manual else '',
+            str(body.get('object_name', '')) if manual else '',
+        )
+        if error:
+            return {'ok': False, 'error': error}
+        response = self._call(
+            self.control_client, TaskControl.Request(operation='ARM')
+        )
+        if response is None:
+            return {'ok': False, 'error': 'TASK_MANAGER_UNAVAILABLE'}
+        if not response.success:
+            return {'ok': False, 'error': response.error}
+        self._note('INFO', 'Ready: say the wake word. The task will be ' + (
+            task_type if manual else 'what the LLM understands'
+        ))
         return {'ok': True}
 
     def control(self, body):
         """Send an operation to /task/control. Returns a reply dict."""
         operation = str(body.get('operation', ''))
-        if operation == 'CANCEL':
-            with self.lock:
-                waiting = self.pending is not None and (
-                    self.status is None or self.status.state == 'IDLE'
-                )
-                self.pending = None
-            if waiting:
-                # Nothing is running yet: only stop waiting for the wake.
-                self._note('INFO', 'Canceled: no longer waiting for the wake word')
-                return {'ok': True}
         response = self._call(
             self.control_client, TaskControl.Request(operation=operation)
         )
@@ -1352,6 +1352,11 @@ def main(args=None):
     threading.Thread(target=server.serve_forever, daemon=True).start()
     shown = '127.0.0.1' if host in ('', '0.0.0.0') else host
     console.get_logger().info(f'Debug console: http://{shown}:{port}')
+    if host in ('', '0.0.0.0'):
+        for interface, address in local_addresses():
+            console.get_logger().info(
+                f'From other computers: http://{address}:{port} ({interface})'
+            )
     if host not in ('127.0.0.1', 'localhost'):
         console.get_logger().warn(
             f'Listening on {host}: anyone on this network can start '

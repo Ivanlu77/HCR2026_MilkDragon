@@ -1,5 +1,6 @@
-# Packaged defaults. Once ~/.ros/mlkdrg_waypoints.yaml exists (the debug
-# console's map writes it), that file is read instead of this one.
+# Packaged defaults: a new map set starts with a copy of these. The poses in
+# use are in the active map set, ~/.ros/mlkdrg_maps/<name>/waypoints.yaml,
+# which the debug console's map writes.
 #
 # Named goals in the RTAB-Map "map" frame, used by the nav_goal node:
 #

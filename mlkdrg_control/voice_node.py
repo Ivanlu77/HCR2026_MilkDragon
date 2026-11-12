@@ -15,6 +15,15 @@ hooks to the Task Manager:
 * While the robot waits for the user to load or empty its tray
   (``WAIT_LOAD`` / ``WAIT_TAKE``), "done" and the like become ``CONFIRM``.
 * No command, or one that was not understood, becomes ``LISTEN_END``.
+* A wake word the Task Manager refuses with ``NOT_STARTED`` (nobody has
+  pressed Start) is ignored: no answer, no beep, nothing recorded.
+
+How a command is understood can be switched while running, which the
+debug console does when a run is started: ``understand`` is ``llm`` (the
+LLM, or keyword rules without one) or ``manual``. With ``manual`` the
+robot still turns and listens, but whatever is said, the task is
+``manual_task`` (with ``manual_object`` for the two fetch tasks). "Stop"
+and the hand-over confirmation always go by the words.
 
 The wake word, audio, speech-to-text and LLM stay inside this module, as
 the spec requires. Every step is written to a JSON-lines log, including
@@ -66,6 +75,10 @@ class VoiceNode(Node):
         declare('threshold', 0.35)
         declare('llm', 'gemini')
         declare('use_llm', True)
+        # llm: understand the command. manual: always start manual_task.
+        declare('understand', 'llm')
+        declare('manual_task', '')
+        declare('manual_object', '')
         # 0: use the sign saved by direction_calibrate.
         declare('doa_sign', 0)
         declare('min_doa_confidence', 0.5)
@@ -187,18 +200,37 @@ class VoiceNode(Node):
         """Take one event from the voice loop."""
         if name == 'wake':
             self.interaction += 1
-            self._on_wake(data['event'], data['turn_to'])
+            return self._on_wake(data['event'], data['turn_to'])
         elif name == 'listening':
             self.log(name)
         elif name == 'no_command':
             self.log(name)
+            if self._preset() is not None and self.state == 'LISTENING':
+                # The task was chosen by hand: silence does not stop it.
+                self._on_command('', None)
+                return None
             self.report('Heard nothing: waiting for the wake word again')
             self._end_listening()
         elif name == 'command':
             return self._on_command(data['text'], data['user_direction'])
         return None
 
+    def _preset(self):
+        """Return the task chosen by hand, or None to understand speech."""
+        if str(self.get_parameter('understand').value) != 'manual':
+            return None
+        preset = task_parser.preset_task(
+            str(self.get_parameter('manual_task').value),
+            str(self.get_parameter('manual_object').value),
+        )
+        if preset is None:
+            self.report('understand is "manual" but manual_task is not a '
+                        'task: understanding the command instead', warn=True)
+        return preset
+
     def _on_wake(self, event, turn_to):
+        """Report a wake word. Returns 'ignore' if it starts nothing."""
+        ignored = None
         request = Wake.Request(has_direction=turn_to is not None)
         if turn_to is not None:
             request.yaw_degrees = math.degrees(turn_to)
@@ -218,7 +250,13 @@ class VoiceNode(Node):
                     f'voice from {math.degrees(turn_to):+.0f} deg '
                     f'(confidence {event.get("doa_confidence") or 0:.2f})'
                 )
-            if not response.accepted:
+            if response.error == 'NOT_STARTED':
+                ignored = 'ignore'
+                self.report(
+                    f'Wake word "{word}" ignored: no run was started. '
+                    'Press Start in the console first'
+                )
+            elif not response.accepted:
                 self.report(
                     f'Wake word "{word}": {where}. Refused, robot is '
                     f'{response.state} ({response.error}); "stop" still '
@@ -238,6 +276,7 @@ class VoiceNode(Node):
         self.log('wake', wake_event=event, **outcome,
                  turn_to_deg=None if turn_to is None
                  else math.degrees(turn_to))
+        return ignored
 
     def _ask_or_end(self, kind):
         """
@@ -270,17 +309,19 @@ class VoiceNode(Node):
             print(f'  [align] user at {after_deg:+.0f} deg after the turn '
                   '(0 = facing them)')
         where = '' if after_deg is None else f' (voice from {after_deg:+.0f} deg)'
-        if not text:
+        waiting = self.state in WAIT_STATES
+        preset = None if waiting else self._preset()
+        if not text and preset is None:
             # Sound, but no words: noise, or speech that was not recognised.
             self.log('command', text='', user_after_turn_deg=after_deg)
             self.report(f'Heard sound but no words{where}')
             return self._ask_or_end('unknown')
-        waiting = self.state in WAIT_STATES
         trace = {}
-        parsed = task_parser.parse(text, self.ask, waiting, trace)
+        parsed = task_parser.parse(text, self.ask, waiting, trace, preset)
         self.log('command', text=text, parsed=vars(parsed), llm=trace,
                  state=self.state, user_after_turn_deg=after_deg)
-        self.report(f'Heard: "{text}"{where}')
+        self.report(f'Heard: "{text}"{where}' if text
+                    else 'Heard: no words')
         if parsed.kind == 'task':
             meaning = f'task {parsed.task_type}'
             if parsed.object_name:
@@ -293,6 +334,8 @@ class VoiceNode(Node):
             meaning = 'CONFIRM (hand-over done)'
         else:
             meaning = 'not a command'
+        if parsed.source == 'manual':
+            meaning += ' (chosen in the console, not from the words)'
         if parsed.source == 'llm' and parsed.reply:
             # The LLM's confirmation, or its question when it is unsure.
             meaning += f'; reply: "{parsed.reply}"'

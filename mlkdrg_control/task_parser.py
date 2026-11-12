@@ -84,7 +84,26 @@ class Parsed:
     object_name: str = ''
     description: str = ''
     reply: str = ''
-    source: str = 'rules'   # 'rules' or 'llm'
+    source: str = 'rules'   # 'rules', 'llm' or 'manual'
+
+
+def preset_task(task_type, object_name=''):
+    """
+    Return the task somebody chose by hand, or None if it is not a task.
+
+    Used instead of understanding what was said: see ``preset`` in
+    :func:`parse`.
+    """
+    if task_type not in TASK_TYPES:
+        return None
+    fetch = task_type.startswith('FETCH')
+    object_name = object_name.strip() if fetch else ''
+    return Parsed(
+        'task', task_type, object_name,
+        # A fetch needs an object or a description.
+        description='' if object_name or not fetch else 'chosen by hand',
+        source='manual',
+    )
 
 
 def parse_rules(text):
@@ -143,7 +162,7 @@ def should_ask_again(kind, state):
     return kind == 'unknown' and state == 'LISTENING'
 
 
-def parse(text, ask=None, waiting=False, trace=None):
+def parse(text, ask=None, waiting=False, trace=None, preset=None):
     """
     Return what a transcribed command asks for.
 
@@ -158,6 +177,10 @@ def parse(text, ask=None, waiting=False, trace=None):
     LLM: ``llm_raw`` (its answer as sent), ``llm_seconds`` and, when the
     call or its answer was no good, ``llm_error``. It stays empty when
     the LLM was not asked.
+
+    ``preset`` (see :func:`preset_task`) is the task to return whatever
+    was said, without asking the LLM. "Stop" and, while ``waiting``, the
+    confirmation are still understood from the words.
     """
     if trace is None:
         trace = {}
@@ -167,6 +190,8 @@ def parse(text, ask=None, waiting=False, trace=None):
         if CONFIRM_WORDS.search(text):
             return Parsed('confirm', reply='Okay.')
         return Parsed('unknown', reply='Say "done" when you are ready.')
+    if preset is not None:
+        return preset
     if ask is not None:
         started = time.monotonic()
         try:

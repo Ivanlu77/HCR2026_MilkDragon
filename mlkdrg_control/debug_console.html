@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>MilkDragon debug console</title>
+<title>MilkDragon console</title>
 <style>
 :root {
   --bg: #f3f4f1; --panel: #ffffff; --line: #dfe1da; --ink: #1c211d;
@@ -26,13 +26,13 @@ body {
   font: 14px/1.5 system-ui, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif;
 }
 header {
-  display: flex; align-items: center; gap: 16px; flex-wrap: wrap;
-  padding: 12px 20px; border-bottom: 1px solid var(--line); background: var(--panel);
+  display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+  padding: 8px 14px; border-bottom: 1px solid var(--line); background: var(--panel);
 }
 h1 { font-size: 16px; margin: 0; letter-spacing: .02em; }
 h2 {
-  font-size: 12px; margin: 0 0 10px; color: var(--muted); font-weight: 600;
-  letter-spacing: .08em;
+  font-size: 12px; margin: 0 0 8px; color: var(--muted); font-weight: 600;
+  letter-spacing: .08em; flex: none;
 }
 .pill {
   display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px;
@@ -40,17 +40,40 @@ h2 {
 }
 .pill.armed { border-color: var(--error); color: var(--error); font-weight: 600; }
 .pill.dry { color: var(--muted); }
+.pill.btn { font: inherit; font-size: 12px; background: var(--bg); color: var(--ink); cursor: pointer; padding: 5px 12px; }
+.pill.btn:hover { border-color: var(--accent); }
 .spacer { flex: 1; }
 .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--off); flex: none; }
 .dot.ok { background: var(--ok); } .dot.warn { background: var(--warn); }
 .dot.error { background: var(--error); }
-main {
-  display: grid; gap: 16px; padding: 16px 20px; align-items: start;
-  grid-template-columns: minmax(280px, 340px) minmax(380px, 1fr) minmax(280px, 400px);
+.help {
+  display: inline-grid; place-items: center; width: 15px; height: 15px; border-radius: 50%;
+  border: 1px solid var(--line); font-size: 10px; letter-spacing: 0; cursor: help; margin-left: 4px;
 }
-@media (max-width: 1100px) { main { grid-template-columns: 1fr 1fr; } #log-panel { grid-column: 1 / -1; } }
-@media (max-width: 720px) { main { grid-template-columns: 1fr; padding: 12px; } }
-section { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; }
+button.mini {
+  float: right; font: inherit; font-size: 11px; letter-spacing: 0; font-weight: 400; cursor: pointer;
+  border: 1px solid var(--line); background: transparent; color: var(--muted); border-radius: 6px; padding: 0 8px;
+}
+
+/* Narrow or short windows: the panels stack and the page scrolls. */
+main { display: grid; gap: 10px; padding: 10px 12px; grid-template-columns: minmax(0, 1fr); }
+section {
+  background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px;
+  display: flex; flex-direction: column; min-width: 0;
+}
+/* The connections drawer slides in over the page from the left. */
+#scrim { position: fixed; inset: 0; background: rgba(0, 0, 0, .28); z-index: 20; }
+#drawer {
+  position: fixed; top: 0; bottom: 0; left: 0; width: min(380px, 92vw); z-index: 21;
+  background: var(--panel); border-right: 1px solid var(--line); box-shadow: 4px 0 24px rgba(0, 0, 0, .18);
+  display: flex; flex-direction: column; transform: translateX(-105%); visibility: hidden;
+  transition: transform .18s ease, visibility .18s;
+}
+#drawer.open { transform: none; visibility: visible; }
+.drawer-head { display: flex; align-items: center; padding: 12px 16px; border-bottom: 1px solid var(--line); }
+.drawer-head h2 { flex: 1; margin: 0; font-size: 13px; color: var(--ink); }
+.drawer-head button { font: inherit; border: 0; background: transparent; color: var(--muted); cursor: pointer; padding: 2px 6px; }
+.drawer-body { flex: 1; overflow-y: auto; padding: 14px 16px; }
 .group + .group { margin-top: 16px; }
 .check { display: grid; grid-template-columns: 9px 1fr; gap: 2px 10px; padding: 6px 0; align-items: center; }
 .check + .check { border-top: 1px solid var(--line); }
@@ -60,15 +83,22 @@ section { background: var(--panel); border: 1px solid var(--line); border-radius
 .check .hint { grid-column: 2; font-size: 12px; color: var(--muted); word-break: break-all; }
 .summary { font-size: 12px; color: var(--muted); float: right; font-weight: 400; letter-spacing: 0; }
 
-.tabs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-bottom: 12px; }
+.tabs { display: grid; grid-template-columns: repeat(2, 1fr); gap: 5px; margin: 6px 0; }
 .tabs button {
-  padding: 8px 4px; border: 1px solid var(--line); background: transparent; color: var(--ink);
+  padding: 4px 4px; font-size: 13px; border: 1px solid var(--line); background: transparent; color: var(--ink);
   border-radius: 8px; cursor: pointer; font: inherit;
 }
 .tabs button small { display: block; color: var(--muted); font-family: var(--mono); font-size: 10px; }
 .tabs button.on { border-color: var(--accent); background: var(--now); font-weight: 600; }
 .tabs button:disabled { opacity: .45; cursor: not-allowed; }
-.options { display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: center; margin-bottom: 12px; font-size: 13px; }
+.seg { display: inline-flex; margin-top: 5px; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.seg button { font: inherit; font-size: 12px; padding: 3px 12px; border: 0; background: transparent; color: var(--muted); cursor: pointer; }
+.seg button + button { border-left: 1px solid var(--line); }
+.seg button.on { background: var(--accent); color: var(--accent-ink); font-weight: 600; }
+.seg button:disabled { cursor: not-allowed; opacity: .6; }
+#understand .hint { font-size: 12px; color: var(--muted); }
+#object-wrap { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; margin-bottom: 4px; }
+.options { display: flex; flex-wrap: wrap; gap: 6px 18px; align-items: center; margin-bottom: 8px; font-size: 13px; }
 .options label { display: inline-flex; align-items: center; gap: 6px; }
 input[type=text], input[type=number] {
   font: inherit; color: var(--ink); background: var(--bg); border: 1px solid var(--line);
@@ -109,12 +139,13 @@ input:focus-visible, button:focus-visible { outline: 2px solid var(--accent); ou
 .step.now { background: var(--now); }
 .step.now .side::before { content: "▶ running"; color: var(--accent); font-weight: 600; }
 .step.paused { background: var(--paused); }
-.step.paused .side::before { content: "⏸ paused after this step"; color: var(--warn); font-weight: 600; }
+.step.paused .side::before { content: "⏸ paused"; color: var(--warn); font-weight: 600; }
+.step.pending .label span { margin-left: 0; font-style: italic; }
 .step.failed .side::before { content: "✕ failed"; color: var(--error); font-weight: 600; }
 .legend { font-size: 12px; color: var(--muted); margin: 8px 2px 0; }
 .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: var(--bp); vertical-align: -1px; }
 
-.bar { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; align-items: center; }
+.bar { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; align-items: center; }
 .bar button {
   font: inherit; font-weight: 600; padding: 9px 18px; border-radius: 8px; cursor: pointer;
   border: 1px solid var(--line); background: transparent; color: var(--ink);
@@ -123,7 +154,7 @@ input:focus-visible, button:focus-visible { outline: 2px solid var(--accent); ou
 .bar button.stop { border-color: var(--error); color: var(--error); }
 .bar button:disabled { opacity: .4; cursor: not-allowed; }
 .bar button[hidden] { display: none; }
-.notice { font-size: 12px; margin-top: 10px; color: var(--warn); min-height: 18px; }
+.notice { font-size: 12px; margin-top: 8px; color: var(--warn); min-height: 18px; }
 .notice.error { color: var(--error); }
 
 .state { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
@@ -132,6 +163,7 @@ input:focus-visible, button:focus-visible { outline: 2px solid var(--accent); ou
 .kv { display: grid; grid-template-columns: auto 1fr; gap: 2px 12px; font-size: 12px; margin-top: 8px; }
 .kv dt { color: var(--muted); } .kv dd { margin: 0; font-family: var(--mono); word-break: break-all; }
 .switch-card { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin-bottom: 10px; }
+.switch-card.plain { border: 0; padding: 0; margin: 0; }
 .switch-card .top { display: flex; align-items: center; gap: 10px; }
 .switch-card .top b { flex: 1; }
 .toggle {
@@ -149,9 +181,9 @@ input:focus-visible, button:focus-visible { outline: 2px solid var(--accent); ou
 .switch-card .line.off { color: var(--muted); }
 .switch-card .kv { margin-top: 6px; }
 .switch-card .hint { font-size: 12px; color: var(--muted); margin-top: 6px; }
-.keys { display: grid; grid-template-columns: repeat(3, 44px); gap: 6px; margin-top: 10px; }
+.keys { display: grid; grid-template-columns: repeat(3, minmax(44px, 72px)); gap: 6px; margin-top: 10px; }
 .keys button {
-  height: 44px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--ink);
+  height: 50px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--ink);
   font: 600 14px var(--mono); cursor: pointer; padding: 0; line-height: 1.1; touch-action: none; user-select: none;
 }
 .keys button small { display: block; font: 10px system-ui, sans-serif; color: var(--muted); }
@@ -161,14 +193,10 @@ input:focus-visible, button:focus-visible { outline: 2px solid var(--accent); ou
 .keys.disabled button { cursor: not-allowed; }
 .speeds { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 10px; font-size: 12px; }
 .speeds label { display: inline-flex; align-items: center; gap: 6px; }
-/* The tall left column runs beside both the debug run and the map. */
-#left-panel { grid-row: span 2; }
-#map-panel { grid-column: 2 / -1; }
-@media (max-width: 1100px) { #left-panel { grid-row: auto; } #map-panel { grid-column: 1 / -1; } }
-.map-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(260px, 340px); gap: 16px; align-items: start; }
-@media (max-width: 900px) { .map-grid { grid-template-columns: 1fr; } }
-.map-wrap { position: relative; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: #cdcdcd; }
-#map { display: block; width: 100%; height: 520px; touch-action: none; cursor: grab; }
+.map-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+.map-col { display: flex; flex-direction: column; min-width: 0; }
+.map-wrap { position: relative; height: 420px; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: #cdcdcd; }
+#map { position: absolute; inset: 0; display: block; width: 100%; height: 100%; touch-action: none; cursor: grab; }
 #map.placing { cursor: crosshair; }
 .map-wrap .tools { position: absolute; top: 8px; right: 8px; display: flex; gap: 6px; }
 .map-wrap .tools button, .wp button {
@@ -180,31 +208,31 @@ input:focus-visible, button:focus-visible { outline: 2px solid var(--accent); ou
   border: 1px solid var(--line); background: var(--panel); cursor: pointer;
 }
 .map-wrap .tools label.none { color: var(--muted); }
-.cost-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; font-size: 12px; color: var(--muted); margin-top: 8px; }
+.cost-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 14px; font-size: 12px; color: var(--muted); margin-top: 6px; flex: none; }
+.cost-legend:empty { display: none; }
 .cost-legend i { display: inline-block; width: 12px; height: 12px; border-radius: 3px; vertical-align: -2px; margin-right: 5px; }
 .cost-legend i.ramp { width: 46px; background: linear-gradient(90deg, #0000ff, #ff0000); }
 .map-wrap .banner {
-  position: absolute; left: 8px; top: 8px; max-width: calc(100% - 150px); padding: 3px 10px; border-radius: 6px;
+  position: absolute; left: 8px; top: 8px; max-width: calc(100% - 215px); padding: 3px 10px; border-radius: 6px;
   background: var(--panel); border: 1px solid var(--line); font-size: 12px;
 }
 .map-wrap .banner.placing { border-color: var(--accent); color: var(--accent); font-weight: 600; }
 .map-wrap .banner:empty { display: none; }
-.wp { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; margin-bottom: 8px; }
+.wp { border: 1px solid var(--line); border-radius: 8px; padding: 6px 9px; margin-bottom: 6px; }
 .wp.placing { border-color: var(--accent); background: var(--now); }
-.wp .top { display: flex; align-items: center; gap: 8px; }
-.wp .top b { flex: 1; }
+.wp .top { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; }
+.wp .top b { flex: 1 0 auto; }
 .wp .swatch { width: 11px; height: 11px; border-radius: 3px; flex: none; }
-.wp .where { font: 12px var(--mono); color: var(--muted); margin: 2px 0 6px 19px; }
+.wp .where { font: 11px var(--mono); color: var(--muted); white-space: pre; }
 .wp .where.unset { color: var(--warn); font-family: inherit; }
-.wp .used { font-size: 11px; color: var(--muted); margin-left: 19px; }
-.wp .acts { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 0 19px; }
+.wp .acts { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 5px; }
 .wp button.on { border-color: var(--accent); color: var(--accent); font-weight: 600; }
 .wp button.go { border-color: var(--accent); color: var(--accent); font-weight: 600; }
 .wp button.halt { border-color: var(--error); color: var(--error); font-weight: 600; }
 .wp.going { border-color: var(--accent); background: var(--now); }
-.wp .trip { font-size: 12px; margin: 4px 0 0 19px; color: var(--accent); font-weight: 600; }
+.wp .trip { font-size: 12px; margin-top: 3px; color: var(--accent); font-weight: 600; }
 .wp .trip.error { color: var(--error); font-weight: 400; }
-.set-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 10px; font-size: 13px; }
+.set-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-bottom: 8px; font-size: 13px; flex: none; }
 .set-bar select, .set-bar button {
   font: inherit; font-size: 13px; color: var(--ink); background: var(--bg); border: 1px solid var(--line);
   border-radius: 6px; padding: 3px 9px;
@@ -213,59 +241,129 @@ input:focus-visible, button:focus-visible { outline: 2px solid var(--accent); ou
 .set-bar button:disabled { opacity: .4; cursor: not-allowed; }
 .set-bar span { color: var(--muted); font-size: 12px; }
 .wp button:disabled { opacity: .4; cursor: not-allowed; }
-#log {
-  margin-top: 12px; height: 420px; overflow: auto; font: 12px/1.55 var(--mono);
-  border-top: 1px solid var(--line); padding-top: 8px;
-}
+#wp-file { word-break: break-all; }
+#log { height: 300px; overflow: auto; font: 12px/1.55 var(--mono); }
 #log div { white-space: pre-wrap; word-break: break-word; }
 #log .t { color: var(--muted); } #log .WARN { color: var(--warn); } #log .ERROR { color: var(--error); }
 #log .src { color: var(--muted); }
+/* A window that is large enough shows everything at once; long lists
+   scroll inside their panel. Kept last so it overrides the sizes above. */
+@media (min-width: 1100px) and (min-height: 600px) {
+  html, body { height: 100%; }
+  body { display: flex; flex-direction: column; overflow: hidden; }
+  header { flex: none; }
+  main {
+    flex: 1; min-height: 0;
+    grid-template-columns: 270px minmax(0, 1fr) minmax(340px, 26vw);
+    grid-template-rows: minmax(0, 2.7fr) minmax(0, 1fr);
+    grid-template-areas: "drive nav task" "status log task";
+  }
+  section { min-height: 0; overflow: hidden; }
+  section > * { flex-shrink: 0; }
+  #drive-panel { grid-area: drive; overflow-y: auto; }
+  #nav-panel { grid-area: nav; }
+  #task-panel { grid-area: task; }
+  #status-panel { grid-area: status; overflow-y: auto; }
+  #log-panel { grid-area: log; }
+  #task-panel .steps { flex: 0 1 auto; min-height: 80px; overflow-y: auto; }
+  .map-grid { flex: 1; min-height: 0; grid-template-columns: minmax(0, 1fr) 260px; grid-template-rows: minmax(0, 1fr); }
+  .map-col { min-height: 0; }
+  .map-wrap { flex: 1; height: auto; min-height: 0; }
+  .wp-col { min-height: 0; overflow-y: auto; }
+  #log { flex: 1; height: auto; min-height: 0; }
+}
 </style>
 </head>
 <body>
 <header>
-  <h1>MilkDragon debug console</h1>
+  <button class="pill btn" id="conn-btn" aria-expanded="false" aria-controls="drawer" title="Show the hardware and software connections"><span>☰</span><span class="dot"></span><span id="conn-text">Connections</span></button>
+  <h1>MilkDragon console</h1>
   <span class="pill" id="link"><span class="dot"></span><span>Connecting</span></span>
   <span class="pill dry" id="motors">Motor state unknown</span>
   <span class="spacer"></span>
   <span class="pill" id="state-pill"><span class="dot"></span><span>—</span></span>
 </header>
-<main>
-  <section id="left-panel">
-    <div class="group"><h2>Manual drive</h2>
-      <div class="switch-card">
-        <div class="top"><b>Keyboard drive</b>
-          <button class="toggle" id="drive-toggle" role="switch" aria-checked="false" aria-label="Keyboard drive" title="Switch on"></button></div>
-        <div class="line off" id="drive-line"><span class="dot"></span><span>Off</span></div>
-        <div class="keys disabled" id="keys">
-          <button data-key="KeyQ">Q<small>turn ↺</small></button>
-          <button data-key="KeyW">W<small>forward</small></button>
-          <button data-key="KeyE">E<small>turn ↻</small></button>
-          <button data-key="KeyA">A<small>left</small></button>
-          <button data-key="KeyS">S<small>back</small></button>
-          <button data-key="KeyD">D<small>right</small></button>
-        </div>
-        <div class="speeds">
-          <label>Linear <input type="number" id="drive-linear" min="0.02" step="0.01"> m/s</label>
-          <label>Turn <input type="number" id="drive-angular" min="0.1" step="0.1"> rad/s</label>
-        </div>
-        <div class="hint">Hold a key to move; release to stop. The base also stops if this page loses focus or the connection.</div>
-      </div>
-    </div>
+
+<div id="scrim" hidden></div>
+<aside id="drawer" aria-label="Connections" inert>
+  <div class="drawer-head"><h2>Connections</h2><button id="conn-close" aria-label="Close">✕</button></div>
+  <div class="drawer-body">
     <div class="group"><h2>Module switches</h2><div id="switches"></div></div>
     <div class="group"><h2>Hardware <span class="summary" id="hw-sum"></span></h2><div id="hardware"></div></div>
     <div class="group"><h2>Software <span class="summary" id="sw-sum"></span></h2><div id="software"></div></div>
+  </div>
+</aside>
+
+<main>
+  <section id="drive-panel">
+    <h2>Chassis control</h2>
+    <div class="switch-card plain">
+      <div class="top"><b>Keyboard drive</b>
+        <button class="toggle" id="drive-toggle" role="switch" aria-checked="false" aria-label="Keyboard drive" title="Switch on"></button></div>
+      <div class="line off" id="drive-line"><span class="dot"></span><span>Off</span></div>
+      <div class="keys disabled" id="keys">
+        <button data-key="KeyQ">Q<small>turn ↺</small></button>
+        <button data-key="KeyW">W<small>forward</small></button>
+        <button data-key="KeyE">E<small>turn ↻</small></button>
+        <button data-key="KeyA">A<small>left</small></button>
+        <button data-key="KeyS">S<small>back</small></button>
+        <button data-key="KeyD">D<small>right</small></button>
+      </div>
+      <div class="speeds">
+        <label>Linear <input type="number" id="drive-linear" min="0.02" step="0.01"> m/s</label>
+        <label>Turn <input type="number" id="drive-angular" min="0.1" step="0.1"> rad/s</label>
+      </div>
+      <div class="hint">Hold a key to move; release to stop. The base also stops if this page loses focus or the connection.</div>
+    </div>
   </section>
 
-  <section>
-    <h2>Debug run</h2>
-    <div class="tabs" id="tabs"></div>
+  <section id="nav-panel">
+    <h2>Navigation <span class="help" title="Click Place, then on the map press where the robot should stand and drag towards where it should face. Without placing: drag to move the map, scroll to zoom. Placing only saves the pose; Go drives the robot there.">?</span>
+      <span class="summary" id="map-sum"></span></h2>
+    <div class="set-bar">
+      <label for="map-set">Map set</label>
+      <select id="map-set"></select>
+      <button id="map-load">Load</button>
+      <span id="map-set-note"></span>
+    </div>
+    <div class="map-grid">
+      <div class="map-col">
+        <div class="map-wrap">
+          <canvas id="map"></canvas>
+          <div class="banner" id="map-banner"></div>
+          <div class="tools"><label id="cost-label" title="Global costmap, in RViz's costmap colours"><input type="checkbox" id="cost-on"> Costmap</label><button id="map-fit" title="Show the whole map">Fit</button><button id="map-robot" title="Centre on the robot">Robot</button></div>
+        </div>
+        <div class="cost-legend" id="cost-legend"></div>
+      </div>
+      <div class="wp-col">
+        <div id="waypoints"></div>
+        <p class="legend" id="wp-file"></p>
+      </div>
+    </div>
+  </section>
+
+  <section id="task-panel">
+    <h2>Task planning <span class="help" title="Every run starts the same way: Start, then the wake word; the robot turns to the voice and listens. Step 3 decides the task: chosen here, or understood by the LLM from what is said. Click a dot on the left of a step to set a breakpoint: the run pauses after that step. &quot;Start here&quot; skips the earlier steps of the task; the robot must already be where that step expects.">?</span></h2>
     <div class="options">
-      <label id="object-wrap">Object <input type="text" id="object" size="10" placeholder="optional"></label>
       <label><input type="checkbox" id="all"> Single step (pause after every step)</label>
     </div>
-    <div class="steps" id="steps"></div>
-    <p class="legend">Click a dot on the left to set a breakpoint <i></i>: the run pauses <b>after</b> that step. "Start here" skips the earlier steps; the robot must already be where that step expects.</p>
+    <div class="steps" id="steps">
+      <div id="steps-common"></div>
+      <div class="step" id="understand">
+        <button class="gutter" data-bp="listen" id="understand-bp" title="Pause once the task is known, before its first step"><i></i></button>
+        <div class="label"><b>understand</b><span>Decide the task</span>
+          <div class="seg" id="mode" role="group" aria-label="How the command is understood">
+            <button data-mode="manual">Choose here</button><button data-mode="llm">LLM understands</button>
+          </div>
+          <div class="tabs" id="tabs"></div>
+          <label id="object-wrap">Object <input type="text" id="object" size="12" placeholder="optional"></label>
+          <div class="hint" id="understand-hint"></div>
+        </div>
+        <div class="side"></div>
+      </div>
+      <div id="steps-task"></div>
+    </div>
+    <p class="legend"><i></i> breakpoint: the run pauses <b>after</b> that step.</p>
     <div class="bar">
       <button class="primary" id="start">▶ Start</button>
       <button class="primary" id="continue" hidden>Continue</button>
@@ -277,36 +375,15 @@ input:focus-visible, button:focus-visible { outline: 2px solid var(--accent); ou
     <div class="notice" id="notice"></div>
   </section>
 
-  <section id="log-panel">
+  <section id="status-panel">
     <h2>Status</h2>
     <div class="state"><span class="big" id="big">—</span><span id="state-text"></span></div>
     <dl class="kv" id="kv"></dl>
-    <div id="log"></div>
   </section>
 
-  <section id="map-panel">
-    <h2>Map and waypoints <span class="summary" id="map-sum"></span></h2>
-    <div class="set-bar">
-      <label for="map-set">Map set</label>
-      <select id="map-set"></select>
-      <button id="map-load">Load</button>
-      <span id="map-set-note"></span>
-    </div>
-    <div class="map-grid">
-      <div>
-      <div class="map-wrap">
-        <canvas id="map"></canvas>
-        <div class="banner" id="map-banner"></div>
-        <div class="tools"><label id="cost-label" title="Global costmap, in RViz's costmap colours"><input type="checkbox" id="cost-on"> Costmap</label><button id="map-fit" title="Show the whole map">Fit</button><button id="map-robot" title="Centre on the robot">Robot</button></div>
-        </div>
-        <div class="cost-legend" id="cost-legend"></div>
-      </div>
-      <div>
-        <div id="waypoints"></div>
-        <p class="legend">Click <b>Place</b>, then on the map press where the robot should stand and drag towards where it should face. Without placing: drag to move the map, scroll to zoom. Placing only saves the pose; <b>Go</b> drives the robot there.</p>
-        <p class="legend" id="wp-file"></p>
-      </div>
-    </div>
+  <section id="log-panel">
+    <h2>Log <button class="mini" id="log-clear" title="Empty the log shown here">Clear</button></h2>
+    <div id="log"></div>
   </section>
 </main>
 
@@ -317,14 +394,14 @@ const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>'
 
 const TASK_NAMES = {FETCH_BOX: 'Fetch from box', FETCH_TABLE: 'Fetch from table', TURN_OFF_LIGHT: 'Turn off light', THROW_TRASH: 'Throw trash'};
 const STEP_TEXT = {
-  turn_to_user: 'Turn to the voice', listen: 'Listen for the command',
+  turn_to_user: 'Wake word, then turn to the voice', listen: 'Listen for the command',
   go_to_source: 'Drive to the pick-up point', pick: 'Arm picks onto the tray', go_to_user: 'Drive to the user',
   present_tray: 'Turn 180° so the tray faces the user', wait_take: 'Wait for the user to take the item', wait_load: 'Wait for the user to load the trash',
   go_to_bin: 'Drive to the bin', drop: 'Arm drops the trash', go_to_switch: 'Drive to the light switch',
   switch_off: 'Arm turns off the light', return_home: 'Return home',
 };
 const STATE_TEXT = {
-  '': 'Task Manager not running', IDLE: 'Idle, waiting for a wake word', TURNING_TO_USER: 'Turning to the user', LISTENING: 'Waiting for a command',
+  '': 'Task Manager not running', IDLE: 'Idle: press Start, then say the wake word', WAIT_WAKE: 'Started: waiting for the wake word', TURNING_TO_USER: 'Turning to the user', LISTENING: 'Waiting for a command',
   NAVIGATING: 'Base moving', MANIPULATING: 'Arm working', WAIT_LOAD: 'Waiting for the user to load the trash and confirm',
   WAIT_TAKE: 'Waiting for the user to take the item and confirm', RETURNING: 'Returning home', PAUSED: 'Paused at a breakpoint, robot stopped',
   COMPLETED: 'Task completed', FAILED: 'Task failed: clear the scene, then reset', CANCELED: 'Canceled',
@@ -339,11 +416,13 @@ const ERROR_TEXT = {
   UNKNOWN_WAYPOINT: 'No such waypoint', BAD_WAYPOINT_VALUE: 'The pose is not a number',
   UNKNOWN_START_STEP: 'The start step is not part of this task', NOT_PAUSED: 'Not at a breakpoint',
   NOT_OWNED: 'Started by the launch file; cannot be switched off here', UNKNOWN_SWITCH: 'No such switch',
+  VOICE_NODE_UNAVAILABLE: 'The voice node is not running: it hears the wake word and submits the task. Start with --voice (voice:=true)',
+  INVALID_TASK: 'Choose one of the four tasks first', NOT_STARTED: 'No run was started',
   NOT_WAITING: 'Not waiting for a user confirmation', NOT_FAILED: 'Not in the failed state', NO_ACTIVE_TASK: 'No task is running',
 };
 
 // What the user chose; kept across reloads.
-const choice = {task: 'FETCH_BOX', bp: [], all: false, startAt: '', object: '', linear: 0.15, angular: 0.8, costmap: true};
+const choice = {understand: 'manual', task: 'FETCH_BOX', bp: [], all: false, startAt: '', object: '', linear: 0.15, angular: 0.8, costmap: true};
 try { Object.assign(choice, JSON.parse(localStorage.getItem('mlkdrg-debug') || '{}')); } catch (e) {}
 const save = () => { try { localStorage.setItem('mlkdrg-debug', JSON.stringify(choice)); } catch (e) {} };
 
@@ -361,9 +440,10 @@ function notice(text, error) { const n = $('notice'); n.textContent = text || ''
 function explain(reply) { if (reply.ok) notice(''); else notice(ERROR_TEXT[reply.error] || reply.error || 'Operation failed', true); }
 
 const active = () => snap && snap.task.state && snap.task.state !== 'IDLE';
-const shownTask = () => (active() && snap.task.task_type) || choice.task;
 const pauseList = () => choice.all ? ['all'] : choice.bp;
-const pushBreakpoints = () => post('/api/breakpoints', {pause_after: pauseList(), start_at: choice.startAt});
+const manual = () => choice.understand !== 'llm';
+const startAt = () => manual() ? choice.startAt : '';
+const pushBreakpoints = () => post('/api/breakpoints', {pause_after: pauseList(), start_at: startAt()});
 
 function checkIndex() {
   const index = {};
@@ -378,7 +458,25 @@ function renderChecks() {
       <span class="detail">${esc(c.detail)}</span>${c.hint && c.status !== 'ok' ? `<span class="hint">${esc(c.hint)}</span>` : ''}</div>`).join(''));
     $(sum).textContent = `${list.filter(c => c.status === 'ok').length} / ${list.length} ok`;
   }
+  // The header button sums the drawer up: red or yellow when something
+  // that is plugged in or running has a problem.
+  const all = snap.checks.hardware.concat(snap.checks.software);
+  const count = status => all.filter(c => c.status === status).length;
+  $('conn-btn').children[1].className = 'dot ' + (count('error') ? 'error' : count('warn') ? 'warn' : 'ok');
+  $('conn-text').textContent = `Connections ${count('ok')}/${all.length}`
+    + (count('error') ? `, ${count('error')} failed` : count('warn') ? `, ${count('warn')} with a problem` : '');
 }
+
+// ---- Connections drawer ----
+function setDrawer(open) {
+  $('drawer').classList.toggle('open', open); $('drawer').inert = !open;
+  $('scrim').hidden = !open; $('conn-btn').setAttribute('aria-expanded', open);
+}
+$('conn-btn').addEventListener('click', e => { setDrawer(!$('drawer').classList.contains('open')); e.currentTarget.blur(); });
+$('conn-close').addEventListener('click', () => setDrawer(false));
+$('scrim').addEventListener('click', () => setDrawer(false));
+window.addEventListener('keydown', e => { if (e.key === 'Escape') setDrawer(false); });
+$('log-clear').addEventListener('click', () => { $('log').innerHTML = ''; });
 
 function renderSwitches() {
   draw('switches', (snap.switches || []).map(s => `<div class="switch-card">
@@ -391,26 +489,36 @@ function renderSwitches() {
   </div>`).join(''));
 }
 
+// The flow, top to bottom: the two steps every run shares (wake word and
+// turn, listen), the step that decides the task (chosen here or by the
+// LLM), then that task's own steps.
 function renderSteps() {
-  const task = shownTask(), running = active(), index = checkIndex();
+  const running = active(), index = checkIndex();
   const t = snap ? snap.task : {state: '', step: ''};
-  const interaction = flows.interaction, steps = flows.tasks[task];
+  const known = running && !!t.task_type;   // the task has been decided
+  // With the LLM there is no task, and so no task steps, until it has
+  // understood the command.
+  const task = known ? t.task_type : manual() ? choice.task : '';
+  const interaction = flows.interaction, steps = task ? flows.tasks[task] : [];
   const names = interaction.concat(steps).map(s => s.name);
-  if (!steps.some(s => s.name === choice.startAt)) choice.startAt = '';
-  const startIndex = choice.startAt ? steps.findIndex(s => s.name === choice.startAt) : 0;
+  if (manual() && !steps.some(s => s.name === choice.startAt)) choice.startAt = '';
+  const startIndex = startAt() ? steps.findIndex(s => s.name === startAt()) : 0;
   const at = running ? names.indexOf(t.step) : -1;
-  const inTask = running && !!t.task_type;
   const missing = new Set();
+  const marked = name => choice.all || choice.bp.includes(name);
 
   const row = (s, i, isTask) => {
     const cls = ['step'];
     const skipped = !running && isTask && i - interaction.length < startIndex;
+    // The pause "after listen" comes once the task is known: its dot is
+    // on the understand row.
+    const dot = s.name !== 'listen';
     if (isTask && i === interaction.length) cls.push('sep');
     if (skipped) cls.push('skipped');
-    if (!choice.all && choice.bp.includes(s.name)) cls.push('bp');
-    if (choice.all) cls.push('bp');
+    if (dot && marked(s.name)) cls.push('bp');
     if (running && at >= 0) {
-      if (i === at) cls.push(t.state === 'PAUSED' ? 'paused' : t.state === 'FAILED' ? 'failed' : t.state === 'COMPLETED' ? 'done' : 'now');
+      if (i === at && s.name === 'listen') cls.push(t.state === 'LISTENING' ? 'now' : 'done');
+      else if (i === at) cls.push(t.state === 'PAUSED' ? 'paused' : t.state === 'FAILED' ? 'failed' : t.state === 'COMPLETED' ? 'done' : 'now');
       // A task submitted directly never went through the interaction.
       else if (i < at && (isTask || sawInteraction)) cls.push('done');
     }
@@ -419,24 +527,38 @@ function renderSteps() {
     if (!running) lacks.forEach(n => missing.add(n));
     const target = s.kind === 'NAVIGATE' ? ` → ${s.target}` : '';
     return `<div class="${cls.join(' ')}">
-      <button class="gutter" data-bp="${s.name}" title="${last ? 'No pause after the last step' : 'Pause after this step'}" ${last || choice.all ? 'disabled' : ''}><i></i></button>
+      <button class="gutter" data-bp="${s.name}" title="${last ? 'No pause after the last step' : 'Pause after this step'}" ${last || choice.all || !dot ? 'disabled' : ''}><i></i></button>
       <div class="label"><b>${s.name}</b><span>${esc(STEP_TEXT[s.name] || '')}${esc(target)}</span>
         ${lacks.length && !running ? `<em>Not ready: ${esc(lacks.join(', '))}</em>` : ''}</div>
-      <div class="side">${isTask && !running ? `<button data-start="${s.name}" class="${choice.startAt === s.name ? 'on' : ''}">${choice.startAt === s.name ? 'Start here ✓' : 'Start here'}</button>` : ''}</div>
+      <div class="side">${isTask && !running && manual() ? `<button data-start="${s.name}" class="${choice.startAt === s.name ? 'on' : ''}">${choice.startAt === s.name ? 'Start here ✓' : 'Start here'}</button>` : ''}</div>
     </div>`;
   };
-  draw('steps', interaction.map((s, i) => row(s, i, false)).join('') + steps.map((s, i) => row(s, i + interaction.length, true)).join(''));
+  draw('steps-common', interaction.map((s, i) => row(s, i, false)).join(''));
+  draw('steps-task', steps.map((s, i) => row(s, i + interaction.length, true)).join('')
+    || '<div class="step sep pending"><span></span><div class="label"><span>The steps of the task appear here once the LLM has understood the command.</span></div><span></span></div>');
 
+  // ---- the step that decides the task
+  const cls = ['step'];
+  if (marked('listen')) cls.push('bp');
+  if (running && t.step === 'listen') cls.push(t.state === 'PAUSED' ? 'paused' : t.state === 'FAILED' ? 'failed' : 'now');
+  else if (known && at >= interaction.length) cls.push('done');
+  $('understand').className = cls.join(' ');
+  $('understand-bp').disabled = choice.all;
+  for (const b of $('mode').children) { b.classList.toggle('on', (b.dataset.mode === 'manual') === manual()); b.disabled = running; }
   draw('tabs', Object.keys(flows.tasks).map(k =>
-    `<button data-task="${k}" class="${k === task ? 'on' : ''}" ${running ? 'disabled' : ''}>${TASK_NAMES[k] || k}<small>${k}</small></button>`).join(''));
-  $('object-wrap').style.display = task.startsWith('FETCH') ? '' : 'none';
+    `<button data-task="${k}" class="${k === task ? 'on' : ''}" ${running || !manual() ? 'disabled' : ''}>${TASK_NAMES[k] || k}<small>${k}</small></button>`).join(''));
+  $('object-wrap').style.display = manual() && task.startsWith('FETCH') ? '' : 'none';
+  $('tabs').title = manual() ? '' : 'The LLM chooses: the task it understood is marked here';
+  $('understand-hint').textContent = known ? `This run: ${TASK_NAMES[t.task_type] || t.task_type}` + (snap.voice && snap.voice.understood ? ` (${snap.voice.understood})` : '')
+    : manual() ? 'The run does the task chosen here, whatever is said after the wake word.'
+    : 'The LLM chooses the task from what is said after the wake word; it is marked above once understood.';
   return [...missing];
 }
 
 function renderState() {
   const t = snap.task, s = t.state;
   $('big').textContent = s || 'offline'; $('big').className = 'big ' + s;
-  $('state-text').textContent = STATE_TEXT[s] || '';
+  $('state-text').textContent = s === 'IDLE' && !snap.wake_needs_start ? 'Idle: any wake word starts the interaction' : STATE_TEXT[s] || '';
   const pill = $('state-pill');
   pill.lastElementChild.textContent = s || 'Task Manager not running';
   pill.firstElementChild.className = 'dot ' + (!s ? '' : s === 'FAILED' ? 'error' : s === 'PAUSED' || s.startsWith('WAIT') ? 'warn' : 'ok');
@@ -445,7 +567,6 @@ function renderState() {
   const voice = snap.voice || {};
   for (const [label, key] of [['Wake', 'wake'], ['Heard', 'heard'], ['Understood as', 'understood'], ['Result', 'result']])
     if (voice[key]) rows.push([label, voice[key]]);
-  if (snap.pending) rows.push(['To submit', `${snap.pending} (waiting for the wake word; sent once LISTENING)`]);
   draw('kv', rows.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join(''));
 
   const motors = $('motors');
@@ -457,19 +578,20 @@ function renderState() {
 
 function renderButtons(missing) {
   const s = snap.task.state, up = !!s;
-  const waiting = s === 'IDLE' && !!snap.pending;
-  $('start').hidden = s !== 'IDLE' && up;
+  const waiting = s === 'WAIT_WAKE';
+  $('start').hidden = up && s !== 'IDLE' && !waiting;
   $('start').disabled = !up || waiting;
   $('start').textContent = waiting ? 'Waiting for the wake word…' : '▶ Start';
   $('continue').hidden = s !== 'PAUSED';
   $('confirm').hidden = !(s === 'WAIT_LOAD' || s === 'WAIT_TAKE');
   $('reset').hidden = s !== 'FAILED';
-  $('cancel').disabled = !up || (s === 'IDLE' && !waiting) || s === 'FAILED';
-  $('object').disabled = active() || waiting;
+  $('cancel').disabled = !up || s === 'IDLE' || s === 'FAILED';
+  $('object').disabled = active();
   const n = $('notice');
   if (!n.classList.contains('error')) {
     if (!up) n.textContent = 'Task Manager not running: ros2 launch mlkdrg_control task_manager.launch.py';
     else if (s === 'IDLE' && missing.length) n.textContent = `Modules this run needs are not ready: ${missing.join(', ')}. You can still start; the run will fail at those steps.`;
+    else if (s === 'IDLE' && !snap.wake_needs_start) n.textContent = 'The Task Manager runs with wait_for_start:=false: a wake word starts the interaction without Start.';
     else n.textContent = '';
   }
 }
@@ -672,13 +794,13 @@ function renderMap() {
       : going.error ? `<div class="trip error">Last drive: ${esc(going.error)}</div>` : '<div class="trip">Arrived</div>';
     const go = mine && !going.done ? `<button class="halt" data-halt="1">■ Stop</button>`
       : `<button class="go" data-go="${esc(wp.id)}" ${p && ready && !moving && !busy ? '' : 'disabled'} title="${esc(!p ? 'Set this pose first' : !ready ? 'The MoveTo server is not running' : busy ? 'A task is running' : moving ? 'Already driving to a pose' : 'Drive the robot to this pose')}">Go</button>`;
-    return `<div class="wp ${placing === wp.id ? 'placing' : ''} ${mine && !going.done ? 'going' : ''}">
-      <div class="top"><span class="swatch" style="background:${wpColor(wp.id)}"></span><b>${esc(wp.label)}</b><small class="src">${esc(wp.id)}</small></div>
-      <div class="where ${p ? '' : 'unset'}">${p ? `x ${p.x.toFixed(2)}  y ${p.y.toFixed(2)}  ${p.yaw_degrees.toFixed(0)}°` : 'Not set'}</div>
-      <div class="used">${wp.used_by.length ? 'Used by ' + esc(wp.used_by.map(t => TASK_NAMES[t] || t).join(', ')) : 'Not used by a task'}</div>
+    const used = wp.used_by.length ? 'used by ' + wp.used_by.map(t => TASK_NAMES[t] || t).join(', ') : 'not used by a task';
+    return `<div class="wp ${placing === wp.id ? 'placing' : ''} ${mine && !going.done ? 'going' : ''}" title="${esc(`${wp.id}: ${used}`)}">
+      <div class="top"><span class="swatch" style="background:${wpColor(wp.id)}"></span><b>${esc(wp.label)}</b>
+        <span class="where ${p ? '' : 'unset'}">${p ? `x ${p.x.toFixed(2)}  y ${p.y.toFixed(2)}  ${p.yaw_degrees.toFixed(0)}°` : 'Not set'}</span></div>
       ${trip}
       <div class="acts">${go}<button data-place="${esc(wp.id)}" class="${placing === wp.id ? 'on' : ''}">${placing === wp.id ? 'Placing…' : 'Place'}</button>
-        <button data-here="${esc(wp.id)}" ${m.robot ? '' : 'disabled'} title="Use the robot's current pose">Robot is here</button>
+        <button data-here="${esc(wp.id)}" ${m.robot ? '' : 'disabled'} title="Use the robot's current pose">Here</button>
         <button data-clear="${esc(wp.id)}" ${p ? '' : 'disabled'}>Clear</button></div>
     </div>`;
   }).join(''));
@@ -738,7 +860,8 @@ canvas.addEventListener('wheel', e => {
   drawMap();
 }, {passive: false});
 window.addEventListener('keydown', e => { if (e.key === 'Escape' && placing) { placing = ''; dragging = null; renderMap(); } });
-window.addEventListener('resize', drawMap);
+// The map fills its panel, so it changes size with the window.
+new ResizeObserver(() => { if (!view.fitted) fitMap(); drawMap(); }).observe(canvas);
 $('map-set').addEventListener('change', () => { if (snap) renderMap(); });
 $('map-load').addEventListener('click', async () => {
   const name = $('map-set').value, live = snap.map.sets.live;
@@ -775,6 +898,9 @@ async function poll() {
         const p = snap.debug.pause_after;
         choice.all = p.includes('all'); if (!choice.all) choice.bp = p;
         choice.startAt = snap.debug.start_at;
+        // ... and how its command is understood.
+        const u = snap.understand;
+        if (u.mode) { choice.understand = u.mode === 'llm' ? 'llm' : 'manual'; if (u.task) { choice.task = u.task; choice.object = u.object; } }
         syncInputs();
       }
     }
@@ -792,6 +918,10 @@ function syncInputs() {
   $('drive-linear').value = choice.linear; $('drive-angular').value = choice.angular;
 }
 
+$('mode').addEventListener('click', e => {
+  const b = e.target.closest('[data-mode]'); if (!b || b.disabled) return;
+  choice.understand = b.dataset.mode; save(); render();
+});
 $('tabs').addEventListener('click', e => {
   const b = e.target.closest('[data-task]'); if (!b || b.disabled) return;
   choice.task = b.dataset.task; choice.startAt = ''; save(); render();
@@ -825,7 +955,7 @@ $('start').addEventListener('click', async () => {
       !confirm('Motors are enabled: the robot will really move after the wake word.\nMake sure the area is clear and someone is watching before you start.')) return;
   $('start').disabled = true; notice('');
   explain(await post('/api/start', {
-    task_type: choice.task, object_name: choice.object, pause_after: pauseList(), start_at: choice.startAt,
+    understand: choice.understand, task_type: choice.task, object_name: choice.object, pause_after: pauseList(), start_at: startAt(),
   }));
 });
 for (const [id, operation] of [['continue', 'CONTINUE'], ['confirm', 'CONFIRM'], ['reset', 'RESET'], ['cancel', 'CANCEL']])

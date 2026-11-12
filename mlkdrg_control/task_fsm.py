@@ -29,6 +29,12 @@ because it needs the voice module and the base to work together:
       -> LISTENING         the voice module records the command
       -> a task (:meth:`TaskFsm.submit`), or back to IDLE
 
+With ``wake_needs_start`` set, a wake word heard while IDLE is refused:
+somebody has to start the run first (``ARM`` on :meth:`TaskFsm.control`,
+the debug console's Start button). That puts the state machine in
+WAIT_WAKE, where the next wake word is taken. One ``ARM`` is good for one
+task; an interaction that ends without a task goes back to WAIT_WAKE.
+
 The tray is on the robot's back. So to hand something over, the robot
 drives up to the user, turns 180 degrees, and waits (WAIT_LOAD for the
 user to put something on the tray, WAIT_TAKE for the user to take
@@ -111,6 +117,10 @@ class FsmConfig:
     # the user, from further off straight ahead than this means the
     # first turn missed: turn again. 0 or less: never turn again.
     realign_min_deg: float = 20.0
+    # True: a wake word starts nothing until ARM (the console's Start)
+    # has put the state machine in WAIT_WAKE. False: any wake word heard
+    # while IDLE starts the interaction.
+    wake_needs_start: bool = False
     # Extra time for a result to arrive after a step's own timeout.
     result_margin_s: float = 5.0
     # Time for a cancelled step to confirm that it stopped.
@@ -144,6 +154,7 @@ class TaskFsm:
         self.waiting = None   # WAIT_LOAD / WAIT_TAKE timing
         self.listening = None  # LISTENING timing
         self.paused = None    # what CONTINUE resumes
+        self.armed = False    # ARM was given and no task has started yet
         self.step = ''        # name of the step running or just finished
         self.error = ''
         self.last_task = ('', '')
@@ -172,17 +183,22 @@ class TaskFsm:
             self.io.log('state', state=state, error=error)
         self.io.publish_status(self.status())
 
+    def _rest(self):
+        """Go to where the next wake word is waited for."""
+        self._set_state('WAIT_WAKE' if self.armed else 'IDLE')
+
     # ---- submitting --------------------------------------------------
 
     def submit(self, task_type, object_name='', description=''):
         """
         Start a task. Returns ``(accepted, task_id, error)``.
 
-        Accepted while IDLE, and while LISTENING after a wake word.
+        Accepted while IDLE or WAIT_WAKE, and while LISTENING after a
+        wake word.
         """
         if self.state == 'FAILED':
             return False, '', 'FAILED_NEEDS_RESET'
-        if self.state not in ('IDLE', 'LISTENING'):
+        if self.state not in ('IDLE', 'WAIT_WAKE', 'LISTENING'):
             return False, '', 'BUSY'
         if task_type not in TASK_FLOWS:
             return False, '', 'INVALID_TASK'
@@ -199,6 +215,7 @@ class TaskFsm:
 
         heard = self.listening is not None
         self.listening = None
+        self.armed = False
         self.task_count += 1
         self.task = {
             'id': f'task_{self.task_count:03d}',
@@ -256,10 +273,14 @@ class TaskFsm:
             return True, False, ''
         if self.state == 'FAILED':
             return False, False, 'FAILED_NEEDS_RESET'
-        if self.state != 'IDLE':
+        if self.state not in ('IDLE', 'WAIT_WAKE'):
             # Moving. The voice module should still listen, so that
             # "stop" can cancel the task.
             return False, False, 'BUSY'
+        if self.state == 'IDLE' and self.config.wake_needs_start:
+            # Nobody started a run: the wake word starts nothing.
+            self.io.log('wake_ignored', reason='NOT_STARTED')
+            return False, False, 'NOT_STARTED'
 
         self.last_task = ('', '')
         turning = (
@@ -486,7 +507,7 @@ class TaskFsm:
         if active['interaction']:
             # A turn that failed must not stop the robot listening.
             if active['canceling']:
-                self._set_state('IDLE')
+                self._rest()
             elif not self._pause('turn_to_user', self._listen):
                 self._listen()
         elif active['canceling']:
@@ -538,7 +559,7 @@ class TaskFsm:
             if now >= self.listening['deadline']:
                 self.listening = None
                 self.io.log('listen_timeout')
-                self._set_state('IDLE')
+                self._rest()
 
     def _abort_active(self, error, now):
         self.active['abort_error'] = error
@@ -579,6 +600,18 @@ class TaskFsm:
             self.io.log('reset')
             self._set_state('IDLE')
             return True, self.state, ''
+        if operation == 'ARM':
+            # Somebody started a run: take the next wake word.
+            if self.state == 'FAILED':
+                return False, self.state, 'FAILED_NEEDS_RESET'
+            if self.state not in ('IDLE', 'WAIT_WAKE'):
+                return False, self.state, 'BUSY'
+            self.armed = True
+            self.step = ''
+            self.last_task = ('', '')
+            self.io.log('armed')
+            self._set_state('WAIT_WAKE')
+            return True, self.state, ''
         if operation == 'CONFIRM':
             # The user says they have loaded or emptied the tray.
             if self.waiting is None:
@@ -599,10 +632,16 @@ class TaskFsm:
             if self.listening is not None:
                 self.listening = None
                 self.io.log('listen_end')
-                self._set_state('IDLE')
+                self._rest()
             return True, self.state, ''
         if operation != 'CANCEL':
             return False, self.state, 'UNKNOWN_OPERATION'
+        # A canceled run needs a new ARM before the next wake word.
+        self.armed = False
+        if self.state == 'WAIT_WAKE':
+            self.io.log('disarmed')
+            self._set_state('IDLE')
+            return True, self.state, ''
         if self.listening is not None:
             self.listening = None
             self._set_state('IDLE')
@@ -643,6 +682,7 @@ class TaskFsm:
 
     def _fail(self, error):
         task, self.task = self.task, None
+        self.armed = False
         self.io.log('task_end', task_id=task['id'] if task else '',
                     result='FAILED', error=error)
         self._set_state('FAILED', error)

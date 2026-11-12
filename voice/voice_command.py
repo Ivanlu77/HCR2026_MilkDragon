@@ -178,7 +178,11 @@ def run(args, turner, on_event=None):
         turn_to = direction.yaw_rad if direction and direction.confidence >= args.min_doa_confidence else None
         if use_xvf and turn_to is None:
             print("  [turn] skipped: no reliable direction")
-        on_event("wake", event=event, turn_to=turn_to)
+        if on_event("wake", event=event, turn_to=turn_to) == "ignore":
+            # Nobody is waiting for a wake word: no answer, no beep, no recording.
+            print("  [wake] ignored")
+            wake_model.reset()
+            return None
         sd.play(sounds[name], rate, device=speaker)
         # sd.play can take ~0.5 s to open the device, so time the answer from when it returns.
         ack_end = time.monotonic() + len(sounds[name]) / rate + MUTE_TAIL

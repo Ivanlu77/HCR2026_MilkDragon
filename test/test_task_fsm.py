@@ -611,3 +611,76 @@ def test_start_at_must_be_a_step_of_the_task():
     """A start step from another task is refused, not ignored."""
     fsm, io, _ = paused_setup(start_at='drop')
     assert fsm.submit('TURN_OFF_LIGHT') == (False, '', 'UNKNOWN_START_STEP')
+
+
+# ---- starting a run before the wake word ----------------------------
+
+@pytest.fixture
+def gated():
+    """Return a state machine where a wake word needs ARM first."""
+    io, clock = FakeIo(), FakeClock()
+    return TaskFsm(io, FsmConfig(wake_needs_start=True), clock), io, clock
+
+
+def test_wake_word_starts_nothing_until_armed(gated):
+    fsm, io, _ = gated
+    assert fsm.wake(True, 60.0) == (False, False, 'NOT_STARTED')
+    assert fsm.state == 'IDLE' and io.goals == []
+    assert fsm.control('', 'ARM') == (True, 'WAIT_WAKE', '')
+    assert fsm.wake(True, 60.0) == (True, True, '')
+    assert fsm.state == 'TURNING_TO_USER'
+
+
+def test_one_arm_is_good_for_one_task(gated):
+    fsm, io, _ = gated
+    fsm.control('', 'ARM')
+    fsm.wake(False)
+    assert fsm.state == 'LISTENING'
+    assert fsm.submit('TURN_OFF_LIGHT')[0]
+    for _ in range(3):
+        finish(fsm, io)
+    assert fsm.state == 'IDLE'
+    assert fsm.wake(False) == (False, False, 'NOT_STARTED')
+
+
+def test_interaction_without_a_task_waits_for_the_wake_word_again(gated):
+    """Nothing understood, or silence: the run is still to come."""
+    fsm, _, clock = gated
+    fsm.control('', 'ARM')
+    fsm.wake(False)
+    fsm.control('', 'LISTEN_END')
+    assert fsm.state == 'WAIT_WAKE'
+    fsm.wake(False)
+    clock.now += fsm.config.listen_timeout_s + 1
+    fsm.tick()
+    assert fsm.state == 'WAIT_WAKE'
+    assert fsm.wake(False) == (True, False, '')
+
+
+def test_cancel_disarms(gated):
+    fsm, _, _ = gated
+    fsm.control('', 'ARM')
+    assert fsm.control('', 'CANCEL') == (True, 'IDLE', '')
+    assert fsm.wake(False) == (False, False, 'NOT_STARTED')
+    # ... also once the interaction has begun.
+    fsm.control('', 'ARM')
+    fsm.wake(False)
+    assert fsm.control('', 'CANCEL') == (True, 'IDLE', '')
+    assert fsm.wake(False) == (False, False, 'NOT_STARTED')
+
+
+def test_arm_is_refused_while_busy_or_failed(gated):
+    fsm, io, _ = gated
+    fsm.submit('TURN_OFF_LIGHT')
+    assert fsm.control('', 'ARM') == (False, 'NAVIGATING', 'BUSY')
+    finish(fsm, io, success=False, error='BLOCKED')
+    assert fsm.control('', 'ARM') == (False, 'FAILED', 'FAILED_NEEDS_RESET')
+
+
+def test_without_the_gate_any_wake_word_is_taken(setup):
+    """The default: as before, and ARM is still allowed."""
+    fsm, _, _ = setup
+    assert fsm.wake(False) == (True, False, '')
+    fsm.control('', 'CANCEL')
+    assert fsm.control('', 'ARM') == (True, 'WAIT_WAKE', '')
+    assert fsm.wake(False) == (True, False, '')
