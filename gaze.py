@@ -3,7 +3,7 @@ Open http://localhost:8080.
 
     python gaze.py [--faces N] [--no-mirror] [--port 8080]
 
-Head pose comes from a 640x360 stream plus stereo depth. Eye gaze (first face only) comes from a crop around
+Head pose comes from a 640x480 stream plus stereo depth. Eye gaze (first face only) comes from a crop around
 both eyes taken on the camera from the full 4056x3040 sensor image, so only a few hundred kB per frame cross USB.
 /pose returns the latest result as JSON, in the camera frame (+x image right, +y image down, +z out of the lens, cm).
 """
@@ -23,14 +23,14 @@ import numpy as np
 from mediapipe.tasks.python import vision
 
 import views
-from eyes import EYES, IRIS_RADIUS, EyeModel, eye_crop_rect, refine_iris
-from head_pose import HeadPoseEstimator, PoseSmoother, facing_angles, intersect_plane
+from field import DEFAULT_PATH as FIELD_PATH, Field, RaySelector, TargetTracker
+from eyes import EYES, IRIS_RADIUS, EyeModel, GazeSmoother, IrisFusion, eye_crop_rect, refine_iris
+from head_pose import HeadPoseEstimator, PoseSmoother, facing_angles
 
 HERE = Path(__file__).parent
 CANONICAL = HERE / "models" / "canonical_face_model.obj"
-W, H = 640, 360
-CAMERA_PLANE = (np.zeros(3), np.array([0.0, 0.0, 1.0]))
-PANELS = ["camera", "eyes", "wall", "top"]
+W, H = 640, 480  # 4:3, the sensor's full height: the camera looks up at standing people and needs the vertical view
+PANELS = ["camera", "eyes", "wall", "top", "field"]
 MAX_EYE_CROP = (1600, 640)
 CALIBRATION_FRAMES = 30
 
@@ -107,7 +107,8 @@ def make_handler(hub, page):
 
 def build_pipeline(p, fps):
     """RGB paired with a full-resolution eye crop of the same sensor frame, plus stereo depth aligned to the RGB.
-    Returns the RGB+eyes queue, the depth queue, and the queue that moves the eye crop."""
+    Returns the RGB+eyes queue, the depth queue, the queue that moves the eye crop, the RGB camera's control queue
+    (exposure) and the accelerometer queue (None when the device has no IMU)."""
     rgb = p.create(dai.node.Camera).build(dai.CameraBoardSocket.CAM_A)
     left = p.create(dai.node.Camera).build(dai.CameraBoardSocket.CAM_B)
     right = p.create(dai.node.Camera).build(dai.CameraBoardSocket.CAM_C)
@@ -137,11 +138,81 @@ def build_pipeline(p, fps):
     sync.setSyncThreshold(datetime.timedelta(milliseconds=10))
     rgb_out.link(sync.inputs["rgb"])
     manip.out.link(sync.inputs["eyes"])
+
+    # The accelerometer gives gravity, hence how the camera is tilted, so its pitch needn't be measured by hand.
+    imu_queue = None
+    if str(p.getDefaultDevice().getConnectedIMU()).upper() not in ("", "NONE"):
+        imu = p.create(dai.node.IMU)
+        imu.enableIMUSensor(dai.IMUSensor.ACCELEROMETER_RAW, 50)
+        imu.setBatchReportThreshold(5)
+        imu.setMaxBatchReports(20)
+        imu_queue = imu.out.createOutputQueue(maxSize=4, blocking=False)
     return (
         sync.out.createOutputQueue(maxSize=2, blocking=False),
         stereo.depth.createOutputQueue(maxSize=1, blocking=False),
         manip.inputConfig.createInputQueue(),
+        rgb.inputControl.createInputQueue(),
+        imu_queue,
     )
+
+
+def face_sensor_rect(pts, low_tr, eye_tr):
+    """The middle of the face (eyes to mouth, cheek to cheek) in full-sensor pixels, for metering exposure."""
+    lo, hi = pts[:, :2].min(0), pts[:, :2].max(0)
+    c, half = (lo + hi) / 2, (hi - lo) * 0.3
+    corners = [c - half, c + half]
+    full = np.array([_xy(eye_tr.invTransformPoint(low_tr.remapPointTo(eye_tr, dai.Point2f(*map(float, q))))) for q in corners])
+    src_w, src_h = eye_tr.getSourceSize()
+    x0, y0 = np.clip(full.min(0), 0, [src_w - 2, src_h - 2]).astype(int)
+    x1, y1 = np.clip(full.max(0), [x0 + 1, y0 + 1], [src_w - 1, src_h - 1]).astype(int)
+    return int(x0), int(y0), int(x1 - x0), int(y1 - y0), int(src_w), int(src_h)
+
+
+class Exposure:
+    """Meters auto-exposure on the tracked face, so a bright background (ceiling lights, windows) doesn't leave the
+    face and eyes too dark to find the iris. With no face, it meters on the middle of the image, where the camera is
+    aimed at the face: metering on the whole image would let ceiling lights darken the face until it can't be found."""
+
+    def __init__(self, control_queue, sensor_size, every=0.5, release_after=10.0):
+        self.queue, self.every, self.release_after = control_queue, every, release_after
+        w, h = sensor_size
+        self.middle = [int(w * 0.3), int(h * 0.25), int(w * 0.4), int(h * 0.5)]
+        self.sent_at, self.seen_at, self.rect = -1e9, -1e9, None
+
+    def update(self, now, rect):
+        """rect: face_sensor_rect() of the tracked face, or None when there is none."""
+        if rect is not None:
+            self.seen_at = now
+            r = list(rect[:4])
+            moved = self.rect is None or max(abs(x - y) for x, y in zip(r, self.rect)) > 0.1 * r[2]
+            if moved and now - self.sent_at >= self.every:
+                self._send(r, now)
+        elif self.rect != self.middle and now - self.seen_at > self.release_after:
+            self._send(self.middle, now)
+
+    def _send(self, r, now):
+        ctrl = dai.CameraControl()
+        ctrl.setAutoExposureRegion(*map(int, r))
+        self.queue.send(ctrl)
+        self.rect, self.sent_at = list(r), now
+
+
+class Gravity:
+    """Low-passed accelerometer reading, turned into 'up' in the camera frame."""
+
+    def __init__(self, imu_to_camera, alpha=0.05):
+        self.M, self.alpha, self.up = np.asarray(imu_to_camera, float), alpha, None
+
+    def update(self, msg):
+        for pk in msg.packets:
+            a = pk.acceleroMeter
+            v = self.M @ np.array([a.x, a.y, a.z])
+            n = np.linalg.norm(v)
+            if not 7.0 < n < 12.5:  # moving, not just gravity
+                continue
+            v /= n
+            self.up = v if self.up is None else (1 - self.alpha) * self.up + self.alpha * v
+        return self.up
 
 
 def _xy(p):
@@ -151,23 +222,27 @@ def _xy(p):
 class EyeTracker:
     """Moves the full-resolution crop to follow the eyes, finds the irises in it, and turns them into a gaze ray.
 
-    Two eye models run side by side on the same frames, one fed MediaPipe's iris landmark from the 640x360 image and
+    Two eye models run side by side on the same frames, one fed MediaPipe's iris landmark from the 640x480 image and
     one the iris refined at full resolution, so their jitter can be compared directly.
+    The gaze itself uses IrisFusion: the refined iris where found, else the landmark corrected toward it, median
+    filtered.
     """
 
-    def __init__(self, K, crop_queue):
+    def __init__(self, K, crop_queue, eye_pitch=None, median_frames=5):
         self.K = K
         self.crop_queue = crop_queue
         self.crop = None
+        self.eye_pitch = eye_pitch
         self.fullres = EyeModel(CANONICAL, K)
         self.lowres = EyeModel(CANONICAL, K)
+        self.fusion = IrisFusion(median_frames)
         self.history = {key: deque(maxlen=30) for key in ("head", "eyes_lowres", "eyes_fullres")}
         self.calibration = None  # list of samples while calibrating
         self.calibrated = False
-        self.smooth = None
+        self.smooth = GazeSmoother()
 
     def update(self, pts, pose, low_tr, eye_msg):
-        """pts: MediaPipe landmarks (px, 640x360 image); pose: unsmoothed head pose for this frame."""
+        """pts: MediaPipe landmarks (px, 640x480 image); pose: unsmoothed head pose for this frame."""
         eye_tr = eye_msg.getTransformation()
         gray = eye_msg.getCvFrame()
         ch, cw = gray.shape[:2]
@@ -175,10 +250,9 @@ class EyeTracker:
         to_low = lambda p: _xy(eye_tr.remapPointTo(low_tr, dai.Point2f(float(p[0]), float(p[1]))))
         fx = eye_tr.getIntrinsicMatrix()[0][0]
 
-        lowres, fullres, overlay = {}, {}, {}
+        lowres, fullres, fused, overlay = {}, {}, {}, {}
         for name, eye in EYES.items():
             iris_low = pts[eye["iris"]]
-            lowres[name] = iris_low
             contour = np.array([to_crop(pts[i]) for i in eye["contour"]])
             guess = to_crop(iris_low)
             E = self.fullres.eyeball_center(pose, name)
@@ -186,48 +260,54 @@ class EyeTracker:
             found = None
             if radius * 1.5 < guess[0] < cw - radius * 1.5 and radius < guess[1] < ch - radius:
                 found = refine_iris(gray, guess, radius, contour)
-            # An eye whose iris wasn't found at full resolution falls back to MediaPipe's landmark.
-            fullres[name] = to_low(found[0]) if found else iris_low
+            low = self.lowres.raw_angles(pose, name, iris_low)
+            lowres[name] = low
+            # fullres: the refined iris, or the bare landmark, as before IrisFusion; kept in recordings to compare.
+            fullres[name] = self.fullres.raw_angles(pose, name, to_low(found[0])) if found else low
+            fused[name] = self.fusion.update(name, low, fullres[name] if found else None)
             e = self.K @ E
             overlay[name] = dict(contour=contour, guess=guess, found=found, eyeball=to_crop(e[:2] / e[2]))
 
         self._move_crop(pts, pose, low_tr, eye_tr, fx)
 
-        gaze = self.fullres.gaze(pose, fullres)
-        gaze_low = self.lowres.gaze(pose, lowres)
+        filtered = self.fusion.filtered()
+        gaze = self.fullres.gaze_from_angles(pose, filtered, self.eye_pitch)
+        gaze_low = self.lowres.gaze_from_angles(pose, lowres, self.eye_pitch)
         for key, d in (("head", pose.forward), ("eyes_lowres", gaze_low.direction), ("eyes_fullres", gaze.direction)):
             self.history[key].append(d)
 
         if self.calibration is not None:
-            self.calibration.append((self.fullres.calibration_error(pose, fullres), self.lowres.calibration_error(pose, lowres)))
+            self.calibration.append(tuple({name: raw[name] - model.lens_angles(pose, name) for name in EYES}
+                                          for model, raw in ((self.fullres, fused), (self.lowres, lowres))))
             if len(self.calibration) >= CALIBRATION_FRAMES:
                 self.fullres.calibrate([s[0] for s in self.calibration])
                 self.lowres.calibrate([s[1] for s in self.calibration])
                 self.calibration, self.calibrated = None, True
-                gaze = self.fullres.gaze(pose, fullres)
+                gaze = self.fullres.gaze_from_angles(pose, filtered, self.eye_pitch)
 
-        if self.smooth is None:
-            self.smooth = gaze
-        else:
-            a = 0.35
-            d = (1 - a) * self.smooth.direction + a * gaze.direction
-            gaze.origin = (1 - a) * self.smooth.origin + a * gaze.origin
-            gaze.direction = d / np.linalg.norm(d)
-            self.smooth = gaze
+        gaze = self.smooth(gaze)
         refined = {name: overlay[name]["found"] is not None for name in EYES}
         # Everything needed to redo calibration or train a classifier offline; eye angles are uncalibrated.
+        r3 = lambda angles: {name: np.round(v, 3).tolist() for name, v in angles.items()}
         sample = {
             "head_R": pose.R.round(5).tolist(),
             "head_pos": pose.position.round(4).tolist(),
             "scale": round(float(pose.scale), 4),
-            "eyes_fullres": {name: self.fullres.raw_angles(pose, name, px).round(3).tolist() for name, px in fullres.items()},
-            "eyes_lowres": {name: self.lowres.raw_angles(pose, name, px).round(3).tolist() for name, px in lowres.items()},
+            "eyes_fullres": r3(fullres),
+            "eyes_lowres": r3(lowres),
+            "eyes_fused": r3(fused),  # fullres, with MediaPipe + running correction where no iris was refined
             "refined": refined,
         }
         return gaze, gray, overlay, refined, sample
 
+    def new_person(self):
+        """Someone else is being tracked: their iris correction differs too."""
+        self.lost()
+        self.fusion = IrisFusion(self.fusion.recent["left"].maxlen)
+
     def lost(self):
-        self.smooth = None
+        self.smooth(None)
+        self.fusion.reset()
         for h in self.history.values():
             h.clear()
 
@@ -277,12 +357,13 @@ class Recorder:
         if now > self.until:
             self.label = None
             return
-        if sample is None:
-            return
+        # Frames with no face are kept too, marked lost, so the analysis can show how often the face was lost.
+        row = {"t": round(time.time(), 3), "label": self.label, "segment": self.segment, **(sample or {"lost": True})}
         self.path.parent.mkdir(exist_ok=True)
         with open(self.path, "a") as f:
-            f.write(json.dumps({"t": round(time.time(), 3), "label": self.label, "segment": self.segment, **sample}) + "\n")
-        self.counts[self.label] = self.counts.get(self.label, 0) + 1
+            f.write(json.dumps(row) + "\n")
+        if sample is not None:
+            self.counts[self.label] = self.counts.get(self.label, 0) + 1
 
     def status(self):
         now = time.monotonic()
@@ -294,11 +375,11 @@ class Recorder:
         }
 
 
-def pose_json(poses, hits, gaze, gaze_hit, eyes, eye_face):
+def pose_json(poses, gaze, eyes, eye_face):
     faces = []
     cm = lambda v: [round(float(x) * 100, 1) for x in v]
     unit = lambda v: [round(float(x), 3) for x in v]
-    for i, (pose, hit) in enumerate(zip(poses, hits)):
+    for i, pose in enumerate(poses):
         if pose is None:
             continue
         yaw, pitch, roll = pose.angles
@@ -307,7 +388,6 @@ def pose_json(poses, hits, gaze, gaze_hit, eyes, eye_face):
             "distance_cm": round(float(np.linalg.norm(pose.position)) * 100, 1),
             "yaw": round(yaw, 1), "pitch": round(pitch, 1), "roll": round(roll, 1),
             "axes": {"x": unit(pose.R[:, 0]), "y": unit(pose.R[:, 1]), "z": unit(pose.R[:, 2])},
-            "hit_cm": cm(hit[:2]) if hit is not None else None,
             "depth_source": pose.depth_source,
         }
         if i == eye_face and gaze is not None:
@@ -315,7 +395,6 @@ def pose_json(poses, hits, gaze, gaze_hit, eyes, eye_face):
             face["gaze"] = {
                 "direction": unit(gaze.direction),
                 "yaw": round(g_yaw, 1), "pitch": round(g_pitch, 1),
-                "hit_cm": cm(gaze_hit[:2]) if gaze_hit is not None else None,
                 "eyes": {name: [round(a, 1) for a in angles] for name, angles in gaze.eyes.items()},
                 "refined": eyes["refined"],
                 "crop": eyes["crop"],
@@ -330,6 +409,7 @@ def main():
     ap.add_argument("--no-mirror", dest="mirror", action="store_false", help="show the views unmirrored")
     ap.add_argument("--port", type=int, default=8080)
     ap.add_argument("--fps", type=int, default=30)
+    ap.add_argument("--field", default=str(FIELD_PATH), help="test field layout (tables, camera) for 'which table'")
     args = ap.parse_args()
 
     hub = Hub()
@@ -343,17 +423,23 @@ def main():
         num_faces=args.faces,
     ))
     smoothers = [PoseSmoother() for _ in range(args.faces)]
-    trails = [deque(maxlen=30) for _ in range(args.faces)]
-    gaze_trail = deque(maxlen=30)
+    ray_trail = deque(maxlen=20)
     recorder = Recorder(HERE / "data" / time.strftime("%Y%m%d-%H%M%S.jsonl"))
+    fld = Field.load(args.field)
+    targets = TargetTracker(fld)
+    selector = RaySelector(fld.classifier)
+    face_count, subject_at = 0, None
 
     with dai.Pipeline() as p:
-        queue, depth_queue, crop_queue = build_pipeline(p, args.fps)
+        queue, depth_queue, crop_queue, control_queue, imu_queue = build_pipeline(p, args.fps)
+        sensor = next(f for f in p.getDefaultDevice().getConnectedCameraFeatures() if f.socket == dai.CameraBoardSocket.CAM_A)
+        exposure = Exposure(control_queue, (sensor.width, sensor.height))
+        gravity = Gravity(fld.imu_to_camera) if imu_queue is not None else None
         calib = p.getDefaultDevice().readCalibration()
         K = np.array(calib.getCameraIntrinsics(dai.CameraBoardSocket.CAM_A, W, H))
         dist = np.zeros(5)
         estimator = HeadPoseEstimator(CANONICAL, K, dist)
-        eye_tracker = EyeTracker(K, crop_queue)
+        eye_tracker = EyeTracker(K, crop_queue, eye_pitch=None if fld.classifier.get("use_eye_pitch", False) else 0.0)
         p.start()
         print(f"streaming on http://localhost:{args.port}", flush=True)
 
@@ -367,6 +453,10 @@ def main():
             rgb_msg, eye_msg = group["rgb"], group["eyes"]
             bgr = rgb_msg.getCvFrame()
             h, w = bgr.shape[:2]
+            if gravity is not None:
+                imu_msg = imu_queue.tryGet()
+                if imu_msg is not None and gravity.update(imu_msg) is not None:
+                    fld.set_up(gravity.up)
             depth_msg = depth_queue.tryGet()
             if depth_msg is not None:
                 depth = depth_msg.getFrame()
@@ -382,15 +472,15 @@ def main():
                 key=lambda pts: pts[:, 0].mean(),
             )
             raw = [estimator.estimate(pts, depth) for pts in faces]
+            # Smoothers go by left-to-right order; when a face appears or drops the order shifts and a smoother
+            # would blend two people, so start them all afresh.
+            if len(faces) != face_count:
+                for smoother in smoothers:
+                    smoother(None)
+                face_count = len(faces)
             poses = [smoothers[i](pose) for i, pose in enumerate(raw)]
             for smoother in smoothers[len(faces):]:
                 smoother(None)
-            hits = [intersect_plane(pose.position, pose.forward, *CAMERA_PLANE) if pose else None for pose in poses]
-            for i, trail in enumerate(trails):
-                if i < len(hits) and hits[i] is not None:
-                    trail.append(hits[i])
-                else:
-                    trail.clear()
 
             if hub.calibrate_requested:
                 hub.calibrate_requested = False
@@ -398,22 +488,57 @@ def main():
             if hub.record_request:
                 recorder.begin(*hub.record_request)
                 hub.record_request = None
-            gaze = gaze_hit = sample = None
+            gaze = sample = None
             eyes_info = {}
-            # Eye gaze follows the biggest face in the image, normally the one nearest the camera.
-            candidates = [i for i, pose in enumerate(raw) if pose is not None and len(faces[i]) > max(e["iris"] for e in EYES.values())]
-            eye_face = max(candidates, key=lambda i: np.ptp(faces[i][:, 0]), default=None)
+            # Eye gaze follows the person nearest the person's spot in field.json, and only within
+            # person.max_offset_cm of it. Others in view, such as whoever runs the test, are ignored: when the
+            # person's own face is lost (turned toward a side table) that counts as lost, not as someone else.
+            off_spot = lambda pose: float(np.linalg.norm(fld.point_to_field(pose.position)[:2] - fld.person_pos))
+            candidates = [i for i, pose in enumerate(raw) if pose is not None and off_spot(pose) <= fld.max_offset
+                          and len(faces[i]) > max(e["iris"] for e in EYES.values())]
+            eye_face = min(candidates, key=lambda i: off_spot(raw[i]), default=None)
             if eye_face is not None:
+                # A jump in position means a different person: drop everything learned from the previous one.
+                here = fld.point_to_field(raw[eye_face].position)
+                if subject_at is not None and np.linalg.norm(here[:2] - subject_at[:2]) > 0.3:
+                    eye_tracker.new_person()
+                    selector.eyes_on = False
+                subject_at = here
                 gaze, gray, overlay, refined, sample = eye_tracker.update(faces[eye_face], raw[eye_face], rgb_msg.getTransformation(), eye_msg)
-                gaze_hit = intersect_plane(gaze.origin, gaze.direction, *CAMERA_PLANE)
                 eye_panel = views.eyes_view(gray, overlay, args.mirror)
                 eyes_info = {"refined": refined, "crop": list(eye_tracker.crop or [])}
             else:
                 eye_tracker.lost()
-            if gaze_hit is not None:
-                gaze_trail.append(gaze_hit)
+            # Which table: eye gaze, or where the head points when the eyes can't be trusted (RaySelector).
+            # Calibration removes a few degrees of bias but isn't required: the tables are tens of degrees apart.
+            head_face = eye_face if eye_face is not None else min(
+                (i for i, pose in enumerate(poses) if pose is not None and off_spot(pose) <= fld.max_offset),
+                key=lambda i: off_spot(poses[i]), default=None)
+            eyes_on = selector.update(raw[eye_face].angles[0] if gaze is not None else 0.0, gaze.eyes if gaze is not None else None)
+            person = ray = eye_point = None
+            rays = {}
+            if head_face is not None:
+                pose = poses[head_face]
+                origin, direction, source = (gaze.origin, gaze.direction, "gaze") if eyes_on else (pose.position, pose.forward, "head")
+                target = targets.update(time.monotonic(), origin, direction, source)
+                person = fld.point_to_field(pose.position)
+                ray = np.array(target["direction"])
+                eye_point = fld.point_to_field(origin)
+                rays["head"] = fld.amplify_head(eye_point, fld.dir_to_field(pose.forward))
+                if gaze is not None:
+                    rays["gaze"] = fld.dir_to_field(gaze.direction)
+                ray_trail.append(ray)
             else:
-                gaze_trail.clear()
+                target = targets.update(time.monotonic())
+                ray_trail.clear()
+            exposure.update(time.monotonic(), None if head_face is None else
+                            face_sensor_rect(faces[head_face], rgb_msg.getTransformation(), eye_msg.getTransformation()))
+            if sample is not None:
+                sample["target"] = target.get("raw")
+                sample["up_cam"] = None if gravity is None or gravity.up is None else gravity.up.round(4).tolist()
+                sample["calibrated"] = eye_tracker.calibrated
+                sample["eye_offsets"] = {key: {name: model.offsets[name].round(3).tolist() for name in EYES}
+                                         for key, model in (("eyes_fullres", eye_tracker.fullres), ("eyes_lowres", eye_tracker.lowres))}
             recorder.add(sample)
 
             # Average the interval, not its inverse: frames arrive in bursts, and averaging 1/dt overstates the rate.
@@ -424,13 +549,20 @@ def main():
             hub.publish({
                 "camera": views.camera_view(bgr, faces, poses, K, dist, args.mirror, gaze),
                 "eyes": eye_panel,
-                "wall": views.wall_view(poses, hits, trails, args.mirror, gaze_hit, gaze_trail),
+                "wall": views.angle_view(fld, target, eye_point, rays, ray_trail),
                 "top": views.top_view(poses, K, w, args.mirror, gaze),
+                "field": views.field_view(fld, target, person, ray),
             }, {
                 "fps": round(1 / frame_dt, 1),
                 "frame": frame_count,
                 "host_ms": round(host_ms, 1),
-                "faces": pose_json(poses, hits, gaze, gaze_hit, eyes_info, eye_face),
+                "faces": pose_json(poses, gaze, eyes_info, eye_face),
+                "target": target,
+                "camera_tilt": {"pitch": round(fld.pitch_deg, 1), "roll": round(fld.roll_deg, 1), "source": fld.tilt_source,
+                                # How far the tracked face is above the image centre, to aim the camera at it.
+                                "face_above_center": None if head_face is None else round(float(np.degrees(np.arctan2(
+                                    -poses[head_face].position[1], poses[head_face].position[2]))), 1)},
+                "person_field_cm": None if person is None else [round(float(v) * 100, 1) for v in person],
                 "jitter_deg": eye_tracker.jitter(),
                 "calibrated": eye_tracker.calibrated,
                 "calibrating": None if eye_tracker.calibration is None else round(len(eye_tracker.calibration) / CALIBRATION_FRAMES, 2),
