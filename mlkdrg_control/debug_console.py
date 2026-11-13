@@ -72,7 +72,7 @@ from ament_index_python.packages import (
     get_package_share_directory,
 )
 from geometry_msgs.msg import Twist
-from mlkdrg_control import map_sets, map_view
+from mlkdrg_control import console_skin, map_sets, map_view
 from mlkdrg_control.nav_goal import RTABMAP_INFO
 from mlkdrg_control.task_fsm import INTERACTION_STEPS, TASK_FLOWS
 from nav2_msgs.action import NavigateToPose
@@ -301,6 +301,8 @@ class DebugConsole(Node):
         declare = self.declare_parameter
         declare('host', '127.0.0.1')
         declare('port', 8090)
+        # The new look (mlkdrg_control/console_skin); false: the plain page.
+        declare('skin', True)
         declare(
             'wheel_port',
             '/dev/serial/by-id/usb-1a86_USB_Single_Serial_58CD176774-if00',
@@ -1293,8 +1295,17 @@ def make_handler(console):
         def do_GET(self):  # noqa: N802
             path, _, query = self.path.partition('?')
             if path == '/':
-                self._send(200, PAGE.read_bytes(),
+                page = PAGE.read_text(encoding='utf-8')
+                if bool(console.get_parameter('skin').value):
+                    page = console_skin.apply(page)
+                self._send(200, page.encode('utf-8'),
                            'text/html; charset=utf-8')
+            elif path.startswith('/skin/'):
+                found = console_skin.asset(path)
+                if found is None:
+                    self._json({'error': 'not found'}, 404)
+                else:
+                    self._send(200, *found)
             elif path == '/api/flows':
                 self._json(dict(flows(), waypoints=map_view.waypoint_table()))
             elif path in ('/api/map.png', '/api/costmap.png'):
