@@ -40,6 +40,7 @@ class SpeakerTracker:
         self.speech_active = False
         self.telemetry_available = False
         self.device_doa = None
+        self.speech_energy = None
         self.direction_status = "unavailable"
         self.state = "idle"
         self.reason = "Waiting for XVF3800 speech direction"
@@ -138,6 +139,11 @@ class SpeakerTracker:
             doa = control.get("DOA_VALUE") or []
             speech = telemetry_fresh and len(doa) >= 2 and bool(doa[1])
             azimuths = control.get("AEC_AZIMUTH_VALUES") or []
+            energies = control.get("AEC_SPENERGY_VALUES") or []
+            try:
+                self.speech_energy = float(energies[3]) if telemetry_fresh and len(energies) >= 4 else None
+            except (TypeError, ValueError):
+                self.speech_energy = None
             valid_angle = False
             angle = None
             if speech and len(azimuths) >= 4:
@@ -222,6 +228,9 @@ class SpeakerTracker:
                 "frame_id": self.frame_id,
                 "positive_direction": "increasing XVF3800 azimuth; verify mounting before motion use",
                 "speech_detected": bool(fresh and self.speech_active),
+                # Vendor speech energy of the auto-selected beam; ambient noise
+                # can raise the speech flag with near-zero energy.
+                "speech_energy": self.speech_energy if fresh else None,
                 "measurement_stamp": self.measurement_stamp,
                 "age_ms": max(0, (now - self.measurement_mono) * 1000) if self.measurement_mono is not None else None,
                 "state": state,

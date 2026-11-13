@@ -21,7 +21,8 @@ setup(
         (join('share', package_name, 'config'), glob('config/*.rules')),
         (join('share', package_name, 'config'), glob('config/*.json')),
         (join('share', package_name, 'scripts'),
-            ['scripts/teleop_terminal.sh']),
+            ['scripts/teleop_terminal.sh',
+             'scripts/fake_xvf_tracking.py']),
     ],
     install_requires=['setuptools', 'numpy', 'depthai>=3.6,<4'],
     zip_safe=True,
@@ -53,6 +54,7 @@ setup(
             'keyboard_teleop = mlkdrg_control.keyboard_teleop:main',
             'direction_calibrate = '
             'mlkdrg_control.direction_calibrate:main',
+            'speaker_turn = mlkdrg_control.speaker_turn:main',
         ],
     },
 )
