@@ -37,6 +37,9 @@
   #rec-label { flex: 1 1 12em; min-width: 0; }
   #rec-seconds { width: 4.5em; }
   #rec-status.live { color: #ffd34d; font-weight: 600; }
+  #target { font-size: 28px; font-weight: 700; color: #3cc8ff; }
+  #target.none { color: var(--muted); }
+  #aim.warn { color: #ffd34d; font-weight: 600; }
 </style>
 </head>
 <body>
@@ -66,8 +69,16 @@
   </div>
   <div class="col">
     <section class="card">
-      <h2>Hit point <span>· on the vertical plane through the camera, from the person’s view, 20 cm grid. Circle = head direction, white dot = eye gaze</span></h2>
-      <img src="/stream/wall" alt="Hit point chart">
+      <h2>Which table is being looked at <span>· field from above, 12 o’clock at the top, white line = the ray used to decide (head direction when there is no eye gaze)</span></h2>
+      <div class="info"><span id="target" class="none">—</span> <span class="sub" id="target-detail"></span>
+        <p class="sub" id="aim"></p></div>
+      <img src="/stream/field" alt="Field from above">
+      <p class="sub info" id="target-angles"></p>
+    </section>
+    <section class="card">
+      <h2>Gaze angles <span>· as seen from the person’s eyes: horizontal = left/right (0° = facing the camera, the person’s left on the left), vertical = up/down (0° = level), 30° grid. Shaded spans = each table’s angular range, box = camera. Circle = head direction, white dot = eye gaze (filled/thick = the one used to decide), grey line = recent track</span></h2>
+      <img src="/stream/wall" alt="Gaze angle chart">
+      <p class="sub info">Only the left/right direction picks the table; up/down only rules out the floor and the ceiling. With the camera below the face, the eyes’ up/down reading is unreliable, so the eye ray takes its pitch from the head.</p>
     </section>
     <section class="card">
       <h2>Top view <span>· looking down from above, white line = gaze</span></h2>
@@ -76,7 +87,7 @@
     <section class="card">
       <h2>Jitter <span>· RMS deviation over the last second while head and eyes hold still on one point; lower is steadier</span></h2>
       <div class="info"><table id="jitter"><tr><td class="muted">Waiting for data…</td></tr></table>
-        <p class="sub">All three rows use the same frames. Full resolution only improves left/right; for up/down both eye paths use MediaPipe’s estimate.</p></div>
+        <p class="sub">All three rows use the same frames. The row actually used: the full-resolution iris when it is found; otherwise the MediaPipe iris corrected by the difference between the two, then a median of the last 5 frames. The eyes’ up/down direction comes from the head’s pitch (use_eye_pitch in field.json).</p></div>
     </section>
     <section class="card">
       <h2>Record <span>· look steadily at a target to record head and eye data, for measuring accuracy or training a classifier</span></h2>
@@ -101,19 +112,36 @@
   document.getElementById("mirror-note").textContent = MIRROR ? "· mirrored, like looking in a mirror" : "";
   const fmt = (v, d = 1) => (v >= 0 ? "+" : "") + v.toFixed(d);
   const vec = (v, d = 1) => "(" + v.map(x => fmt(x, d)).join(", ") + ")";
-  const JITTER = [["head", "Head direction"], ["eyes_lowres", "Eyes · 640×360 iris"], ["eyes_fullres", "Eyes · full-res iris"]];
+  const JITTER = [["head", "Head direction"], ["eyes_lowres", "Eyes · 640×480 iris"], ["eyes_fullres", "Eyes · used (full-res + correction + median)"]];
 
-  function hitText(hit, what) {
-    if (!hit) return `${what} not pointing toward the camera’s side`;
-    // Camera +x is the person's left when they face the camera; +y is down.
-    const [x, y] = hit;
-    const side = Math.abs(x) < 3 ? "at the camera" : `${Math.abs(x).toFixed(0)} cm ${x > 0 ? "left" : "right"} of the camera`;
-    const height = Math.abs(y) < 3 ? "same height" : `${Math.abs(y).toFixed(0)} cm ${y < 0 ? "above" : "below"}`;
-    return `${side}, ${height}`;
-  }
   const eyeText = a => a ? `left/right ${fmt(a[0])}°, up/down ${fmt(a[1])}°` : "—";
 
+  const SOURCE = { gaze: "eye gaze", head: "head direction (head turned too far, or the two eyes disagree)", lost: "face lost, keeping the direction the head turned" };
+  const turnText = y => Math.abs(y) < 1 ? "facing the camera" : `turned ${Math.abs(y).toFixed(0)}° to the ${y > 0 ? "left (9 o’clock)" : "right (3 o’clock)"}`;
+  function renderTarget(t, person, calibrated, tilt) {
+    const el = document.getElementById("target"), detail = document.getElementById("target-detail");
+    el.textContent = t && t.name ? t.name : (t && t.robot ? "Robot" : t && t.source ? "Not at any table" : "Nobody");
+    el.classList.toggle("none", !(t && t.name));
+    let d = t && t.source ? SOURCE[t.source] : "";
+    if (t && t.source === "lost") d += ` (${t.lost_s} s)`;
+    if (t && t.via_robot) d += " · the ray crosses the robot first; the person may be looking at the robot";
+    if (!calibrated && t && t.source === "gaze") d += " · eyes not calibrated, may be a few degrees off";
+    if (tilt) d += ` · camera tilted ${tilt.pitch >= 0 ? "up" : "down"} ${Math.abs(tilt.pitch).toFixed(0)}°, roll ${tilt.roll.toFixed(0)}° (${tilt.source === "imu" ? "measured by IMU" : "field.json"})`;
+    if (person) d += ` · person at (${person[0].toFixed(0)}, ${person[1].toFixed(0)}) cm in the field, head height ${person[2].toFixed(0)} cm`;
+    detail.textContent = d;
+    const aim = document.getElementById("aim"), off = tilt ? tilt.face_above_center : null;
+    const known = off !== null && off !== undefined;
+    aim.textContent = !known ? ""
+      : Math.abs(off) <= 8 ? `Face is near the image centre (${Math.abs(off).toFixed(0)}° ${off >= 0 ? "above" : "below"}): camera angle is good`
+      : `Face is ${Math.abs(off).toFixed(0)}° ${off > 0 ? "above" : "below"} the image centre: tilt the camera ${off > 0 ? "up" : "down"} by about ${Math.abs(off).toFixed(0)}°, to about ${(tilt.pitch + off).toFixed(0)}°`;
+    aim.classList.toggle("warn", known && Math.abs(off) > 8);
+    document.getElementById("target-angles").textContent = t && t.angles_deg
+      ? "Angle from the gaze ray to each table: " + Object.entries(t.angles_deg).map(([k, v]) => `${k} ${v === null ? "out of reach" : v.toFixed(0) + "°"}`).join(", ")
+        + `; ${turnText(t.yaw_from_camera)}` : "";
+  }
+
   function render(data) {
+    renderTarget(data.target, data.person_field_cm, data.calibrated, data.camera_tilt);
     document.getElementById("status").textContent = `${data.fps} fps`;
     const note = document.getElementById("calib-note"), btn = document.getElementById("calib");
     if (data.calibrating !== null) {
@@ -143,7 +171,6 @@
     box.innerHTML = data.faces.map((f, i) => {
       const g = f.gaze;
       const gazeRows = g ? `
-        <tr><td>Gaze hit point</td><td><b>${hitText(g.hit_cm, "Gaze")}</b></td></tr>
         <tr><td>Gaze direction</td><td>left/right ${fmt(g.yaw)}°, up/down ${fmt(g.pitch)}° <span class="muted">(relative to facing the camera)</span></td></tr>
         <tr><td>Right / left eye</td><td>${eyeText(g.eyes.right)} / ${eyeText(g.eyes.left)} <span class="muted">(relative to the head)</span></td></tr>
         <tr><td>Full-res iris</td><td>right eye ${g.refined.right ? "✓" : "✗ low-res used instead"}, left eye ${g.refined.left ? "✓" : "✗ low-res used instead"}
@@ -152,7 +179,6 @@
       <div class="face"><table>
         ${data.faces.length > 1 ? `<tr><td>Person</td><td>#${i + 1}</td></tr>` : ""}
         ${gazeRows}
-        <tr><td>Head hit point</td><td>${hitText(f.hit_cm, "Head")}</td></tr>
         <tr><td>Head position</td><td>${vec(f.position_cm)} cm</td></tr>
         <tr><td>Distance to camera</td><td>${f.distance_cm.toFixed(0)} cm <span class="muted">(${f.depth_source === "stereo" ? "stereo depth" : "estimated from average face size"})</span></td></tr>
         <tr><td>Head yaw / pitch / roll</td><td>${fmt(f.yaw)}° / ${fmt(f.pitch)}° / ${fmt(f.roll)}°</td></tr>
