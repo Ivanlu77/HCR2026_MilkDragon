@@ -7,11 +7,15 @@ PROJECT_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$PROJECT_ROOT"
 source "$PROJECT_ROOT/lerobot/.venv/bin/activate"
 
-RIGHT_WRIST_CAMERA="${RIGHT_WRIST_CAMERA:-/dev/v4l/by-path/pci-0000:04:00.3-usb-0:2.2:1.0-video-index0}"
-LEFT_WRIST_CAMERA="${LEFT_WRIST_CAMERA:-/dev/v4l/by-path/pci-0000:04:00.3-usb-0:2.4.3:1.0-video-index0}"
+RIGHT_WRIST_CAMERA="${RIGHT_WRIST_CAMERA:-/dev/video2}"
+LEFT_WRIST_CAMERA="${LEFT_WRIST_CAMERA:-/dev/video4}"
 FOLLOWER_ID="${FOLLOWER_ID:-follower_arm}"
 LEADER_ID="${LEADER_ID:-leader_arm}"
 OAK_PORT="${OAK_PORT:-5555}"
+# Gripper max torque in 0.1% units (0-1000). Override per arm with LEFT_/RIGHT_GRIPPER_TORQUE.
+GRIPPER_TORQUE="${GRIPPER_TORQUE:-200}"
+LEFT_GRIPPER_TORQUE="${LEFT_GRIPPER_TORQUE:-$GRIPPER_TORQUE}"
+RIGHT_GRIPPER_TORQUE="${RIGHT_GRIPPER_TORQUE:-$GRIPPER_TORQUE}"
 export OAK_PORT
 
 camera_source() {
@@ -29,16 +33,19 @@ cmd=(
   --robot.type=mixed_so_follower
   --robot.left_arm_config.port=/dev/serial/by-id/usb-1a86_USB_Single_Serial_5AE6085963-if00
   --robot.right_arm_config.port=/dev/serial/by-id/usb-1a86_USB_Single_Serial_58CD176748-if00
+  --robot.left_arm_config.max_gripper_torque="$LEFT_GRIPPER_TORQUE"
+  --robot.right_arm_config.max_gripper_torque="$RIGHT_GRIPPER_TORQUE"
   --robot.id="$FOLLOWER_ID"
   --teleop.type=mixed_so_leader
   --teleop.left_arm_config.port=/dev/serial/by-id/usb-1a86_USB_Single_Serial_58FA092587-if00
   --teleop.right_arm_config.port=/dev/serial/by-id/usb-1a86_USB_Single_Serial_5A46084459-if00
   --teleop.id="$LEADER_ID"
-  --robot.left_arm_config.cameras="{wrist: {type: opencv, index_or_path: $LEFT_WRIST_SOURCE, width: 640, height: 480, fps: 30, fourcc: 'MJPG'}}"
-  --robot.right_arm_config.cameras="{wrist: {type: opencv, index_or_path: $RIGHT_WRIST_SOURCE, width: 640, height: 480, fps: 30, fourcc: 'MJPG'}}"
+  --robot.left_arm_config.cameras="{wrist: {type: opencv, index_or_path: $LEFT_WRIST_SOURCE, width: 640, height: 480, fps: 30, fourcc: 'MJPG', backend: 200}}"
+  --robot.right_arm_config.cameras="{wrist: {type: opencv, index_or_path: $RIGHT_WRIST_SOURCE, width: 640, height: 480, fps: 30, fourcc: 'MJPG', backend: 200}}"
   --robot.cameras="{head: {type: zmq, server_address: '127.0.0.1', port: $OAK_PORT, camera_name: head, width: 640, height: 480, fps: 30}}"
   --fps=30
   --display_data=true
+  --display_compressed_images=true
   --display_mode=rerun
   "$@"
 )

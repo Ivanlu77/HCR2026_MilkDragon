@@ -9,12 +9,12 @@ PROJECT_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 source "$PROJECT_ROOT/lerobot/.venv/bin/activate"
 
 REPO_ID="${1:-jay/recording}"
-TASK="${2:-Pick and place the vial from the table to the platform.}"
+TASK="${2:-Reach and turn off the light switch.}"
 # Keep datasets under the project's data folder, separated by repository ID.
 DATASET_ROOT="$PROJECT_ROOT/data/$REPO_ID"
 RESUME=false
 [[ -f "$DATASET_ROOT/meta/info.json" ]] && RESUME=true
-WRIST_CAMERA="${WRIST_CAMERA:-/dev/v4l/by-path/pci-0000:04:00.3-usb-0:2.2:1.0-video-index0}"
+WRIST_CAMERA="${WRIST_CAMERA:-/dev/video2}"
 WRIST_SOURCE="'$WRIST_CAMERA'"
 if [[ "$WRIST_CAMERA" =~ ^[0-9]+$ ]]; then
   WRIST_SOURCE="$WRIST_CAMERA"
@@ -103,7 +103,7 @@ lerobot-record \
   --teleop.type=so101_leader \
   --teleop.port=/dev/serial/by-id/usb-1a86_USB_Single_Serial_5A46084459-if00 \
   --teleop.id=leader_arm_right \
-  --robot.cameras="{wrist: {type: opencv, index_or_path: $WRIST_SOURCE, width: 640, height: 480, fps: 30}, head: {type: zmq, server_address: '127.0.0.1', port: $OAK_PORT, camera_name: head, width: 640, height: 480, fps: 30}}" \
+  --robot.cameras="{wrist: {type: opencv, index_or_path: $WRIST_SOURCE, width: 640, height: 480, fps: 30, backend: 200}, head: {type: zmq, server_address: '127.0.0.1', port: $OAK_PORT, camera_name: head, width: 640, height: 480, fps: 30}}" \
   --dataset.repo_id="$REPO_ID" \
   --dataset.root="$DATASET_ROOT" \
   --dataset.single_task="$TASK" \
@@ -113,4 +113,5 @@ lerobot-record \
   --dataset.reset_time_s=30 \
   --dataset.push_to_hub=false \
   --resume="$RESUME" \
-  --display_data=true
+  --display_data=true \
+  --display_compressed_images=true

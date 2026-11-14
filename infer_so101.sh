@@ -6,7 +6,7 @@ set -euo pipefail
 PROJECT_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 MODEL_PATH="${MODEL_PATH:-$PROJECT_ROOT/models/Act_1103}"
 ROBOT_PORT="${ROBOT_PORT:-/dev/serial/by-id/usb-1a86_USB_Single_Serial_58CD176748-if00}"
-WRIST_CAMERA="${WRIST_CAMERA:-/dev/v4l/by-path/pci-0000:04:00.3-usb-0:2.2:1.0-video-index0}"
+WRIST_CAMERA="${WRIST_CAMERA:-/dev/video2}"
 OAK_PORT="${OAK_PORT:-5555}"
 DURATION="${DURATION:-60}"
 export OAK_PORT
@@ -27,7 +27,7 @@ cmd=(
   --robot.id=follower_arm_right
   --robot.use_degrees=true
   --robot.max_relative_target=10.0
-  --robot.cameras="{wrist: {type: opencv, index_or_path: $WRIST_SOURCE, width: 640, height: 480, fps: 30}, head: {type: zmq, server_address: '127.0.0.1', port: $OAK_PORT, camera_name: head, width: 640, height: 480, fps: 30}}"
+  --robot.cameras="{wrist: {type: opencv, index_or_path: $WRIST_SOURCE, width: 640, height: 480, fps: 30, backend: 200}, head: {type: zmq, server_address: '127.0.0.1', port: $OAK_PORT, camera_name: head, width: 640, height: 480, fps: 30}}"
   --fps=30
   --duration="$DURATION"
   --interactive=true
