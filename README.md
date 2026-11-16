@@ -9,7 +9,7 @@ cup") so you can measure accuracy or train a per-person classifier of what someo
 
 ## How it works
 
-- **Head pose.** MediaPipe Face Landmarker finds 478 face landmarks in a 640x360 RGB stream. About 60 landmarks on
+- **Head pose.** MediaPipe Face Landmarker finds 478 face landmarks in a 640x480 RGB stream. About 60 landmarks on
   rigid parts of the face (forehead, eye corners, nose, cheekbones) are matched to MediaPipe's canonical 3D face
   with PnP, using the OAK-D's factory calibration.
 - **Metric position.** PnP alone assumes an average-sized face. Stereo depth aligned to the RGB image gives the real
@@ -30,7 +30,8 @@ This is a research prototype.
 - On synthetic eye images, iris refinement is accurate to about 0.05 px horizontally. Real images are worse
   (lighting, glasses, reflections).
 - Vertical eye angle is much less precise than horizontal, for the eyelid reason above.
-- Eye gaze follows one face: the biggest in the image.
+- Eye gaze follows one face: the one nearest `person.position` in `field.json`. Run with `--faces 2` when
+  someone else, such as whoever runs the test, is also in view.
 - Faces turned more than about 60 degrees away from the camera are not detected.
 
 ## Hardware
@@ -96,9 +97,9 @@ python gaze.py --faces 2    # track up to two people
 | `--port` | 8080 | web page port; the server listens on localhost only |
 | `--fps` | 30 | camera frame rate |
 
-The page shows the camera image with the head axes and gaze ray, the full-resolution eye crop, where the head and
-eyes point on the vertical plane through the camera, a top-down view, live jitter for head and eye gaze, and the
-numbers.
+The page shows the camera image with the head axes and gaze ray, the full-resolution eye crop, the field from above
+with the table being looked at, where the head and eyes point as angles seen from the person's eyes (with each
+table's span), a top-down view, live jitter for head and eye gaze, and the numbers.
 
 ### Coordinate frames
 
@@ -110,9 +111,9 @@ numbers.
 
 ### JSON
 
-`GET /pose` returns the latest frame: per face, the head position (cm), distance, yaw/pitch/roll, head axes, where
-the head's ray meets the camera plane, and for the eye-tracked face a `gaze` object with direction, angles, hit
-point and per-eye angles. It also reports fps, jitter and calibration and recording state.
+`GET /pose` returns the latest frame: per face, the head position (cm), distance, yaw/pitch/roll and head axes, and
+for the eye-tracked face a `gaze` object with direction, angles and per-eye angles. It also reports the table being
+looked at (`target`), camera tilt, fps, jitter and calibration and recording state.
 
 ## Measuring accuracy and recording training data
 
@@ -127,18 +128,71 @@ The page's labels are in Chinese; the button and card names below are as they ap
 4. Analyse:
 
    ```bash
-   python analyze.py data/*.jsonl
+   python analyze.py              # every recording in data/; or name the files
    ```
 
    For each target it prints where the head and eyes pointed and how steadily, then how well a nearest-centre
    classifier tells the targets apart on recordings it wasn't trained on, using the head alone, head + eyes from
-   the 640x360 image, and head + eyes from the full-resolution crop.
+   the 640x480 image, and head + eyes from the full-resolution crop.
+
+## Which table is the person looking at
+
+`field.json` models the test field: three tables at 9 (left), 12 (middle) and 3 (right) o'clock around a free
+floor area, the robot in the middle with the camera facing the person, who stands at 6 o'clock. Every frame a ray
+is moved into the field frame. The tables lie in different directions around the person, so the answer is the
+table whose horizontal span, seen from the person's eyes, contains the ray's horizontal direction, or the nearest
+one within `max_angle_deg`. Up and down only rule out the floor right in front and the ceiling (`min_pitch_deg`,
+`max_pitch_deg`). The answer is in `/pose` as `target`, and the page shows it on a top-down view of the field and on
+an angle chart from the person's eyes.
+
+- **Which ray.** Eye gaze, unless the head is turned more than `eyes_max_head_yaw_deg` or the two eyes disagree by
+  more than `eyes_max_disagree_deg`. Then the head's direction, with its sideways angle scaled by `head_yaw_gain`,
+  because people turn the head only part of the way and the eyes do the rest. Once on the eyes, both limits are
+  `eyes_hysteresis_deg` looser, so the ray doesn't flick between the two. Calibrating the eyes removes a few
+  degrees of bias.
+- **Steady answers.** With the camera below the face, the eyes' up/down reading barely changes between targets, so
+  by default (`use_eye_pitch: false`) the eye ray takes its pitch from the head. The full-resolution iris is found in
+  only some frames; frames without it use MediaPipe's iris corrected by the running difference between the two,
+  and a 5-frame median removes single misreads. The current table is kept until the ray is `hysteresis_deg` past
+  its edge, and a new answer must hold for `dwell_frames` frames.
+- **Camera tilt.** Measured by the OAK-D's accelerometer, so the camera can be tilted to put the face in the middle
+  of the image without editing `field.json`. The page shows the measured tilt.
+- **Exposure.** Metered on the face, so bright ceiling lights or windows behind the person don't leave the eyes too
+  dark to read.
+- **The robot.** It stands between the person and the middle table. A ray that crosses the robot first still
+  reports the table behind it, flagged `via_robot`: looking at the robot and looking past it at the middle table
+  can't be told apart. Set `robot_blocks` to report nothing instead.
+- **Lost face.** Looking at a side table often means turning the head more than 60 degrees, where the face is lost.
+  A brief dropout keeps the current answer; a loss while turned toward a side keeps that side's table until the
+  face returns.
+
+Field frame, in cm: origin at the centre of the free area, +x toward 3 o'clock, +y toward 12 o'clock, z up from the
+floor. Angles from the camera are positive toward the person's left (9 o'clock), as elsewhere in this project.
+
+```bash
+python field.py        # where each table lies as seen from the person, distances, and how much the robot hides
+```
+
+Before use, fill in what `field.json` lists under `_unmeasured`. Tilt the camera so the person's face is near the
+middle of the image: at the bottom edge it is seen from below, gets cut off for shorter people, and the eyes are
+hard to read. Then check on site:
+
+1. Stand on a marked spot, for example `person.position`. The page shows where it sees the person in the field.
+2. Wrong sideways position: the robot's heading is off. A person on the centre line shown at x cm, d cm from the
+   camera, means `camera.facing_deg` should grow by about atan(x / d) (10 cm at 57 cm is 10 degrees).
+3. Wrong distance or head height: fix `camera.position` or `camera.pitch_deg`.
+
+To measure accuracy, calibrate the eyes, then record with the table ids as labels (`left`/`middle`/`right`)
+and run `analyze.py`. It scores the field model, which needs no training, next to the
+learned classifier, suggests a `head_yaw_gain` for this person, and replays the live decision frame by frame
+before and after the anti-jitter changes, counting how often the reported table jumped during each recording.
 
 ## Tests
 
 ```bash
 python test_head_pose.py
 python test_eyes.py
+python test_field.py
 ```
 
 These check the geometry and iris refinement against synthetic data and need no camera.
@@ -152,6 +206,7 @@ These check the geometry and iris refinement against synthetic data and need no 
 | `eyes.py` | eye model, full-resolution iris refinement, calibration |
 | `views.py` | drawing of the page's panels |
 | `page.html` | web page |
+| `field.py`, `field.json` | test field model and which-table classifier |
 | `analyze.py` | analysis of recorded sessions |
 | `download_models.py` | fetches the MediaPipe model files into `models/` |
 
