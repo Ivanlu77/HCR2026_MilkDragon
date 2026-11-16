@@ -51,6 +51,8 @@ setup(
             'mouse_odom = mlkdrg_control.mouse_odom:main',
             'phone_compass = mlkdrg_control.phone_compass:main',
             'mouse_distance_test = mlkdrg_control.mouse_distance_test:main',
+            'mouse_rotation_calibrate = '
+            'mlkdrg_control.mouse_rotation_calibrate:main',
             'move_to_server = mlkdrg_control.move_to_server:main',
             'task_manager = mlkdrg_control.task_manager_node:main',
             'sim_robot = mlkdrg_control.sim_robot:main',

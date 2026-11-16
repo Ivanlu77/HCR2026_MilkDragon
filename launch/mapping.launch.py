@@ -155,8 +155,8 @@ def generate_launch_description():
         DeclareLaunchArgument(
             'mouse_device',
             default_value=(
-                '/dev/input/by-id/'
-                'usb-PixArt_HP_USB_Optical_Mouse-event-mouse'
+                '/dev/input/by-path/'
+                'platform-3610000.usb-usb-0:1.1:1.0-event-mouse'
             ),
         ),
         DeclareLaunchArgument('use_compass', default_value='true'),

@@ -125,7 +125,7 @@ servo boards, the floor mouse and the microphone. Check:
 ```bash
 groups                                # dialout and plugdev are listed
 ls -l /dev/serial/by-id/              # wheel and arm servo boards
-ls -l /dev/input/by-id/*event-mouse   # the floor mouse
+ls -l /dev/input/by-path/*event-mouse # floor mice, by USB port
 lsusb                                 # OAK-D (03e7:...), reSpeaker (2886:001a)
 ```
 

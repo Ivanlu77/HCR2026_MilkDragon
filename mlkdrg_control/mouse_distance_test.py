@@ -61,7 +61,7 @@ class MouseDistanceTest(Node):
         self.declare_parameter('timeout_s', 60.0)
         self.declare_parameter(
             'device',
-            '/dev/input/by-id/usb-PixArt_HP_USB_Optical_Mouse-event-mouse',
+            '/dev/input/by-path/platform-3610000.usb-usb-0:1.1:1.0-event-mouse',
         )
         param = self.get_parameter
         self.target = int(param('counts').value)

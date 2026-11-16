@@ -68,7 +68,7 @@ three launch files; edit the YAML files for the rest.
 | Height of `base_link` | 0.05 m | `base_height:=` (also sets RTAB-Map's grid heights) |
 | Wheel / encoder direction | `[1,1,1]` / follows `wheel_signs` | `wheel_signs:=` `encoder_signs:=` |
 | Camera position / pitch | `(0, 0, 1.0)` m / 0.5323 rad | `cam_pos_x/y/z:=` `cam_pitch:=` |
-| Mouse device | `/dev/input/by-id/usb-PixArt_HP_USB_Optical_Mouse-event-mouse` | `mouse_device:=` |
+| Mouse device | `/dev/input/by-path/platform-3610000.usb-usb-0:1.1:1.0-event-mouse` (centre mouse, USB port 1.1; see `config/odometry_sensors.yaml`) | `mouse_device:=` |
 | Mouse scale / mount | 587.9 CPI, -1.21°, (0.0034, 0.0017) m | `config/odometry_sensors.yaml` |
 | Compass mount offset, declination | 0°, 0° | `config/odometry_sensors.yaml` |
 | Nav2 robot radius / inflation | 0.09 / 0.14 m (see [Known limits](#9-known-limits)) | `config/nav2.yaml` |
