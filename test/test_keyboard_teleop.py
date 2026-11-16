@@ -1,6 +1,7 @@
 """Tests for turning a terminal's key presses into held keys."""
 
 import math
+import time
 
 from mlkdrg_control.keyboard_teleop import (
     FIRST_HOLD_S,
@@ -58,3 +59,31 @@ def test_two_keys_combine_without_going_faster():
     keys.press('e', 0.1)
     x, y, turn = keys.direction(0.2)
     assert math.isclose(math.hypot(x, y), 1.0) and x == y and turn == -1
+
+
+def test_plus_and_minus_scale_both_speeds_and_keep_driving():
+    """+/- change forward and turn speed together, within limits."""
+    import pytest
+    import rclpy
+    from mlkdrg_control.keyboard_teleop import (
+        KeyboardTeleop, MAX_SCALE, MIN_SCALE,
+    )
+    rclpy.init()
+    try:
+        node = KeyboardTeleop()
+        speed, turn = node.speed, node.turn
+        node.on_key('w')
+        assert node.on_key('+') == pytest.approx((speed * 1.1, turn * 1.1))
+        assert node.on_key('-') == pytest.approx((speed, turn))
+        assert node.on_key('=') == pytest.approx((speed * 1.1, turn * 1.1))
+        # A speed key is not "any other key": W still counts as held.
+        assert node.keys.direction(time.monotonic()) == (1.0, 0.0, 0.0)
+        for _ in range(50):
+            node.on_key('+')
+        assert node.speed == pytest.approx(speed * MAX_SCALE)
+        for _ in range(100):
+            node.on_key('_')
+        assert node.turn == pytest.approx(turn * MIN_SCALE)
+        node.destroy_node()
+    finally:
+        rclpy.shutdown()

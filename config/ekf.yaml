@@ -1,4 +1,4 @@
-# EKF fusing wheel/mouse translation, phone heading and the OAK-D gyro.
+# EKF fusing wheel/mouse translation, phone heading, and mouse and gyro yaw rate.
 #
 # This node owns the odom -> base_link transform. omni_drive therefore
 # runs with publish_odom_tf:=false, and RTAB-Map runs with
@@ -54,9 +54,12 @@ ekf_filter_node:
     odom0_relative: false
     odom0_twist_rejection_threshold: 3.0
 
-    # Optical floor mouse: body vx, vy only. It is immune to wheel slip
-    # and reports a much smaller covariance, so it dominates translation;
-    # if it loses the floor it stops publishing and odom0 takes over.
+    # Optical floor mice: body vx, vy from the centre mouse, and vyaw from
+    # the difference of the two mice. Immune to wheel slip and reporting a
+    # much smaller covariance, the mouse dominates translation; if it
+    # loses the floor it stops publishing and odom0 takes over. Its vyaw
+    # is fused with the OAK-D gyro rate (imu0); without the second mouse
+    # mouse_odom sends vyaw with a huge variance, so the gyro decides.
     # No twist rejection threshold here, on purpose: when the mouse and
     # the wheels disagree widely the robot is being pushed by hand or the
     # wheels are slipping, and the mouse is the one that is right. With a
@@ -65,7 +68,7 @@ ekf_filter_node:
     odom1_config: [false, false, false,
                    false, false, false,
                    true,  true,  false,
-                   false, false, false,
+                   false, false, true,
                    false, false, false]
     odom1_queue_size: 10
     odom1_nodelay: true

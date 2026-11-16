@@ -63,7 +63,9 @@ def generate_launch_description():
         'use_ekf': LaunchConfiguration('use_ekf'),
         'use_mouse': LaunchConfiguration('use_mouse'),
         'mouse_device': LaunchConfiguration('mouse_device'),
+        'second_mouse_device': LaunchConfiguration('second_mouse_device'),
         'use_compass': LaunchConfiguration('use_compass'),
+        'ekf_config': LaunchConfiguration('ekf_config'),
         'phone_ip': LaunchConfiguration('phone_ip'),
         'linear_speed': LaunchConfiguration('linear_speed'),
         'angular_speed': LaunchConfiguration('angular_speed'),
@@ -159,7 +161,15 @@ def generate_launch_description():
                 'platform-3610000.usb-usb-0:1.1:1.0-event-mouse'
             ),
         ),
-        DeclareLaunchArgument('use_compass', default_value='true'),
+        DeclareLaunchArgument(
+            'second_mouse_device',
+            default_value=(
+                '/dev/input/by-path/'
+                'platform-3610000.usb-usb-0:1.4:1.0-event-mouse'
+            ),
+        ),
+        DeclareLaunchArgument('ekf_config', default_value='ekf_mice.yaml'),
+        DeclareLaunchArgument('use_compass', default_value='false'),
         # Empty accepts any sender: a phone acting as the Wi-Fi hotspot
         # sends from a different address than its hotspot IP.
         DeclareLaunchArgument('phone_ip', default_value=''),

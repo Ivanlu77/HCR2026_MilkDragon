@@ -13,8 +13,17 @@ at (3.4, 1.7) mm from the centre. The scale, 587.9 counts per inch, was
 re-measured on 2026-11-06 with ``mouse_distance_test``: three straight
 runs, 30088 counts over a tape-measured 1.30 m in total.
 
-The mouse cannot see rotation about its own sensor, so yaw comes from the
-wheels and IMU. If the mouse goes silent while the wheels say the base is
+A mouse cannot see rotation about its own sensor, so a second, identical
+mouse rides beside the first (USB port 1.4, about 8 cm away). Turning the
+base sweeps it along an arc while the centre mouse barely moves, so the
+difference of their counts measures the yaw rate, and translation cancels
+out. ``mouse_rotation_calibrate`` measures the counts per radian of that
+difference (``rotation_k_forward`` / ``rotation_k_left``) against the
+phone compass. The yaw rate goes out as ``twist.angular.z``; without the
+second mouse, or while it is silent though the base turns, its variance
+is huge and the EKF takes yaw rate from the gyro alone.
+
+If the centre mouse goes silent while the wheels say the base is
 translating, it has lost the floor; the node then stops publishing so
 the EKF falls back to wheel velocity until counts return.
 """
@@ -58,6 +67,26 @@ def counts_to_body_velocity(dx, dy, dt, counts_per_inch, mount_yaw_deg,
     vy = s * forward + c * left
     px, py = mount_xy
     return vx + yaw_rate * py, vy - yaw_rate * px
+
+
+def counts_to_yaw_rate(d1, d2, dt, k_forward, k_left):
+    """
+    Yaw rate (rad/s, counter-clockwise positive) from both mice's counts.
+
+    ``d1`` and ``d2`` are raw (dx, dy) of the centre and second mouse over
+    ``dt`` seconds. In the mouse frame (forward = -dy, left = -dx) a turn
+    of one radian moves the second mouse by (k_forward, k_left) counts
+    more than the first; projecting the difference onto that vector gives
+    the angle.
+    """
+    if dt <= 0:
+        raise ValueError('dt must be positive')
+    norm = k_forward ** 2 + k_left ** 2
+    if norm <= 0:
+        raise ValueError('rotation calibration is zero')
+    forward = -(d2[1] - d1[1])
+    left = -(d2[0] - d1[0])
+    return (forward * k_forward + left * k_left) / norm / dt
 
 
 class MouseReader:
@@ -133,6 +162,22 @@ class MouseOdometry(Node):
             'device',
             '/dev/input/by-path/platform-3610000.usb-usb-0:1.1:1.0-event-mouse',
         )
+        # Second mouse for yaw rate; empty disables it.
+        self.declare_parameter(
+            'second_device',
+            '/dev/input/by-path/platform-3610000.usb-usb-0:1.4:1.0-event-mouse',
+        )
+        # Counts per radian of (mouse 2 - mouse 1), from
+        # mouse_rotation_calibrate; both zero disables mouse yaw.
+        self.declare_parameter('rotation_k_forward', 0.0)
+        self.declare_parameter('rotation_k_left', 0.0)
+        # Yaw-rate stddev = static + relative * |w| (rad/s). One count in a
+        # 50 Hz tick is about 0.02 rad/s; calibration fit was ~3 %.
+        self.declare_parameter('yaw_static_stddev', 0.02)
+        self.declare_parameter('yaw_relative_stddev', 0.04)
+        # Wheels turning faster than this with the second mouse silent for
+        # lost_time_s means it has lost the floor.
+        self.declare_parameter('lost_yaw_rate', 0.15)
         self.declare_parameter('grab', True)
         self.declare_parameter('counts_per_inch', 587.9)
         self.declare_parameter('mount_yaw_deg', -1.21)
@@ -163,6 +208,11 @@ class MouseOdometry(Node):
         self.relative_stddev = float(param('relative_stddev').value)
         self.lost_speed = float(param('lost_speed').value)
         self.lost_time = float(param('lost_time_s').value)
+        self.k_forward = float(param('rotation_k_forward').value)
+        self.k_left = float(param('rotation_k_left').value)
+        self.yaw_static_stddev = float(param('yaw_static_stddev').value)
+        self.yaw_relative_stddev = float(param('yaw_relative_stddev').value)
+        self.lost_yaw_rate = float(param('lost_yaw_rate').value)
 
         self.wheel_speed = 0.0
         self.yaw_rate = 0.0
@@ -172,6 +222,24 @@ class MouseOdometry(Node):
             param('device').value, bool(param('grab').value),
             self.get_logger(),
         )
+        self.second = None
+        self.turning_since = None
+        self.yaw_lost = False
+        second = str(param('second_device').value)
+        if second and math.hypot(self.k_forward, self.k_left) > 0:
+            self.second = MouseReader(
+                second, bool(param('grab').value), self.get_logger(),
+            )
+            self.get_logger().info(
+                f'Yaw rate from two mice ({second}), '
+                f'K = ({self.k_forward:.1f}, {self.k_left:.1f}) counts/rad'
+            )
+        else:
+            self.get_logger().warn(
+                'Mouse yaw rate off: no second_device or rotation_k_* '
+                'is zero. The mice do not measure yaw rate; the EKF takes '
+                'heading from its other sources.'
+            )
         self.publisher = self.create_publisher(
             Odometry, param('odom_topic').value, 10
         )
@@ -186,12 +254,39 @@ class MouseOdometry(Node):
         self.wheel_speed = math.hypot(twist.linear.x, twist.linear.y)
         self.yaw_rate = twist.angular.z
 
+    def mouse_yaw_rate(self, d1, d2, dt, now):
+        """Yaw rate from the two mice, or None while it is not usable."""
+        if self.second is None or not self.second.connected:
+            return None
+        if abs(self.yaw_rate) > self.lost_yaw_rate:
+            if self.turning_since is None:
+                self.turning_since = now
+            silent_for = now - max(self.second.last_event,
+                                   self.turning_since)
+            lost = silent_for > self.lost_time
+        else:
+            self.turning_since = None
+            lost = False
+        if lost != self.yaw_lost:
+            self.yaw_lost = lost
+            log = self.get_logger()
+            if lost:
+                log.warn('Second mouse silent while the base turns: lost '
+                         'the floor? Yaw rate from the gyro only.')
+            else:
+                log.info('Second mouse tracking the floor again.')
+        if lost:
+            return None
+        return counts_to_yaw_rate(d1, d2, dt, self.k_forward, self.k_left)
+
     def tick(self):
         now = time.monotonic()
         dt, self.last_tick = now - self.last_tick, now
         dx, dy = self.reader.take()
+        d2 = self.second.take() if self.second else (0, 0)
         if not self.reader.connected or dt <= 0:
             return
+        mouse_yaw_rate = self.mouse_yaw_rate((dx, dy), d2, dt, now)
 
         if self.wheel_speed > self.lost_speed:
             if self.moving_since is None:
@@ -212,9 +307,11 @@ class MouseOdometry(Node):
         if lost:
             return
 
+        # The arc the centre mouse sweeps while turning is removed with
+        # the best yaw rate at hand: the mice's own, else the wheels'.
         vx, vy = counts_to_body_velocity(
             dx, dy, dt, self.cpi, self.mount_yaw, self.mount_xy,
-            self.yaw_rate,
+            self.yaw_rate if mouse_yaw_rate is None else mouse_yaw_rate,
         )
         message = Odometry()
         message.header.stamp = self.get_clock().now().to_msg()
@@ -226,8 +323,15 @@ class MouseOdometry(Node):
         for index, value in ((0, vx), (7, vy)):
             stddev = self.static_stddev + self.relative_stddev * abs(value)
             cov[index] = stddev ** 2
-        # Unmeasured: z, roll, pitch and yaw rate.
-        for index in (14, 21, 28, 35):
+        if mouse_yaw_rate is None:
+            cov[35] = 1e6
+        else:
+            message.twist.twist.angular.z = mouse_yaw_rate
+            stddev = (self.yaw_static_stddev
+                      + self.yaw_relative_stddev * abs(mouse_yaw_rate))
+            cov[35] = stddev ** 2
+        # Unmeasured: z, roll and pitch.
+        for index in (14, 21, 28):
             cov[index] = 1e6
         for index in (0, 7, 14, 21, 28, 35):
             message.pose.covariance[index] = 1e6

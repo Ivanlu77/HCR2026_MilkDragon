@@ -57,3 +57,20 @@ def test_lateral_offset_lever_arm():
 def test_rejects_nonpositive_dt():
     with pytest.raises(ValueError):
         convert(1, 1, dt=0.0)
+
+
+def test_yaw_rate_from_two_mice():
+    from mlkdrg_control.mouse_odom import counts_to_yaw_rate
+    kf, kl = 2611.6, -336.5
+    # One radian in one second: mouse 2 moves (kf, kl) more than mouse 1
+    # in the mouse frame, i.e. raw dx = -kl, dy = -kf more.
+    d1 = (120, -40)
+    d2 = (120 - kl, -40 - kf)
+    assert counts_to_yaw_rate(d1, d2, 1.0, kf, kl) == pytest.approx(1.0)
+    assert counts_to_yaw_rate(d2, d1, 0.5, kf, kl) == pytest.approx(-2.0)
+
+
+def test_yaw_rate_ignores_translation():
+    from mlkdrg_control.mouse_odom import counts_to_yaw_rate
+    assert counts_to_yaw_rate((300, -900), (300, -900), 0.02,
+                              2611.6, -336.5) == 0.0

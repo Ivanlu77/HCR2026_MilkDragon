@@ -31,6 +31,7 @@ from launch.event_handlers import OnShutdown
 from launch.substitutions import (
     Command,
     LaunchConfiguration,
+    PathJoinSubstitution,
     PythonExpression,
 )
 from launch_ros.actions import Node
@@ -132,11 +133,13 @@ def generate_launch_description():
         name='ekf_filter_node',
         condition=IfCondition(LaunchConfiguration('use_ekf')),
         output='screen',
-        parameters=[str(share / 'config' / 'ekf.yaml')],
+        parameters=[PathJoinSubstitution([
+            str(share / 'config'), LaunchConfiguration('ekf_config'),
+        ])],
         remappings=[('odometry/filtered', '/odometry/filtered')],
     )
 
-    # Optical floor mouse: wheel-slip-free translation for the EKF.
+    # Optical floor mice: wheel-slip-free translation and yaw rate for the EKF.
     mouse = Node(
         package='mlkdrg_control',
         executable='mouse_odom',
@@ -144,7 +147,8 @@ def generate_launch_description():
         output='screen',
         parameters=[
             str(share / 'config' / 'odometry_sensors.yaml'),
-            {'device': LaunchConfiguration('mouse_device')},
+            {'device': LaunchConfiguration('mouse_device'),
+             'second_device': LaunchConfiguration('second_mouse_device')},
         ],
     )
 
@@ -217,7 +221,17 @@ def generate_launch_description():
                 'platform-3610000.usb-usb-0:1.1:1.0-event-mouse'
             ),
         ),
-        DeclareLaunchArgument('use_compass', default_value='true'),
+        DeclareLaunchArgument(
+            'second_mouse_device',
+            default_value=(
+                '/dev/input/by-path/'
+                'platform-3610000.usb-usb-0:1.4:1.0-event-mouse'
+            ),
+        ),
+        # Odometry from the floor mice alone (no wheels, gyro or compass);
+        # ekf.yaml is the full fusion, and needs use_compass:=true.
+        DeclareLaunchArgument('ekf_config', default_value='ekf_mice.yaml'),
+        DeclareLaunchArgument('use_compass', default_value='false'),
         # Empty accepts compass packets from any sender.
         DeclareLaunchArgument('phone_ip', default_value=''),
         DeclareLaunchArgument('teleop', default_value='false'),

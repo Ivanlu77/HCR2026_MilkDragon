@@ -6,11 +6,11 @@
 #
 #   centre mouse  -> USB port 1.1  (floor translation for mouse_odom)
 #                    /dev/input/by-path/platform-3610000.usb-usb-0:1.1:1.0-event-mouse
-#   second mouse  -> USB port 1.4  (rotation, with the centre mouse; not used by any node yet)
+#   second mouse  -> USB port 1.4  (yaw rate for mouse_odom, with the centre mouse)
 #                    /dev/input/by-path/platform-3610000.usb-usb-0:1.4:1.0-event-mouse
 #
-# mouse_odom's device comes from the mouse_device launch argument, whose
-# default is the centre mouse's port path above.
+# mouse_odom's devices come from the mouse_device and second_mouse_device
+# launch arguments, whose defaults are the port paths above.
 
 mouse_odom:
   ros__parameters:
@@ -25,7 +25,7 @@ mouse_odom:
     # (2.3-3.6 deg RMS per 98 deg step). The side component (k_left) means
     # mouse 2's axes sit about 7 deg off mouse 1's. At 587.9 CPI this K is an
     # 11.3 cm spacing, not the measured 8 cm, so mouse 2 likely counts more
-    # per inch at its floor height; K absorbs that. Not read by mouse_odom yet.
+    # per inch at its floor height; K absorbs that. mouse_odom reads these.
     rotation_k_forward: 2611.6
     rotation_k_left: -336.5
 

@@ -5,8 +5,9 @@ Drive the base from a terminal with W/S, A/D and Q/E.
 
 The keys are the same as the debug console's "Keyboard drive": hold W/S
 to drive forward and back, A/D to slide left and right, Q/E to turn left
-and right. Releasing the key stops the base; any other key stops it at
-once, and Ctrl+C quits.
+and right. ``+`` and ``-`` raise and lower the speed, forward and turning
+together, by 10 % a press. Releasing the key stops the base; any other
+key stops it at once, and Ctrl+C quits.
 
 A terminal reports no key releases, only the repeats of a held key. A key
 therefore counts as held for ``FIRST_HOLD_S`` after it is pressed (long
@@ -34,6 +35,10 @@ KEYS = {
     'a': ('y', 1.0), 'd': ('y', -1.0),
     'q': ('turn', 1.0), 'e': ('turn', -1.0),
 }
+# key -> speed factor. '=' and '_' are '+' and '-' without Shift.
+SPEED_KEYS = {'+': 1.1, '=': 1.1, '-': 1 / 1.1, '_': 1 / 1.1}
+# The speed stays within these multiples of the starting speed.
+MIN_SCALE, MAX_SCALE = 0.2, 2.5
 FIRST_HOLD_S = 0.6      # desktops start repeating a key after 0.25-0.5 s
 REPEAT_HOLD_S = 0.2     # repeats then come every 30 ms or so
 RATE_HZ = 20.0
@@ -44,6 +49,7 @@ Keyboard drive (this window must have the focus)
       Q   W   E        W / S   forward / back
       A   S   D        A / D   slide left / right
                        Q / E   turn left / right
+                       + / -   faster / slower (10 % a press)
 
 Hold a key to move, release it to stop. Any other key stops at once.
 Ctrl+C quits.
@@ -88,18 +94,43 @@ class KeyboardTeleop(Node):
         # Named as teleop_twist_keyboard's, which this node replaced.
         self.declare_parameter('speed', 0.15)   # m/s
         self.declare_parameter('turn', 0.8)     # rad/s
-        self.speed = abs(float(self.get_parameter('speed').value))
-        self.turn = abs(float(self.get_parameter('turn').value))
+        self.base_speed = abs(float(self.get_parameter('speed').value))
+        self.base_turn = abs(float(self.get_parameter('turn').value))
+        self.scale = 1.0
         self.lock = threading.Lock()
         self.keys = HeldKeys()
         self.moving = False
         self.publisher = self.create_publisher(Twist, 'cmd_vel', 10)
         self.create_timer(1.0 / RATE_HZ, self.tick)
 
+    @property
+    def speed(self):
+        """Return the forward and sideways speed now, m/s."""
+        return self.base_speed * self.scale
+
+    @property
+    def turn(self):
+        """Return the turning speed now, rad/s."""
+        return self.base_turn * self.scale
+
+    def change_speed(self, factor):
+        """Scale both speeds by ``factor``, within the limits."""
+        with self.lock:
+            self.scale = min(MAX_SCALE, max(MIN_SCALE, self.scale * factor))
+        return self.speed, self.turn
+
     def on_key(self, key):
-        """Take a key read from the terminal."""
+        """
+        Take a key read from the terminal.
+
+        Returns the new (speed, turn) for a speed key, else None. A speed
+        key does not stop the base.
+        """
+        if key in SPEED_KEYS:
+            return self.change_speed(SPEED_KEYS[key])
         with self.lock:
             self.keys.press(key, time.monotonic())
+        return None
 
     def tick(self):
         """Publish while a key is held, then one stop."""
@@ -130,7 +161,12 @@ def read_keys(node, done):
         if key in ('', '\x03', '\x04'):     # closed, Ctrl+C, Ctrl+D
             done.set()
             return
-        node.on_key(key)
+        speeds = node.on_key(key)
+        if speeds is not None:
+            # Raw mode: a newline does not return the carriage.
+            sys.stdout.write(f'\rSpeed {speeds[0]:.2f} m/s, turn '
+                             f'{speeds[1]:.2f} rad/s\r\n')
+            sys.stdout.flush()
 
 
 def main(args=None):
