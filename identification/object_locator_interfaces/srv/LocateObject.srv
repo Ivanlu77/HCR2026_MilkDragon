@@ -1,0 +1,15 @@
+# Capture one colour + depth frame and locate objects in it.
+
+# Class name to look for, e.g. "bottle". Empty returns every object found.
+string target
+# Minimum confidence, 0 to 1. 0 uses the node's min_confidence parameter.
+float32 min_confidence
+---
+# True if at least one matching object with valid depth was found.
+bool success
+# Human-readable summary, or the reason nothing was found.
+string message
+# Capture time; frame_id names the camera frame of DetectedObject.position.
+std_msgs/Header header
+# Matching objects, nearest first.
+DetectedObject[] objects
