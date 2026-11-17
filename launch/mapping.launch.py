@@ -65,6 +65,7 @@ def generate_launch_description():
         'mouse_device': LaunchConfiguration('mouse_device'),
         'second_mouse_device': LaunchConfiguration('second_mouse_device'),
         'use_compass': LaunchConfiguration('use_compass'),
+        'odom': LaunchConfiguration('odom'),
         'ekf_config': LaunchConfiguration('ekf_config'),
         'phone_ip': LaunchConfiguration('phone_ip'),
         'linear_speed': LaunchConfiguration('linear_speed'),
@@ -168,8 +169,11 @@ def generate_launch_description():
                 'platform-3610000.usb-usb-0:1.4:1.0-event-mouse'
             ),
         ),
-        DeclareLaunchArgument('ekf_config', default_value='ekf_mice.yaml'),
-        DeclareLaunchArgument('use_compass', default_value='false'),
+        # Odometry sources for the EKF: mice, mouse_compass, wheel,
+        # wheel_gyro or fused. See base.launch.py.
+        DeclareLaunchArgument('odom', default_value='mice'),
+        DeclareLaunchArgument('ekf_config', default_value=''),
+        DeclareLaunchArgument('use_compass', default_value='auto'),
         # Empty accepts any sender: a phone acting as the Wi-Fi hotspot
         # sends from a different address than its hotspot IP.
         DeclareLaunchArgument('phone_ip', default_value=''),

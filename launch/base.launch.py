@@ -38,6 +38,29 @@ from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
 
 
+# odom:=<mode> -> the EKF file that fuses those sources. The mice and wheel
+# nodes run in every mode (so RViz can show each one's own track); the mode
+# only decides what the filter listens to.
+ODOM_MODES = {
+    'mice': 'ekf_mice.yaml',                    # two floor mice
+    'mouse_compass': 'ekf_mouse_compass.yaml',  # centre mouse + phone compass
+    'wheel': 'ekf_wheel.yaml',                  # wheel encoders
+    'wheel_gyro': 'ekf_wheel_gyro.yaml',        # wheels + OAK-D gyro
+    'fused': 'ekf.yaml',                        # all of them
+}
+# Modes whose filter needs the phone compass node.
+COMPASS_MODES = ('mouse_compass', 'fused')
+
+
+def check_odom_mode(context):
+    mode = LaunchConfiguration('odom').perform(context)
+    if mode not in ODOM_MODES:
+        raise RuntimeError(
+            f"odom:={mode} is not one of {', '.join(ODOM_MODES)}"
+        )
+    return []
+
+
 def generate_launch_description():
     """Declare arguments and start the base, description, and EKF."""
     package_prefix = Path(get_package_prefix('mlkdrg_control'))
@@ -134,7 +157,12 @@ def generate_launch_description():
         condition=IfCondition(LaunchConfiguration('use_ekf')),
         output='screen',
         parameters=[PathJoinSubstitution([
-            str(share / 'config'), LaunchConfiguration('ekf_config'),
+            str(share / 'config'),
+            # A file named in ekf_config wins over the odom mode's own.
+            PythonExpression([
+                "'", LaunchConfiguration('ekf_config'), "' or ",
+                repr(ODOM_MODES), "['", LaunchConfiguration('odom'), "']",
+            ]),
         ])],
         remappings=[('odometry/filtered', '/odometry/filtered')],
     )
@@ -156,12 +184,27 @@ def generate_launch_description():
     compass = Node(
         package='mlkdrg_control',
         executable='phone_compass',
-        condition=IfCondition(LaunchConfiguration('use_compass')),
+        # auto: only in the odometry modes that fuse the compass.
+        condition=IfCondition(PythonExpression([
+            "'", LaunchConfiguration('use_compass'),
+            "'.lower() in ('true', '1') or ('",
+            LaunchConfiguration('use_compass'), "'.lower() == 'auto' and '",
+            LaunchConfiguration('odom'), "' in ", repr(COMPASS_MODES), ')',
+        ])),
         output='screen',
         parameters=[
             str(share / 'config' / 'odometry_sensors.yaml'),
             {'phone_ip': LaunchConfiguration('phone_ip')},
         ],
+    )
+
+    # One line per odometry source for RViz: where each would put the
+    # robot on its own.
+    paths = Node(
+        package='mlkdrg_control',
+        executable='odom_paths',
+        condition=IfCondition(LaunchConfiguration('odom_paths')),
+        output='screen',
     )
 
     keyboard = Node(
@@ -228,10 +271,20 @@ def generate_launch_description():
                 'platform-3610000.usb-usb-0:1.4:1.0-event-mouse'
             ),
         ),
-        # Odometry from the floor mice alone (no wheels, gyro or compass);
-        # ekf.yaml is the full fusion, and needs use_compass:=true.
-        DeclareLaunchArgument('ekf_config', default_value='ekf_mice.yaml'),
-        DeclareLaunchArgument('use_compass', default_value='false'),
+        # Which sources the EKF fuses into /odometry/filtered:
+        #   mice           the two floor mice
+        #   mouse_compass  centre mouse + phone compass
+        #   wheel          wheel encoders
+        #   wheel_gyro     wheel encoders + OAK-D gyro
+        #   fused          wheels, mice, gyro and compass together
+        DeclareLaunchArgument('odom', default_value='mice'),
+        # Empty: the file of the odom mode. A file name from config/ here
+        # replaces it.
+        DeclareLaunchArgument('ekf_config', default_value=''),
+        # auto: on in the odom modes that fuse the compass.
+        DeclareLaunchArgument('use_compass', default_value='auto'),
+        DeclareLaunchArgument('odom_paths', default_value='true'),
+        OpaqueFunction(function=check_odom_mode),
         # Empty accepts compass packets from any sender.
         DeclareLaunchArgument('phone_ip', default_value=''),
         DeclareLaunchArgument('teleop', default_value='false'),
@@ -247,5 +300,6 @@ def generate_launch_description():
         ekf,
         mouse,
         compass,
+        paths,
         keyboard,
     ])
