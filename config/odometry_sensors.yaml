@@ -26,8 +26,14 @@ mouse_odom:
     # mouse 2's axes sit about 7 deg off mouse 1's. At 587.9 CPI this K is an
     # 11.3 cm spacing, not the measured 8 cm, so mouse 2 likely counts more
     # per inch at its floor height; K absorbs that. mouse_odom reads these.
-    rotation_k_forward: 2611.6
-    rotation_k_left: -336.5
+    #
+    # Re-measured 2026-11-16 against a floor tape mark (ground truth, no
+    # compass): two full turns CCW and two CW with keyboard teleop, raw
+    # counts logged from both mice. Per-turn K_forward 2687-2737; the old
+    # K (2611.6, -336.5) over-read rotation by ~3.5 %, 12.6 deg RMS error
+    # per turn, now 2.5 deg.
+    rotation_k_forward: 2706.1
+    rotation_k_left: -308.2
 
 phone_compass:
   ros__parameters:
