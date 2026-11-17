@@ -88,13 +88,10 @@ def _grid_arguments(base_height):
         'Grid/FootprintLength': '0.45',
         'Grid/FootprintWidth': '0.45',
         'Grid/FootprintHeight': f'{floor + 1.60:.3f}',
-        # Global map assembly (applies to the whole map, old nodes too):
-        # a cell needs two obstacle sightings to turn black (one hit at
-        # 0.6 stays under the 0.65 threshold), and anything under the path
-        # the robot actually drove is cleared.
-        'GridGlobal/ProbHit': '0.6',
-        'GridGlobal/OccupancyThr': '0.65',
-        'GridGlobal/FootprintRadius': '0.2',
+        # GridGlobal/* stays at RTAB-Map's defaults so the assembled map is
+        # permanent: a mapped obstacle is only removed once it is clearly
+        # seen free again. (Weaker hits plus path clearing used to erase
+        # obstacles that had been mapped.)
     }
 
 

@@ -178,6 +178,17 @@ Visualization Manager:
       Line Style: Lines
       Line Width: 0.03
       Value: true
+    - Class: rviz_default_plugins/Polygon
+      Name: Collision slowdown zone
+      Enabled: true
+      Topic:
+        Value: /collision_monitor/polygon_slowdown
+        Depth: 5
+        Durability Policy: Volatile
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+      Color: 0; 170; 255
+      Value: true
     - Class: rviz_default_plugins/Odometry
       Name: Fused odom (/odometry/filtered)
       Enabled: true

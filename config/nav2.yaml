@@ -17,8 +17,8 @@
 #    wedge and nothing to the sides or rear, so the planner is restricted
 #    to space that was actually surveyed during mapping.
 #
-# MEASURE BEFORE DRIVING: robot_radius and the velocity limits below are
-# starting points. robot_radius must cover the widest part of the chassis
+# MEASURE BEFORE DRIVING: the footprint and the velocity limits below are
+# starting points. The footprint must cover the widest part of the chassis
 # including the arm. The velocity limits must stay under what omni_drive
 # can actually deliver, which with wheel_radius 0.05 and max_raw_speed
 # 2500 is about 0.22 m/s forward. Commanding more makes the drive scale
@@ -83,15 +83,17 @@ controller_server:
       vx_std: 0.1
       vy_std: 0.1
       wz_std: 0.3
-      # Close to the drive's top speed (about 0.2 m/s forward at
-      # max_raw_speed 2500); 0.10 was the cautious first-run value.
-      vx_max: 0.18
+      # Just under the drive's ceiling: omni_drive caps max_raw_speed at
+      # 2500, about 0.21 m/s forward, 0.18 m/s sideways and 1.45 rad/s.
+      # The collision monitor's PolygonSlow halves speed near obstacles,
+      # so full speed is only used in open space.
+      vx_max: 0.21
       vx_min: -0.05
       # Strafing is allowed but deliberately slower than driving forward:
       # the camera only looks forward, so sideways motion is near-blind.
       # Holonomic: strafing allowed, a little slower than forward.
-      vy_max: 0.14
-      wz_max: 0.9
+      vy_max: 0.16
+      wz_max: 1.2
       iteration_count: 1
       prune_distance: 1.2
       transform_tolerance: 0.2
@@ -136,7 +138,8 @@ controller_server:
         cost_weight: 3.81
         near_collision_cost: 253
         critical_cost: 300.0
-        consider_footprint: false
+        # Check the rectangular footprint, not just the centre point.
+        consider_footprint: true
         collision_cost: 1000000.0
         near_goal_distance: 0.5
         trajectory_point_step: 2
@@ -177,10 +180,10 @@ local_costmap:
       width: 4
       height: 4
       resolution: 0.05
-      # Deliberately HALF the real 0.18 m chassis radius, so Nav2 plans
-      # right up to obstacles. The real robot is bigger than Nav2 thinks:
-      # it can touch obstacles at its edge. Real-size value: 0.20.
-      robot_radius: 0.09
+      # Square footprint: 0.30 m long (x) by 0.30 m wide (y), centred on
+      # base_link. Corner (circumscribed) radius 0.212 m.
+      footprint: "[[0.15, 0.15], [0.15, -0.15], [-0.15, -0.15], [-0.15, 0.15]]"
+      footprint_padding: 0.0
       transform_tolerance: 0.3
       # The static layer is included on purpose. The camera cannot see the
       # sides or rear, so without the surveyed map in the local costmap the
@@ -224,10 +227,10 @@ local_costmap:
           inf_is_valid: false
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"
-        # Close-approach tuning: the cost band ends 5 cm past robot_radius
-        # and decays steeply, so Nav2 may drive right up to obstacles.
+        # Must exceed the footprint's corner radius (0.212 m) so the planner
+        # can check rotations; 5 cm past it. Steep decay keeps the band thin.
         cost_scaling_factor: 10.0
-        inflation_radius: 0.14
+        inflation_radius: 0.26
       always_send_full_costmap: True
 
 global_costmap:
@@ -237,10 +240,10 @@ global_costmap:
       publish_frequency: 1.0
       global_frame: map
       robot_base_frame: base_link
-      # Deliberately HALF the real 0.18 m chassis radius, so Nav2 plans
-      # right up to obstacles. The real robot is bigger than Nav2 thinks:
-      # it can touch obstacles at its edge. Real-size value: 0.20.
-      robot_radius: 0.09
+      # Square footprint: 0.30 m long (x) by 0.30 m wide (y), centred on
+      # base_link. Corner (circumscribed) radius 0.212 m.
+      footprint: "[[0.15, 0.15], [0.15, -0.15], [-0.15, -0.15], [-0.15, 0.15]]"
+      footprint_padding: 0.0
       resolution: 0.05
       track_unknown_space: true
       transform_tolerance: 0.3
@@ -267,10 +270,10 @@ global_costmap:
           inf_is_valid: false
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"
-        # Close-approach tuning: the cost band ends 5 cm past robot_radius
-        # and decays steeply, so Nav2 may drive right up to obstacles.
+        # Must exceed the footprint's corner radius (0.212 m) so the planner
+        # can check rotations; 5 cm past it. Steep decay keeps the band thin.
         cost_scaling_factor: 10.0
-        inflation_radius: 0.14
+        inflation_radius: 0.26
       always_send_full_costmap: True
 
 planner_server:
@@ -358,8 +361,8 @@ velocity_smoother:
     # is holonomic; the stock config zeroes them for a differential drive.
     # Holonomic: y (strafe) matches the MPPI vy_max above.
     # Must not be below the controller's limits, or it is what caps them.
-    max_velocity: [0.18, 0.14, 0.9]
-    min_velocity: [-0.05, -0.14, -0.9]
+    max_velocity: [0.21, 0.16, 1.2]
+    min_velocity: [-0.05, -0.16, -1.2]
     max_accel: [0.8, 0.8, 2.0]
     max_decel: [-0.8, -0.8, -2.0]
     odom_topic: "/odometry/filtered"
@@ -382,18 +385,27 @@ collision_monitor:
     # FootprintApproach projects the actual commanded twist forward, so it
     # covers strafing and rotation as well as driving ahead. PolygonStop
     # is a fixed front guard for the region the costmap updates slowest.
-    polygons: ["PolygonStop", "FootprintApproach"]
+    polygons: ["PolygonStop", "PolygonSlow", "FootprintApproach"]
     PolygonStop:
       type: "polygon"
-      # Half-size robot (see robot_radius): stop zone for a 0.09 m radius.
-      # The real chassis front is at 0.18 m, so this only triggers once an
-      # obstacle is already inside the real outline. Real-size value:
-      # [[0.23, 0.18], [0.23, -0.18], [0.0, -0.18], [0.0, 0.18]]
-      points: "[[0.115, 0.09], [0.115, -0.09], [0.0, -0.09], [0.0, 0.09]]"
+      # Stops when an obstacle is within ~6 cm of the footprint's front
+      # edge (x = 0.15), across the 0.30 m width plus 1 cm each side.
+      points: "[[0.21, 0.16], [0.21, -0.16], [0.0, -0.16], [0.0, 0.16]]"
       action_type: "stop"
       min_points: 4
       visualize: True
       polygon_pub_topic: "polygon_stop"
+      enabled: True
+    PolygonSlow:
+      type: "polygon"
+      # Halves the commanded speed while obstacles are within ~40 cm ahead
+      # of the front edge (or just beside it): full speed only in open space.
+      points: "[[0.55, 0.30], [0.55, -0.30], [0.0, -0.30], [0.0, 0.30]]"
+      action_type: "slowdown"
+      slowdown_ratio: 0.5
+      min_points: 4
+      visualize: True
+      polygon_pub_topic: "polygon_slowdown"
       enabled: True
     FootprintApproach:
       type: "polygon"
