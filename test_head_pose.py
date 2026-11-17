@@ -4,7 +4,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from head_pose import ORIGIN_ID, HeadPoseEstimator, intersect_plane, load_canonical_face
+from head_pose import ORIGIN_ID, HeadPoseEstimator, intersect_plane, load_canonical_face, locate_in_depth
 
 MODEL = Path(__file__).parent / "models" / "canonical_face_model.obj"
 W, H = 640, 360
@@ -70,6 +70,27 @@ def test_intersect_plane():
     assert np.allclose(hit, [0.1, -0.05, 0])
     assert intersect_plane(head, np.array([0.0, 0, 1]), *camera_plane) is None  # facing away
     assert intersect_plane(head, np.array([1.0, 0, 0]), *camera_plane) is None  # parallel
+
+
+def test_locate_in_depth():
+    """A head 1.1 m away in a box of background 3 m away is found; an empty box says nobody; a box of holes
+    says nothing either way."""
+    K = np.array([[500.0, 0, 320], [0, 500.0, 240], [0, 0, 1]])
+    depth = np.full((480, 640), 3000, np.uint16)
+    depth[100:200, 300:380] = 1100
+    depth[140:150, 330:340] = 0  # a hole in the hair
+    p, known = locate_in_depth(depth, (280, 80, 400, 220), 1.05, K)
+    assert known and np.allclose(p, np.linalg.solve(K, [339.5, 149.5, 1]) * 1.1, atol=0.02), p
+    p, known = locate_in_depth(np.full((480, 640), 3000, np.uint16), (280, 80, 400, 220), 1.05, K)
+    assert p is None and known
+    p, known = locate_in_depth(np.zeros((480, 640), np.uint16), (280, 80, 400, 220), 1.05, K)
+    assert p is None and not known
+    # A head turned away: dark hair gives holes, a sliver of neck, the background measured around it.
+    turned = np.full((480, 640), 2500, np.uint16)
+    turned[100:200, 300:380] = 0
+    turned[195:200, 320:360] = 1150
+    p, known = locate_in_depth(turned, (280, 80, 400, 220), 1.05, K)
+    assert p is None and not known
 
 
 if __name__ == "__main__":

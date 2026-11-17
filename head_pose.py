@@ -141,3 +141,27 @@ def intersect_plane(origin, direction, point, normal):
         return None
     s = float(np.dot(np.subtract(point, origin), normal)) / denom
     return origin + s * direction if s > 0 else None
+
+
+def locate_in_depth(depth_mm, box, z_ref, K, tol=0.35, min_fill=0.15, min_valid=0.75):
+    """Find a head in the depth image without its face. Looks at the pixels in box (x0, y0, x1, y1, px of the
+    image K describes) whose depth is within tol (m) of z_ref, the head's last known depth. A head turned away from
+    the camera, which MediaPipe can't see, still shows up here.
+
+    Returns (point, known). point is the middle of those pixels as a camera-frame point (m) when they fill at
+    least min_fill of the box. With no head found, known says whether that proves nobody is there: only when at
+    least min_valid of the box has depth. Dark hair often gives stereo nothing to match, so a turned head can be a
+    patch of holes in front of a measured background, which mustn't read as absence."""
+    h, w = depth_mm.shape
+    x0, y0 = max(0, int(box[0])), max(0, int(box[1]))
+    x1, y1 = min(w, int(np.ceil(box[2]))), min(h, int(np.ceil(box[3])))
+    if x1 - x0 < 4 or y1 - y0 < 4:
+        return None, False
+    d = depth_mm[y0:y1, x0:x1].astype(np.float64) / 1000.0
+    valid = d > 0
+    near = valid & (np.abs(d - z_ref) < tol)
+    if near.mean() < min_fill:
+        return None, valid.mean() >= min_valid
+    vs, us = np.nonzero(near)
+    u, v, z = np.median(us) + x0, np.median(vs) + y0, float(np.median(d[near]))
+    return np.linalg.solve(np.asarray(K, np.float64), [u, v, 1.0]) * z, True
