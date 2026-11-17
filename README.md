@@ -1,5 +1,10 @@
 # Jetson Motor Control (LeKiwi / XLeRobot, Feetech STS3215)
 
+> **Object identification (this branch):** ROS 2 packages that find objects
+> with an OAK-D camera and report their 3D position, with a live browser view
+> and custom-object training, are in [`identification/`](identification/README.md).
+> Setup and usage: [identification/README.md](identification/README.md).
+
 Minimal, safety-first scripts to talk to the Feetech STS3215 serial-bus servos
 (arm + mobile base) on a Jetson Orin Nano running
 [lerobot](https://github.com/huggingface/lerobot).
