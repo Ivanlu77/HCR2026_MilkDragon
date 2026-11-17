@@ -9,3 +9,6 @@
 #   sudo udevadm control --reload-rules
 #   sudo udevadm trigger --subsystem-match=input --action=change
 SUBSYSTEM=="input", KERNEL=="event*", ATTRS{idVendor}=="03f0", ATTRS{idProduct}=="094a", MODE="0660", GROUP="plugdev", TAG+="uaccess", ENV{LIBINPUT_IGNORE_DEVICE}="1"
+# Second odometry mouse (Microsoft Basic Optical Mouse v2.0, 045E:00CB): with
+# the HP mouse it measures how fast the base turns.
+SUBSYSTEM=="input", KERNEL=="event*", ATTRS{idVendor}=="045e", ATTRS{idProduct}=="00cb", MODE="0660", GROUP="plugdev", TAG+="uaccess", ENV{LIBINPUT_IGNORE_DEVICE}="1"

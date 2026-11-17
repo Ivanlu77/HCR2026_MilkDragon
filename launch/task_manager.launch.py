@@ -154,6 +154,7 @@ def generate_launch_description():
         emulate_tty=True,
         parameters=[{
             'speaker': LaunchConfiguration('speaker'),
+            'cmd_vel_topic': LaunchConfiguration('cmd_vel_topic'),
             'llm': LaunchConfiguration('llm'),
             'mic_service': LaunchConfiguration('mic_service'),
         }],

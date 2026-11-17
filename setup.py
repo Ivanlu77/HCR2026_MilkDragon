@@ -27,7 +27,9 @@ setup(
         (join('share', package_name, 'config'), glob('config/*.json')),
         (join('share', package_name, 'scripts'),
             ['scripts/teleop_terminal.sh',
-             'scripts/fake_xvf_tracking.py']),
+             'scripts/fake_xvf_tracking.py',
+             'scripts/robot_service.sh',
+             'scripts/mlkdrg-robot.service']),
     ],
     install_requires=['setuptools', 'numpy', 'depthai>=3.6,<4'],
     zip_safe=True,
@@ -49,6 +51,7 @@ setup(
             'omni_drive = mlkdrg_control.omni_drive:main',
             'nav_goal = mlkdrg_control.nav_goal:main',
             'mouse_odom = mlkdrg_control.mouse_odom:main',
+            'odom_paths = mlkdrg_control.odom_paths:main',
             'phone_compass = mlkdrg_control.phone_compass:main',
             'mouse_distance_test = mlkdrg_control.mouse_distance_test:main',
             'mouse_rotation_calibrate = '
@@ -62,6 +65,9 @@ setup(
             'direction_calibrate = '
             'mlkdrg_control.direction_calibrate:main',
             'speaker_turn = mlkdrg_control.speaker_turn:main',
+            'safety_stop = mlkdrg_control.safety_stop:main',
+            'arm_task_server = mlkdrg_control.arm_task_server:main',
+            'arm_teach = mlkdrg_control.arm_teach:main',
         ],
     },
 )

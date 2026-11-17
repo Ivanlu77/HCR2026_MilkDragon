@@ -13,6 +13,8 @@ MODELS_DIR = Path(__file__).resolve().parent / "models"
 RELEASES = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models"
 VAD = "silero_vad.onnx"
 ASR = "sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8"
+TTS_RELEASES = "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models"
+TTS = "vits-piper-en_US-amy-low"   # the robot's voice (~65 MB)
 
 
 def download(url, dest):
@@ -31,6 +33,13 @@ def main():
     if not (MODELS_DIR / ASR).exists():
         archive = MODELS_DIR / f"{ASR}.tar.bz2"
         download(f"{RELEASES}/{ASR}.tar.bz2", archive)
+        with tarfile.open(archive) as tar:
+            tar.extractall(MODELS_DIR, filter="data")
+        archive.unlink()
+
+    if not (MODELS_DIR / TTS).exists():
+        archive = MODELS_DIR / f"{TTS}.tar.bz2"
+        download(f"{TTS_RELEASES}/{TTS}.tar.bz2", archive)
         with tarfile.open(archive) as tar:
             tar.extractall(MODELS_DIR, filter="data")
         archive.unlink()

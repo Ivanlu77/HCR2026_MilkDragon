@@ -1,5 +1,8 @@
 """Wake word -> answer and turn to the speaker -> record one spoken command -> English speech-to-text -> LLM plan.
 
+While the robot is moving (on_event("watch_stop") is true) the loop also listens for "stop" without a wake word,
+and it can speak (text-to-speech) if the voice model from download_models.py is there.
+
 Run voice/download_models.py once first, then:
     python voice/voice_command.py --speaker default                       # local mic, no direction, no turn
     python voice/voice_command.py --audio-source xvf                      # mic and direction from sound_localization/server.py
@@ -7,6 +10,7 @@ Run voice/download_models.py once first, then:
 import argparse
 import json
 import queue
+import re
 import sys
 import time
 import wave
@@ -30,6 +34,13 @@ END_SILENCE = 0.8     # seconds of silence that ends a command
 NO_SPEECH_TIMEOUT = 5.0
 MAX_COMMAND = 10.0
 CUE_TAIL = 0.1        # seconds to stay deaf after the "speak now" beep; short so the first word isn't cut off
+TTS_DIR = VOICE_DIR / "models" / "vits-piper-en_US-amy-low"
+# The wake word as the speech-to-text model writes it, mis-hearings included. It backs up the wake-word model:
+# either one wakes the robot.
+WAKE_PHRASE = re.compile(r"\b(milk|mill|mil|melk|mick|mec|meck|mc|mac|make|nick)[\s-]*dragons?\b|\bmilkdragons?\b",
+                         re.IGNORECASE)
+STOP_SILENCE = 0.3    # a spoken "stop" ends sooner than a command
+STOP_MAX = 3.0        # longer speech than this is not a "stop": it is not transcribed
 
 
 def make_recognizer():
@@ -51,6 +62,41 @@ def make_vad():
     config.silero_vad.max_speech_duration = MAX_COMMAND
     config.sample_rate = SAMPLE_RATE
     return sherpa_onnx.VoiceActivityDetector(config, buffer_size_in_seconds=MAX_COMMAND + 5)
+
+
+def make_stop_vad():
+    config = sherpa_onnx.VadModelConfig()
+    config.silero_vad.model = str(VAD_MODEL)
+    config.silero_vad.min_silence_duration = STOP_SILENCE
+    config.silero_vad.min_speech_duration = 0.2
+    config.silero_vad.max_speech_duration = STOP_MAX
+    config.sample_rate = SAMPLE_RATE
+    return sherpa_onnx.VoiceActivityDetector(config, buffer_size_in_seconds=30)
+
+
+def make_tts():
+    """Return the speech synthesiser, or None when piper-tts or its voice model is not installed."""
+    model = TTS_DIR / "en_US-amy-low.onnx"
+    if not model.exists():
+        return None
+    try:
+        from piper import PiperVoice
+    except ImportError:
+        return None
+    return PiperVoice.load(str(model))
+
+
+def synthesize(tts, text, rate):
+    """Speech for text as float32 samples at the speaker's rate."""
+    chunks = list(tts.synthesize(text))
+    if not chunks:
+        return np.zeros(0, dtype=np.float32)
+    samples = np.concatenate([chunk.audio_float_array for chunk in chunks]).astype(np.float32)
+    made_at = chunks[0].sample_rate
+    if made_at != rate and len(samples):
+        positions = np.arange(int(len(samples) * rate / made_at)) * made_at / rate
+        samples = np.interp(positions, np.arange(len(samples)), samples).astype(np.float32)
+    return samples
 
 
 def transcribe(recognizer, samples):
@@ -106,7 +152,9 @@ def main():
 def run(args, turner, on_event=None):
     """The voice loop. turner.turn(yaw_rad) turns the robot. on_event(name, **data) is told what happens:
     If it returns "ask" for a "command" event, the robot asks the user to repeat and listens again.
-    wake, listening, command, no_command."""
+    wake, listening, command, no_command. Also: "ready" gives it say(text), which speaks and returns when done;
+    "watch_stop" asks whether to listen for "stop" without a wake word (true while the robot moves); "stop" tells it
+    that was heard."""
     on_event = on_event or (lambda name, **data: None)
     command_parser.provider = args.llm
     use_xvf = args.audio_source == "xvf"
@@ -138,7 +186,9 @@ def run(args, turner, on_event=None):
     wake_model = Model(wakeword_models=[str(p) for p in MODEL_PATHS], inference_framework="onnx")
     recognizer = make_recognizer()
     vad = make_vad()
-    print(f"Models loaded in {time.time() - t:.1f}s")
+    stop_vad = make_stop_vad()
+    tts = make_tts()
+    print(f"Models loaded in {time.time() - t:.1f}s" + ("" if tts else " (no speech model: the robot will not talk)"))
 
     beep = make_beep(rate)
     # Played to ask the user to say it again. sounds/ask.wav if there is one, else two low beeps.
@@ -160,17 +210,51 @@ def run(args, turner, on_event=None):
         audio = sd.InputStream(samplerate=SAMPLE_RATE, channels=min(2, mic_info["max_input_channels"]), dtype="int16",
                                device=mic, blocksize=BLOCK_SIZE, callback=on_audio)
 
+    def say(text):
+        """Speak, and come back when it has been said. The caller drops what the mic heard meanwhile."""
+        if tts is None or not text:
+            return
+        try:
+            sd.play(synthesize(tts, text, rate), rate, device=speaker)
+            sd.wait()
+        except Exception as e:  # talking must never stop the robot listening
+            print(f"  [say] failed: {e}")
+
+    on_event("ready", say=say)
     print(f"\nSay a wake word ({', '.join(wake_model.models)}). Press Ctrl+C to stop.")
     mode = "wake"         # wake -> respond (answer + turn) -> (beep) -> command -> wake
     response = None
+    watching = False
 
-    def heard_wake_word(block, now):
-        """Return the answer in progress if this block completes a wake word, else None."""
+    def short_speech(block):
+        """Return what was said in the short stretches of speech this block completes (usually nothing)."""
+        texts = []
+        stop_vad.accept_waveform(block.astype(np.float32) / 32768)
+        while not stop_vad.empty():
+            segment = np.array(stop_vad.front.samples, dtype=np.float32)
+            stop_vad.pop()
+            if len(segment) > STOP_MAX * SAMPLE_RATE:
+                continue
+            text = transcribe(recognizer, segment)
+            print(f'  [listen] heard {len(segment) / SAMPLE_RATE:.1f}s: "{text}"')
+            if text:
+                texts.append(text)
+        return texts
+
+    def heard_wake_word(block, now, spoken=None):
+        """Return the answer in progress if this block completes a wake word, else None.
+
+        spoken: the words, when speech-to-text heard the wake word in what was just said."""
         scores = wake_model.predict(block)
         name, score = max(scores.items(), key=lambda kv: kv[1])
-        if score < args.threshold:
+        if spoken is not None:
+            name = "MilkDragon" if "MilkDragon" in sounds else next(iter(sounds))
+            print(f'\nWake word by speech-to-text: "{spoken}"')
+            wake_model.reset()
+        elif score < args.threshold:
             return None
-        print(f"\nWake word: {name} (score {score:.3f})")
+        else:
+            print(f"\nWake word: {name} (score {score:.3f})")
         direction = directions.estimate(now) if directions else None
         frame_id = directions.frame_id if directions else ""
         event = build_wake_event(name, direction, frame_id)
@@ -199,6 +283,28 @@ def run(args, turner, on_event=None):
                     directions.set_listening(response is None and mode in ("wake", "command"))
                 # Ignore the mic during the answer, the turn and the beep so none of them can trigger the wake word
                 # or end up in the command. The beep tells the user the robot has finished and is listening.
+                # Short stretches of speech are transcribed all the time, except while a command is recorded:
+                # "stop" needs no wake word while the robot moves, and "milk dragon" in the text wakes the robot
+                # like the wake-word model does.
+                listen = mode != "command"
+                if listen != watching:
+                    watching = listen
+                    stop_vad.reset()
+                spoken_wake = None
+                if listen:
+                    watch_stop = bool(on_event("watch_stop"))
+                    for words in short_speech(block):
+                        if watch_stop and command_parser.STOP_WORDS.search(words):
+                            print(f'\n  STOP heard: "{words}"')
+                            on_event("stop", text=words)
+                            stop_vad.reset()
+                            wake_model.reset()
+                            response, mode, spoken_wake = None, "wake", None
+                            while not blocks.empty():  # drop what queued up, our own "Stopping." included
+                                blocks.get_nowait()
+                            break
+                        if mode == "wake" and response is None and WAKE_PHRASE.search(words):
+                            spoken_wake = words
                 if response is not None:
                     if not response.done(now):
                         continue
@@ -217,7 +323,7 @@ def run(args, turner, on_event=None):
                         on_event("listening")
 
                 if mode == "wake":
-                    response = heard_wake_word(block, now)
+                    response = heard_wake_word(block, now, spoken_wake)
                     if response is not None:
                         mode = "respond"
                     continue

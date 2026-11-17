@@ -15,6 +15,15 @@ hooks to the Task Manager:
 * While the robot waits for the user to load or empty its tray
   (``WAIT_LOAD`` / ``WAIT_TAKE``), "done" and the like become ``CONFIRM``.
 * No command, or one that was not understood, becomes ``LISTEN_END``.
+* While the robot is moving, "stop" needs no wake word: the loop listens
+  for it all the time and it goes to ``/stop`` (``safety_stop``), which
+  cancels the task and holds the base. "Stop" given as a command after
+  the wake word does the same.
+* An accepted wake word that needs no turn is answered with a small
+  left-right wiggle of the base (``wake_wiggle``), so the user can see
+  the robot heard them even without a speaker.
+* What the robot understood is said out loud (``speak``), if the speech
+  model is installed: the confirmation, the question back, or a refusal.
 * A wake word the Task Manager refuses with ``NOT_STARTED`` (nobody has
   pressed Start) is ignored: no answer, no beep, nothing recorded.
 
@@ -44,16 +53,20 @@ import threading
 import time
 from urllib.parse import urlparse
 
+from geometry_msgs.msg import Twist
 from mlkdrg_control import direction_calibration, task_parser
 from mlkdrg_control.xvf_service import default_repo_dir, MicService
 import rclpy
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
+from std_msgs.msg import Empty
 from xlerobot_interfaces.msg import TaskStatus
 from xlerobot_interfaces.srv import SubmitTask, TaskControl, Wake
 
 WAIT_STATES = ('WAIT_LOAD', 'WAIT_TAKE')
+# States in which "stop" is listened for without a wake word.
+MOVING_STATES = ('TURNING_TO_USER', 'NAVIGATING', 'MANIPULATING', 'RETURNING')
 
 
 class VoiceNode(Node):
@@ -87,6 +100,13 @@ class VoiceNode(Node):
         declare('min_doa_energy', direction_calibration.MIN_SPEECH_ENERGY)
         declare('turn_wait_s', 25.0)
         declare('save_recordings', True)
+        # Say what was understood (needs the speech model).
+        declare('speak', True)
+        # Answer a wake word with a small left-right turn of the base.
+        declare('wake_wiggle', True)
+        declare('wiggle_speed', 0.6)      # rad/s
+        declare('wiggle_seconds', 0.35)   # each way from the middle
+        declare('cmd_vel_topic', '/cmd_vel')
         declare('log_dir', str(Path.home() / '.ros' / 'mlkdrg_voice_logs'))
 
         log_dir = Path(str(self.get_parameter('log_dir').value))
@@ -100,6 +120,12 @@ class VoiceNode(Node):
         self.state = ''
         self.turning = False
         self.turn_over = threading.Event()
+        self.say_out_loud = None
+        self.stop_pub = self.create_publisher(Empty, '/stop', 5)
+        self.velocity_pub = self.create_publisher(
+            Twist, str(self.get_parameter('cmd_vel_topic').value), 5
+        )
+        self.wiggling = threading.Lock()
 
         self.wake_client = self.create_client(Wake, '/interaction/wake')
         self.submit_client = self.create_client(SubmitTask, '/task/submit')
@@ -196,8 +222,50 @@ class VoiceNode(Node):
         )
         return yaw_rad
 
+    def say(self, text):
+        """Say something, if the robot can talk. Returns when it is said."""
+        if (self.say_out_loud is not None and text
+                and bool(self.get_parameter('speak').value)):
+            self.say_out_loud(text)
+
+    def _wiggle(self):
+        """Turn a little left, right and back to the middle."""
+        if not self.wiggling.acquire(blocking=False):
+            return
+        try:
+            speed = float(self.get_parameter('wiggle_speed').value)
+            each = float(self.get_parameter('wiggle_seconds').value)
+            for direction, seconds in ((1, each), (-1, 2 * each), (1, each)):
+                end = time.monotonic() + seconds
+                while time.monotonic() < end:
+                    if self.state not in ('LISTENING', 'WAIT_WAKE', 'IDLE'):
+                        return  # a task or a stop took over the base
+                    twist = Twist()
+                    twist.angular.z = direction * speed
+                    self.velocity_pub.publish(twist)
+                    time.sleep(0.05)
+        finally:
+            for _ in range(3):
+                self.velocity_pub.publish(Twist())
+                time.sleep(0.05)
+            self.wiggling.release()
+
     def on_event(self, name, **data):
         """Take one event from the voice loop."""
+        if name == 'watch_stop':
+            return self.state in MOVING_STATES
+        if name == 'ready':
+            self.say_out_loud = data['say']
+            return None
+        if name == 'stop':
+            # Heard without a wake word while the robot was moving.
+            self.stop_pub.publish(Empty())
+            self.log('stop', text=data['text'], source='always_listening',
+                     state=self.state)
+            self.report(f'STOP heard while {self.state}: '
+                        f'"{data["text"]}"', warn=True)
+            self.say('Stopping.')
+            return None
         if name == 'wake':
             self.interaction += 1
             return self._on_wake(data['event'], data['turn_to'])
@@ -265,6 +333,10 @@ class VoiceNode(Node):
             else:
                 action = ('turning to the voice' if response.turning
                           else 'not turning')
+                if (not response.turning
+                        and bool(self.get_parameter('wake_wiggle').value)):
+                    action += ', wiggling'
+                    threading.Thread(target=self._wiggle, daemon=True).start()
                 self.report(
                     f'Wake word "{word}": {where}. {action}, '
                     f'robot is {response.state}'
@@ -347,6 +419,9 @@ class VoiceNode(Node):
         self.log_command(text, meaning, parsed.source, trace)
         try:
             if parsed.kind == 'stop':
+                # safety_stop holds the base and cancels as well; the
+                # direct CANCEL is for when it is not running.
+                self.stop_pub.publish(Empty())
                 response = self.control('CANCEL')
                 outcome = ('cancel sent' if response.success
                            else f'nothing to cancel ({response.error})')
@@ -372,14 +447,20 @@ class VoiceNode(Node):
                          accepted=response.accepted,
                          task_id=response.task_id, error=response.error)
             else:
+                self.say(parsed.reply)
                 if waiting:
                     return None
                 return self._ask_or_end(parsed.kind)
         except RuntimeError as problem:
             outcome = f'failed: {problem}'
             self.log('task_manager_error', error=str(problem))
-        self.report(f'Result: {outcome}', warn='reject' in outcome
-                    or 'failed' in outcome or 'not confirmed' in outcome)
+        bad = ('reject' in outcome or 'failed' in outcome
+               or 'not confirmed' in outcome)
+        self.report(f'Result: {outcome}', warn=bad)
+        if parsed.kind == 'task' and bad:
+            self.say('Sorry, I cannot do that right now.')
+        else:
+            self.say(parsed.reply)
 
     # ---- the voice loop ----------------------------------------------
 

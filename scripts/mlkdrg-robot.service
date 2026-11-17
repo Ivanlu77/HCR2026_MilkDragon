@@ -1,0 +1,31 @@
+# The whole robot as one service: started and restarted by systemd, no
+# desktop or SSH session needed.
+#
+#   sudo cp mlkdrg-robot.service /etc/systemd/system/ && sudo systemctl daemon-reload
+#   sudo systemctl start mlkdrg-robot        # run now
+#   sudo systemctl stop mlkdrg-robot         # stop everything
+#   journalctl -u mlkdrg-robot -f            # the log
+#   sudo systemctl enable mlkdrg-robot       # also start at boot (MOTORS ENABLED at power-on)
+#
+# Mode, arm and hardware are set in ~/HCR_ws/robot.env (see robot_service.sh).
+# Change User and the paths if the workspace is somewhere else.
+[Unit]
+Description=MilkDragon robot (navigation, tasks, voice)
+After=network-online.target sound.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=milk-dragon
+SupplementaryGroups=dialout audio video plugdev
+Environment=HOME=/home/milk-dragon
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/home/milk-dragon/HCR_ws/src/HCR2026_MilkDragon/scripts/robot_service.sh
+# ros2 launch stops its nodes on SIGINT.
+KillSignal=SIGINT
+TimeoutStopSec=20
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

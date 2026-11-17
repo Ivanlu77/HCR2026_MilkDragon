@@ -6,6 +6,12 @@ twist_mux:
     # omni_drive subscribes to plain geometry_msgs/Twist.
     use_stamped: false
     topics:
+      stop:
+        # Zero speed from safety_stop while a stop is in force. Above
+        # everything, the keyboard included.
+        topic: /cmd_vel_stop
+        timeout: 0.5
+        priority: 255
       teleop:
         topic: /cmd_vel_teleop
         timeout: 0.5
