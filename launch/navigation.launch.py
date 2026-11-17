@@ -198,8 +198,8 @@ def generate_launch_description():
         DeclareLaunchArgument('mapping', default_value='false'),
         # Keyboard window; keys override Nav2 while pressed.
         DeclareLaunchArgument('teleop', default_value='false'),
-        # Odometry sources for the EKF: mice, mouse_compass, wheel,
-        # wheel_gyro or fused. See base.launch.py.
+        # Odometry sources for the EKF: mice, mouse_compass, mouse_wheel,
+        # wheel, wheel_gyro or fused. See base.launch.py.
         DeclareLaunchArgument('odom', default_value='mice'),
         DeclareLaunchArgument('ekf_config', default_value=''),
         DeclareLaunchArgument('use_compass', default_value='auto'),

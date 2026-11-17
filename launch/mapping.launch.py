@@ -169,8 +169,8 @@ def generate_launch_description():
                 'platform-3610000.usb-usb-0:1.4:1.0-event-mouse'
             ),
         ),
-        # Odometry sources for the EKF: mice, mouse_compass, wheel,
-        # wheel_gyro or fused. See base.launch.py.
+        # Odometry sources for the EKF: mice, mouse_compass, mouse_wheel,
+        # wheel, wheel_gyro or fused. See base.launch.py.
         DeclareLaunchArgument('odom', default_value='mice'),
         DeclareLaunchArgument('ekf_config', default_value=''),
         DeclareLaunchArgument('use_compass', default_value='auto'),

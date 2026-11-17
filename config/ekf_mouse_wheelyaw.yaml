@@ -1,8 +1,8 @@
 # EKF on the centre floor mouse for translation and the wheel encoders for
 # heading: no compass, gyro or second mouse.
 #
-# Run it with the compass and the second mouse off:
-#   ekf_config:=ekf_mouse_wheelyaw.yaml use_compass:=false second_mouse_device:=''
+# Select it with odom:=mouse_wheel (and second_mouse_device:='' if only the
+# centre mouse is connected).
 #
 #   * /mouse/odom: body vx, vy from the centre mouse. (Its vyaw is not
 #     fused here even when a second mouse is configured.)

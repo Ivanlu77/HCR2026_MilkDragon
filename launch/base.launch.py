@@ -44,6 +44,7 @@ from launch_ros.parameter_descriptions import ParameterValue
 ODOM_MODES = {
     'mice': 'ekf_mice.yaml',                    # two floor mice
     'mouse_compass': 'ekf_mouse_compass.yaml',  # centre mouse + phone compass
+    'mouse_wheel': 'ekf_mouse_wheelyaw.yaml',   # centre mouse + wheel yaw
     'wheel': 'ekf_wheel.yaml',                  # wheel encoders
     'wheel_gyro': 'ekf_wheel_gyro.yaml',        # wheels + OAK-D gyro
     'fused': 'ekf.yaml',                        # all of them
@@ -274,6 +275,7 @@ def generate_launch_description():
         # Which sources the EKF fuses into /odometry/filtered:
         #   mice           the two floor mice
         #   mouse_compass  centre mouse + phone compass
+        #   mouse_wheel    centre mouse (translation) + wheel yaw rate
         #   wheel          wheel encoders
         #   wheel_gyro     wheel encoders + OAK-D gyro
         #   fused          wheels, mice, gyro and compass together

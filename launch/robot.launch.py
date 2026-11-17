@@ -151,7 +151,8 @@ def generate_launch_description():
         DeclareLaunchArgument('wheel_ids', default_value='[7, 8, 9]'),
         DeclareLaunchArgument('voice', default_value='true'),
         # Odometry sources while navigating or mapping: mice,
-        # mouse_compass, wheel, wheel_gyro or fused. See base.launch.py.
+        # mouse_compass, mouse_wheel, wheel, wheel_gyro or fused. See
+        # base.launch.py.
         DeclareLaunchArgument('odom', default_value='mice'),
         # false: a wake word is taken without pressing Start in the console.
         DeclareLaunchArgument('wait_for_start', default_value='true'),
