@@ -1,7 +1,7 @@
 """Synthetic checks of the field model and table classifier; no camera needed. Run: python test_field.py"""
 import numpy as np
 
-from field import Field, TargetTracker, camera_to_field_rotation
+from field import Field, PersonTracker, TargetTracker, camera_to_field_rotation
 from head_pose import facing_angles
 
 FLD = Field.load()
@@ -185,6 +185,67 @@ def test_tracker_does_not_flicker_at_a_boundary():
         answers.append(tr.update(i / 30, o, d, "gaze")["table"])
     switches = sum(a != b for a, b in zip(answers, answers[1:]) if a is not None and b is not None)
     assert switches <= 1, switches
+
+
+def test_person_tracker_follows_the_person_and_ignores_others():
+    """Found near field.json's spot, then followed as they step back a metre in small steps; a face appearing
+    elsewhere (the operator) is not taken for them."""
+    pt = PersonTracker(FLD)
+    spot = np.array([*FLD.person_pos, 1.55])
+    assert pt.accepts(spot, 0.0)
+    operator = spot + [1.2, 0.3, 0]
+    assert not pt.accepts(operator, 0.0)
+    pt.update(0.0, spot, "face")
+    for i in range(1, 51):
+        p = spot + [0, -0.02 * i, 0]
+        assert pt.accepts(p, i * 0.1)
+        pt.update(i * 0.1, p, "face")
+    assert np.allclose(pt.spot, (spot + [0, -1.0, 0])[:2], atol=0.05)
+    far_back = spot + [0, -1.05, 0]  # outside max_offset of the spot, but where the person now stands
+    assert np.linalg.norm(far_back[:2] - FLD.person_pos) > FLD.max_offset
+    assert pt.accepts(far_back, 5.1)
+    assert not pt.accepts(far_back, 5.1 + pt.follow_s + 1)  # long gone: back to the spot in field.json
+    assert pt.is_new(spot) and not pt.is_new(far_back)
+    r = pt.report(5.1)
+    assert r["from_spot_cm"] > 90 and r["to_camera_cm"] > 150
+
+
+def test_operator_crossing_the_spot_does_not_take_the_persons_place():
+    """The operator walks across the spot and off to the side; then the person stands on the spot. With both in
+    view, the person wins, and the operator isn't followed far from the spot."""
+    pt = PersonTracker(FLD)
+    spot = np.array([*FLD.person_pos, 1.6])
+    t = 0.0
+    for x in np.arange(0.0, 1.6, 0.03):  # operator at 1.5 m/s, 30 fps
+        p = spot + [x, 0, 0]
+        if pt.accepts(p, t):
+            pt.update(t, p, "face")
+        t += 1 / 30
+    operator = spot + [1.5, 0, 0]
+    assert not pt.accepts(operator, t)
+    person = spot + [0.05, -0.1, 0]
+    faces = [p for p in (operator, person) if pt.accepts(p, t)]
+    assert min(faces, key=pt.distance) is person
+
+
+def test_side_table_from_where_the_person_stands():
+    """The side inference uses the measured position: standing further back still finds the side tables."""
+    eye = np.array([0.0, -1.27])
+    assert FLD.side_of(40, eye) == "left" and FLD.side_of(-40, eye) == "right"
+
+
+def test_lost_face_cleared_when_depth_shows_nobody():
+    tr = TargetTracker(FLD)
+    o_cam, _ = camera_ray_toward(FLD.table("middle").top_center)
+    a = np.radians(45)
+    d_cam = _unit(np.array([np.sin(a), 0.2, -np.cos(a)]))
+    for i in range(tr.dwell):
+        tr.update(i * 0.03, o_cam, d_cam, "head")
+    assert tr.update(1.0, present=True)["table"] == "left"  # turned away, but still standing there
+    assert tr.update(1.1, present=None)["table"] == "left"  # depth unsure: keep
+    assert tr.update(1.2, present=False)["table"] is None  # walked off
+    assert tr.update(4.5, present=None)["table"] is None  # and depth can't tell any more: stays cleared
+    assert tr.update(20.0)["table"] is None
 
 
 def _unit(v):

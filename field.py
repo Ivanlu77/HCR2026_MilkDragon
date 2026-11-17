@@ -189,13 +189,14 @@ class Field:
     def _distance(o, box):
         return float(np.hypot(*np.maximum(0, np.maximum(box.lo[:2] - o[:2], o[:2] - box.hi[:2]))))
 
-    def side_of(self, yaw_from_camera):
-        """The side table in the direction of a sideways angle from the camera (positive = person's left)."""
-        return self._sides().get("left" if yaw_from_camera > 0 else "right")
+    def side_of(self, yaw_from_camera, eye=None):
+        """The side table in the direction of a sideways angle from the camera (positive = person's left), seen
+        from eye (field xy, m; default the nominal spot)."""
+        return self._sides(eye).get("left" if yaw_from_camera > 0 else "right")
 
-    def _sides(self):
-        """The nearest table more than 30 degrees to the person's left / right of the camera, from the nominal spot."""
-        eye = self.person_pos
+    def _sides(self, eye=None):
+        """The nearest table more than 30 degrees to the person's left / right of the camera, seen from eye."""
+        eye = self.person_pos if eye is None else np.asarray(eye, float)[:2]
         out = {}
         for t in self.tables:
             a = _ccw_angle(self.camera_pos[:2] - eye, t.top_center[:2] - eye)
@@ -231,6 +232,79 @@ def _ray_entry(o, d, lo, hi):
     return tmin
 
 
+class PersonTracker:
+    """Where the person stands, measured by stereo depth, instead of a fixed spot from field.json.
+
+    person.position in field.json is only the starting guess: the first face within person.max_offset_cm of it is
+    taken as the person, and from then on their measured position is followed, so they can stand anywhere in the
+    free area. A face within follow_radius of where the person was last seen (in the last follow_s seconds) is
+    the same person even if they moved away from the spot (up to follow_limit times max_offset); anyone else in
+    view is ignored, and when two faces qualify the one nearer the spot wins. While the face is lost,
+    depth around the last head position (see gaze.py) still says whether the person is there.
+    """
+
+    def __init__(self, fld, alpha=0.3, follow_s=3.0, follow_radius=0.45, follow_limit=1.5):
+        self.field = fld
+        self.alpha, self.follow_s, self.follow_radius = alpha, follow_s, follow_radius
+        self.follow_limit = follow_limit * fld.max_offset  # never followed further than this from the spot
+        self.pos = None  # field-frame head position (m), smoothed
+        self.last_seen, self.source = None, None
+
+    def following(self, now):
+        return (self.pos is not None and self.last_seen is not None and now - self.last_seen <= self.follow_s
+                and np.linalg.norm(self.pos[:2] - self.field.person_pos) <= self.follow_limit)
+
+    def accepts(self, p, now):
+        """Is a head at field point p (m) the person?"""
+        p = np.asarray(p, float)
+        if self.following(now) and np.linalg.norm(p[:2] - self.pos[:2]) <= self.follow_radius:
+            return True
+        return np.linalg.norm(p[:2] - self.field.person_pos) <= self.field.max_offset
+
+    def distance(self, p, now=None):
+        """Ranks several accepted faces: the one nearest the spot in field.json wins, so someone who walked across
+        the spot (the operator) can't keep the place of the person standing on it."""
+        return float(np.linalg.norm(np.asarray(p, float)[:2] - self.field.person_pos))
+
+    def is_new(self, p):
+        """Is a head at p too far from where the person last was to be them (however long ago that was)?"""
+        return self.pos is not None and np.linalg.norm(np.asarray(p, float)[:2] - self.pos[:2]) > self.follow_radius
+
+    def update(self, now, p, source):
+        """p: the person's head, field frame (m); source: "face" (stereo depth at the face) or "depth" (depth
+        only, face not found)."""
+        p = np.asarray(p, float)
+        jump = self.pos is None or not self.following(now) or np.linalg.norm(p[:2] - self.pos[:2]) > self.follow_radius
+        self.pos = p.copy() if jump else (1 - self.alpha) * self.pos + self.alpha * p
+        self.last_seen, self.source = now, source
+
+    @property
+    def spot(self):
+        """Where the person stands (field xy, m): measured when known, else field.json's guess."""
+        return self.pos[:2] if self.pos is not None else self.field.person_pos
+
+    def eye(self):
+        return np.array([*self.pos]) if self.pos is not None else np.array([*self.field.person_pos, self.field.eye_height])
+
+    def report(self, now):
+        """JSON-ready: position and distances (cm), or None before the person was ever seen."""
+        if self.pos is None:
+            return None
+        f, p = self.field, self.pos
+        cm = lambda v: round(float(v) * 100, 1)
+        robot_edge = float(np.hypot(*np.maximum(0, np.maximum(f.robot.lo[:2] - p[:2], p[:2] - f.robot.hi[:2]))))
+        return {
+            "position_cm": [cm(v) for v in p],
+            "to_camera_cm": cm(np.linalg.norm(p[:2] - f.camera_pos[:2])),
+            "to_robot_cm": cm(robot_edge),
+            "to_robot_center_cm": cm(np.linalg.norm(p[:2] - f.robot_center)),
+            "to_tables_cm": {t.id: cm(Field._distance(p, t)) for t in f.tables},
+            "from_spot_cm": cm(np.linalg.norm(p[:2] - f.person_pos)),
+            "source": self.source,
+            "age_s": round(now - self.last_seen, 1),
+        }
+
+
 class RaySelector:
     """Eye gaze or the head's direction? The eyes, unless the head is turned far (the nose hides one eye) or the two
     eyes' yaw disagree (an iris was misread, e.g. in shadow). Once on the eyes both limits are eyes_hysteresis_deg
@@ -255,7 +329,9 @@ class TargetTracker:
 
     A new answer must win dwell_frames frames in a row. When the face is lost the answer is kept for lost_grace_s
     (detection drops single frames); after that, if the head was turned at least lost_side_yaw_deg toward a side,
-    that side's table is kept until the face returns or hold_lost_side_s passes; otherwise the answer is cleared."""
+    that side's table is kept until the face returns or hold_lost_side_s passes; otherwise the answer is cleared.
+    When stereo depth shows the person has left their spot (present=False), the answer is cleared at once after
+    lost_grace_s instead."""
 
     def __init__(self, fld):
         self.field = fld
@@ -266,16 +342,17 @@ class TargetTracker:
         self.side_yaw = float(c.get("lost_side_yaw_deg", 35))
         self.current = None
         self.candidate, self.count = None, 0
-        self.last_seen, self.last_yaw = None, 0.0
+        self.last_seen, self.last_yaw, self.last_origin = None, 0.0, None
         self.last = {}
 
-    def update(self, now, origin_cam=None, dir_cam=None, source=None):
+    def update(self, now, origin_cam=None, dir_cam=None, source=None, present=None):
         """origin/dir in the camera frame (m), or None when no face is tracked. source "head" rays are scaled by
-        head_yaw_gain. Returns a JSON-ready dict."""
+        head_yaw_gain. present (face lost only): whether depth still sees the person on their spot, None if
+        unknown. Returns a JSON-ready dict."""
         if origin_cam is None:
-            return self._lost(now)
+            return self._lost(now, present)
         o, d = self.field.point_to_field(origin_cam), self.field.dir_to_field(dir_cam)
-        self.last_seen, self.last_yaw = now, self.field.yaw_from_camera(o, d)
+        self.last_seen, self.last_yaw, self.last_origin = now, self.field.yaw_from_camera(o, d), o
         if source == "head":
             d = self.field.amplify_head(o, d)
         raw, info = self.field.classify(o, d, keep=self.current)
@@ -297,19 +374,26 @@ class TargetTracker:
         }
         return self._out()
 
-    def _lost(self, now):
+    def _lost(self, now, present=None):
         if self.last_seen is None:
             self.current, self.last = None, {"raw": None, "source": None}
             return self._out()
         lost = now - self.last_seen
+        if lost > self.grace and present is False:
+            # Depth shows nobody on the spot: the person left. Forget the turn, so later frames where depth can't
+            # tell (present None) don't bring the side table back.
+            self.current, self.candidate, self.count, self.last_seen = None, None, 0, None
+            self.last = {"raw": None, "source": "lost", "present": False}
+            return self._out()
         if lost > self.grace:
             self.candidate, self.count = None, 0
             # Past ~110 degrees the person has turned away from the field, not toward a side table.
-            if self.side_yaw <= abs(self.last_yaw) <= 110 and lost <= self.hold_side:
-                self.current = self.field.side_of(self.last_yaw)
+            if present is not False and self.side_yaw <= abs(self.last_yaw) <= 110 and lost <= self.hold_side:
+                self.current = self.field.side_of(self.last_yaw, self.last_origin)
             else:
                 self.current = None
-        self.last = {"raw": None, "source": "lost", "lost_s": round(lost, 1), "yaw_from_camera": round(self.last_yaw, 1)}
+        self.last = {"raw": None, "source": "lost", "lost_s": round(lost, 1), "yaw_from_camera": round(self.last_yaw, 1),
+                     "present": present}
         if self.current is None and lost > self.hold_side:
             self.last_seen = None
         return self._out()
