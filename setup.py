@@ -51,6 +51,8 @@ setup(
             'omni_drive = mlkdrg_control.omni_drive:main',
             'nav_goal = mlkdrg_control.nav_goal:main',
             'mouse_odom = mlkdrg_control.mouse_odom:main',
+            'object_depth = mlkdrg_control.object_depth:main',
+            'object_approach = mlkdrg_control.object_approach:main',
             'odom_paths = mlkdrg_control.odom_paths:main',
             'phone_compass = mlkdrg_control.phone_compass:main',
             'mouse_distance_test = mlkdrg_control.mouse_distance_test:main',

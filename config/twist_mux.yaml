@@ -22,6 +22,13 @@ twist_mux:
         topic: /cmd_vel_turn
         timeout: 0.5
         priority: 50
+      object:
+        # object_approach (keyboard c / v): slow moves back to the saved
+        # pose relative to a detected object. Below the keyboard and the
+        # turn server, above Nav2.
+        topic: /cmd_vel_object
+        timeout: 0.5
+        priority: 40
       navigation:
         # collision_monitor output (see config/nav2.yaml).
         topic: /cmd_vel_nav_safe

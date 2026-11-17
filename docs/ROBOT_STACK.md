@@ -100,3 +100,50 @@ MLKDRG_ARM=none         # none | real | sim
 MLKDRG_HARDWARE=true    # false: nothing moves
 MLKDRG_ARGS="console_host:=0.0.0.0"
 ```
+
+## Object detection and approach
+
+`object_depth` runs a YOLO `.pt` model on the PC's GPU on the camera
+images the stack already publishes (the OAK-D stays with the DepthAI
+driver), and reads each box's depth as the median of its central 30 %.
+`object_approach` then drives the base slowly to centre the object in the
+image (strafing) and hold a saved depth to it.
+
+One-time setup (YOLO has its own venv so the main venv keeps its CPU
+PyTorch for LeRobot):
+
+```bash
+cd ~/HCR_ws
+python3.12 -m venv yolo_venv && touch yolo_venv/COLCON_IGNORE
+yolo_venv/bin/pip install torch torchvision --index-url https://download.pytorch.org/whl/cu128
+yolo_venv/bin/pip install ultralytics pyyaml
+mkdir -p models && (cd models && ../yolo_venv/bin/python -c "from ultralytics import YOLO; YOLO('yolov8n.pt')")
+```
+
+The `identification/` packages (message types, the on-camera
+`object_locator` node) sit inside this package's folder, so colcon needs
+them as an extra base path:
+
+```bash
+colcon build --base-paths src src/HCR2026_MilkDragon/identification --symlink-install
+```
+
+Run it next to the navigation, mapping or robot launch:
+
+```bash
+ros2 launch mlkdrg_control object_depth.launch.py target:=bottle
+# custom model: model:=$HOME/HCR_ws/models/<name>_best.pt target:=<name>
+```
+
+| Topic / service | What |
+| --- | --- |
+| `/object_depth/detections` | `object_locator_interfaces/DetectedObjectArray`: box, depth, position |
+| `/object_depth/image` | annotated camera image (box, depth patch, depth) |
+| `/object_approach/enable` | `std_msgs/Bool`; the keyboard window sends it on `c` (on) / `v` (off) |
+| `/object_approach/capture_reference` | `std_srvs/Trigger`: save the object's current depth as the target |
+
+The target depth lives in `~/.ros/mlkdrg_object_reference.yaml`. The
+controller acts on the median of recent detections, rejects outliers,
+holds still when the object is not seen, moves at most 4 cm/s, never
+closer than 0.30 m, and any drive key overrides it (twist_mux input
+`/cmd_vel_object`, priority 40).

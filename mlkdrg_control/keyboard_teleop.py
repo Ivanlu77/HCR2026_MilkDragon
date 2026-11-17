@@ -27,6 +27,7 @@ import tty
 from geometry_msgs.msg import Twist
 import rclpy
 from rclpy.node import Node
+from std_msgs.msg import Bool
 
 # key -> (axis, direction): x is forward, y is left, turn is
 # counter-clockwise.
@@ -35,6 +36,8 @@ KEYS = {
     'a': ('y', 1.0), 'd': ('y', -1.0),
     'q': ('turn', 1.0), 'e': ('turn', -1.0),
 }
+# key -> object_approach controller on (True) / off (False).
+CONTROLLER_KEYS = {'c': True, 'v': False}
 # key -> speed factor. '=' and '_' are '+' and '-' without Shift.
 SPEED_KEYS = {'+': 1.1, '=': 1.1, '-': 1 / 1.1, '_': 1 / 1.1}
 # The speed stays within these multiples of the starting speed.
@@ -50,8 +53,10 @@ Keyboard drive (this window must have the focus)
       A   S   D        A / D   slide left / right
                        Q / E   turn left / right
                        + / -   faster / slower (10 % a press)
+                       C / V   object controller on / off
 
 Hold a key to move, release it to stop. Any other key stops at once.
+A drive key always overrides the object controller.
 Ctrl+C quits.
 """
 
@@ -101,6 +106,8 @@ class KeyboardTeleop(Node):
         self.keys = HeldKeys()
         self.moving = False
         self.publisher = self.create_publisher(Twist, 'cmd_vel', 10)
+        self.controller_pub = self.create_publisher(
+            Bool, '/object_approach/enable', 10)
         self.create_timer(1.0 / RATE_HZ, self.tick)
 
     @property
@@ -123,11 +130,16 @@ class KeyboardTeleop(Node):
         """
         Take a key read from the terminal.
 
-        Returns the new (speed, turn) for a speed key, else None. A speed
-        key does not stop the base.
+        Returns the new (speed, turn) for a speed key, True/False for a
+        controller key, else None. Speed and controller keys do not stop
+        the base.
         """
         if key in SPEED_KEYS:
             return self.change_speed(SPEED_KEYS[key])
+        if key.lower() in CONTROLLER_KEYS:
+            on = CONTROLLER_KEYS[key.lower()]
+            self.controller_pub.publish(Bool(data=on))
+            return on
         with self.lock:
             self.keys.press(key, time.monotonic())
         return None
@@ -162,7 +174,11 @@ def read_keys(node, done):
             done.set()
             return
         speeds = node.on_key(key)
-        if speeds is not None:
+        if isinstance(speeds, bool):
+            sys.stdout.write('\rObject controller '
+                             + ('ON\r\n' if speeds else 'OFF\r\n'))
+            sys.stdout.flush()
+        elif speeds is not None:
             # Raw mode: a newline does not return the carriage.
             sys.stdout.write(f'\rSpeed {speeds[0]:.2f} m/s, turn '
                              f'{speeds[1]:.2f} rad/s\r\n')
