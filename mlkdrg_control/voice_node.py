@@ -47,12 +47,14 @@ import argparse
 from datetime import datetime
 import json
 import math
+import os
 from pathlib import Path
 import sys
 import threading
 import time
 from urllib.parse import urlparse
 
+from action_msgs.msg import GoalStatus, GoalStatusArray
 from geometry_msgs.msg import Twist
 from mlkdrg_control import direction_calibration, task_parser
 from mlkdrg_control.xvf_service import default_repo_dir, MicService
@@ -68,6 +70,17 @@ WAIT_STATES = ('WAIT_LOAD', 'WAIT_TAKE')
 # States in which "stop" is listened for without a wake word.
 MOVING_STATES = ('TURNING_TO_USER', 'NAVIGATING', 'ALIGNING', 'MANIPULATING',
                  'RETURNING')
+# Task states in which the voice is switched off: the base is driving and
+# navigation needs the CPU.
+NAVIGATING_STATES = ('NAVIGATING', 'ALIGNING', 'RETURNING')
+# Actions that drive the base whoever sent them (a task, the console's
+# map page, a script): while one has a goal running, the voice is off too.
+DRIVING_ACTIONS = ('/navigation/move_to', '/navigate_to_pose',
+                   '/object_approach/align')
+
+
+# Priority of the voice process (0 normal, 19 lowest): below navigation.
+VOICE_NICE = 10
 
 
 class VoiceNode(Node):
@@ -127,6 +140,7 @@ class VoiceNode(Node):
             Twist, str(self.get_parameter('cmd_vel_topic').value), 5
         )
         self.wiggling = threading.Lock()
+        self.driving = {}    # action name -> whether a goal is running
 
         self.wake_client = self.create_client(Wake, '/interaction/wake')
         self.submit_client = self.create_client(SubmitTask, '/task/submit')
@@ -141,6 +155,27 @@ class VoiceNode(Node):
                 durability=DurabilityPolicy.TRANSIENT_LOCAL,
             ),
         )
+        status_qos = QoSProfile(
+            depth=1, reliability=ReliabilityPolicy.RELIABLE,
+            durability=DurabilityPolicy.TRANSIENT_LOCAL)
+        for action in DRIVING_ACTIONS:
+            self.create_subscription(
+                GoalStatusArray, f'{action}/_action/status',
+                lambda message, action=action: self._on_goals(
+                    action, message),
+                status_qos,
+            )
+
+    def _on_goals(self, action, message):
+        running = (GoalStatus.STATUS_ACCEPTED, GoalStatus.STATUS_EXECUTING,
+                   GoalStatus.STATUS_CANCELING)
+        self.driving[action] = any(
+            goal.status in running for goal in message.status_list)
+
+    def navigating(self):
+        """Return whether the base is driving somewhere: voice off."""
+        return (self.state in NAVIGATING_STATES
+                or any(self.driving.values()))
 
     # ---- Task Manager link -------------------------------------------
 
@@ -255,6 +290,8 @@ class VoiceNode(Node):
         """Take one event from the voice loop."""
         if name == 'watch_stop':
             return self.state in MOVING_STATES
+        if name == 'paused':
+            return self.navigating()
         if name == 'ready':
             self.say_out_loud = data['say']
             return None
@@ -544,6 +581,15 @@ class VoiceNode(Node):
 
 def main(args=None):
     """Run the voice node."""
+    # Listening never stops: wake word, voice detection and, for every
+    # short stretch of speech (or noise), speech-to-text. On the Jetson
+    # that is one to two cores, which starved navigation (obstacle cloud
+    # at 2 Hz, the collision monitor stopping the base). A lower priority
+    # gives the CPU to navigation first; threads started later inherit it.
+    try:
+        os.nice(VOICE_NICE)
+    except OSError:
+        pass
     rclpy.init(args=args)
     node = VoiceNode()
 

@@ -1,7 +1,9 @@
 """Wake word -> answer and turn to the speaker -> record one spoken command -> English speech-to-text -> LLM plan.
 
 While the robot is moving (on_event("watch_stop") is true) the loop also listens for "stop" without a wake word,
-and it can speak (text-to-speech) if the voice model from download_models.py is there.
+and it can speak (text-to-speech) if the voice model from download_models.py is there. While on_event("paused") is
+true (the robot is navigating) and no wake word is being answered, the mic is ignored: no wake word, no "stop",
+no speech-to-text, so the CPU goes to navigation.
 
 Run voice/download_models.py once first, then:
     python voice/voice_command.py --speaker default                       # local mic, no direction, no turn
@@ -30,6 +32,10 @@ from xvf_client import DirectionHistory, XvfClient, check_health
 ASR_DIR = VOICE_DIR / "models" / "sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8"
 VAD_MODEL = VOICE_DIR / "models" / "silero_vad.onnx"
 RECORDINGS_DIR = VOICE_DIR / "recordings"
+# Speech-to-text threads. Two keep a short command at about a second on the
+# Jetson while leaving the other cores to navigation; it runs for every
+# short stretch of speech heard, noise included.
+ASR_THREADS = 2
 END_SILENCE = 0.8     # seconds of silence that ends a command
 NO_SPEECH_TIMEOUT = 5.0
 MAX_COMMAND = 10.0
@@ -50,7 +56,7 @@ def make_recognizer():
         joiner=str(ASR_DIR / "joiner.int8.onnx"),
         tokens=str(ASR_DIR / "tokens.txt"),
         model_type="nemo_transducer",
-        num_threads=4,
+        num_threads=ASR_THREADS,
     )
 
 
@@ -225,6 +231,7 @@ def run(args, turner, on_event=None):
     mode = "wake"         # wake -> respond (answer + turn) -> (beep) -> command -> wake
     response = None
     watching = False
+    paused = False
 
     def short_speech(block):
         """Return what was said in the short stretches of speech this block completes (usually nothing)."""
@@ -277,6 +284,17 @@ def run(args, turner, on_event=None):
             while True:
                 block = blocks.get()
                 now = time.monotonic()
+                # Deaf while navigating, unless a wake word is already being answered.
+                if mode == "wake" and response is None and on_event("paused"):
+                    if not paused:
+                        paused = True
+                        print("  [voice] off while navigating")
+                    continue
+                if paused:
+                    paused = False
+                    stop_vad.reset()
+                    wake_model.reset()  # no half-heard wake word from before the pause
+                    print("  [voice] back on")
                 if directions:
                     # Only the user's speech counts: not our own voice or a turn in progress. Readings during the
                     # command are kept too: the robot has stopped by then, so they show where the user is now.
