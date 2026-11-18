@@ -109,16 +109,9 @@ driver), and reads each box's depth as the median of its central 30 %.
 `object_approach` then drives the base slowly to centre the object in the
 image (strafing) and hold a saved depth to it.
 
-One-time setup (YOLO has its own venv so the main venv keeps its CPU
-PyTorch for LeRobot):
-
-```bash
-cd ~/HCR_ws
-python3.12 -m venv yolo_venv && touch yolo_venv/COLCON_IGNORE
-yolo_venv/bin/pip install torch torchvision --index-url https://download.pytorch.org/whl/cu128
-yolo_venv/bin/pip install ultralytics pyyaml
-mkdir -p models && (cd models && ../yolo_venv/bin/python -c "from ultralytics import YOLO; YOLO('yolov8n.pt')")
-```
+PyTorch and ultralytics are installed in the workspace venv
+([SETUP.md](SETUP.md), section 3); the model is `~/HCR_ws/models/yolov8n.pt`.
+The detector uses the GPU when PyTorch finds one, else the CPU.
 
 The `identification/` packages (message types, the on-camera
 `object_locator` node) sit inside this package's folder, so colcon needs
@@ -146,8 +139,8 @@ ros2 launch mlkdrg_control object_depth.launch.py target:=bottle
 
 ### After Nav2, in a task
 
-`robot.launch.py` starts both nodes itself (`align_target:=bottle`) and
-tells the Task Manager to position the base on the object as soon as Nav2
+`robot.launch.py` and `start.sh` (full mode) start both nodes themselves
+(`align_target:=bottle`) and tell the Task Manager to position the base on the object as soon as Nav2
 has arrived at `box` or `table` (`align_waypoints`), before the arm
 starts. The state is `ALIGNING` meanwhile. Switch it off with
 `align_waypoints:="['']"`.

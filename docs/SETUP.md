@@ -83,9 +83,17 @@ git -C lerobot checkout dd5313e305ff7aaa5b6c7b4769d1b26650ce250b
 touch lerobot/COLCON_IGNORE
 git -C lerobot apply ../src/HCR2026_MilkDragon/docs/patches/lerobot_so_follower_max_gripper_torque.patch
 venv/bin/python -m pip install torch==2.11.0 torchvision==0.26.0 \
-  --index-url https://download.pytorch.org/whl/cpu
+  --index-url https://download.pytorch.org/whl/cu128
 venv/bin/python -m pip install -e "./lerobot[hardware,lekiwi]"
+# YOLO for object detection. --no-deps: ultralytics would otherwise add
+# opencv-python next to LeRobot's opencv-python-headless (both are cv2).
+venv/bin/python -m pip install --no-deps ultralytics ultralytics-thop
+venv/bin/python -m pip install matplotlib polars psutil
+mkdir -p models && (cd models && ../venv/bin/python -c "from ultralytics import YOLO; YOLO('yolov8n.pt')")
 ```
+
+PyTorch is the CUDA build on every machine: it runs on the GPU where there
+is one and falls back to the CPU elsewhere.
 
 The patch adds the `max_gripper_torque` option that `so101_bridge` passes
 (see [patches/README.md](patches/README.md)).

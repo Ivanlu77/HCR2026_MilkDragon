@@ -28,8 +28,10 @@ Options:
 
 ``align_waypoints:="['box', 'table']"``
     Waypoints at which, as soon as Nav2 has arrived, the base is
-    positioned on the detected object (``object_approach``, started by
-    ``object_depth.launch.py``). Off by default.
+    positioned on the detected object. With any, ``object_depth`` and
+    ``object_approach`` are started too, looking for ``align_target``
+    (default ``bottle``). Off by default; ``start.sh`` turns it on for
+    ``box`` and ``table`` in ``full`` mode.
 
 ``console:=false``
     Do not start the browser debug console (http://127.0.0.1:8090).
@@ -63,7 +65,9 @@ from launch.actions import (
 )
 from launch.conditions import IfCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
-from launch.substitutions import EqualsSubstitution, LaunchConfiguration
+from launch.substitutions import (
+    EqualsSubstitution, LaunchConfiguration, PythonExpression,
+)
 from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
 from mlkdrg_control import map_sets
@@ -128,6 +132,20 @@ def generate_launch_description():
                 LaunchConfiguration('start_at'), value_type=str
             ),
         }],
+    )
+
+    # The detector and the controller the fine positioning uses.
+    detection = IncludeLaunchDescription(
+        PythonLaunchDescriptionSource(
+            str(share / 'launch' / 'object_depth.launch.py')
+        ),
+        condition=IfCondition(PythonExpression([
+            '"""', LaunchConfiguration('align_waypoints'),
+            '""".strip() not in ("", "[]", "[\'\']")'
+        ])),
+        launch_arguments={
+            'target': LaunchConfiguration('align_target'),
+        }.items(),
     )
 
     sim = Node(
@@ -196,6 +214,8 @@ def generate_launch_description():
         # An empty list cannot be passed as a parameter; '' means none.
         DeclareLaunchArgument('pause_after', default_value="['']"),
         DeclareLaunchArgument('align_waypoints', default_value="['']"),
+        # The YOLO class the detector and the controller look for.
+        DeclareLaunchArgument('align_target', default_value='bottle'),
         DeclareLaunchArgument('start_at', default_value=''),
         DeclareLaunchArgument('console', default_value='true'),
         # true: a wake word starts nothing until Start is pressed in the
@@ -220,6 +240,7 @@ def generate_launch_description():
         base,
         move_to,
         manager,
+        detection,
         sim,
         console,
         voice,

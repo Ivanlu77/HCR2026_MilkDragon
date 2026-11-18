@@ -12,7 +12,9 @@ terminal, the Task Manager, voice, and the motors enabled.
 
 Modes (default: full):
   full     Whole robot: navigation + Task Manager + voice, motors enabled
-           (base:=false cmd_vel_topic:=/cmd_vel_turn)
+           (base:=false cmd_vel_topic:=/cmd_vel_turn). After driving to the
+           box or the table the base is positioned on the detected object
+           (align_waypoints:=['box','table']; "align_waypoints:=['']": off)
   nomap    Task Manager and base only: wake, turn, listen. Needs no map.
            Motors and voice are off unless --hw / --voice is given.
   sim      Simulated navigation and arm, to rehearse the task flows
@@ -40,6 +42,7 @@ overrides the defaults above. Examples:
   start.sh sim "pause_after:=['all']"
   start.sh --lan             (console reachable at http://<robot IP>:8090)
   start.sh llm:=deepseek
+  start.sh arm:=sim          (no arm: its steps succeed without moving)
   start.sh map:=2            (map set 2; see config/map_sets.yaml)
 
 API keys (GEMINI_API_KEY, ...) can be kept in a .env file in the workspace
@@ -152,7 +155,8 @@ fi
 tm_args=() nav_args=()
 case "$mode" in
     sim)  tm_args+=(nav:=sim arm:=sim) ;;
-    full) tm_args+=(base:=false cmd_vel_topic:=/cmd_vel_turn) ;;
+    full) tm_args+=(base:=false cmd_vel_topic:=/cmd_vel_turn
+                    "align_waypoints:=['box','table']") ;;
 esac
 if $hw; then
     hw_args=(enable_hardware:=true "wheel_ids:=$WHEEL_IDS")

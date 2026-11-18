@@ -8,9 +8,11 @@ starts the OAK-D driver this reads from):
     ros2 launch mlkdrg_control object_depth.launch.py target:=bottle \
         model:=$HOME/HCR_ws/models/<name>_best.pt
 
-The node needs PyTorch and ultralytics, which live in their own venv
-(``~/HCR_ws/yolo_venv``) so the main venv keeps its CPU PyTorch for
-LeRobot. See mlkdrg_control/object_depth.py.
+The node needs PyTorch and ultralytics. They are in the workspace venv
+(``~/HCR_ws/venv``), whose PyTorch is the CUDA build: it uses the GPU
+where there is one and the CPU elsewhere. A separate
+``~/HCR_ws/yolo_venv``, if present, is used instead. See
+mlkdrg_control/object_depth.py and docs/SETUP.md.
 """
 
 from pathlib import Path
@@ -28,6 +30,8 @@ def generate_launch_description():
     """Declare arguments and start the object_depth node."""
     workspace = Path(get_package_prefix('mlkdrg_control')).parent.parent
     yolo_python = workspace / 'yolo_venv' / 'bin' / 'python'
+    if not yolo_python.exists():
+        yolo_python = workspace / 'venv' / 'bin' / 'python'
     default_model = workspace / 'models' / 'yolov8n.pt'
 
     node = Node(
