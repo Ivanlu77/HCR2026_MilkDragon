@@ -22,11 +22,9 @@ The whole robot from one launch file.
 * ``sim``: the simulated arm (``sim_robot``), for trying the task flows.
 
 ``align_waypoints`` lists the waypoints at which the base is positioned
-on the detected object as soon as Nav2 has arrived (``box`` and ``table``
-by default; ``"['']"`` switches it off). With any, the task launch also
-starts ``object_depth`` and ``object_approach``, looking for
-``align_target``. That needs a saved reference depth: see
-docs/ROBOT_STACK.md.
+on the object seen there as soon as Nav2 has arrived. ``auto`` (default):
+every slot of ``config/align_slots.yaml`` that has a target class, once
+the model file exists; ``"['']"``: never. See docs/ROBOT_STACK.md.
 
 ``safety_stop`` always runs: ``/stop`` and ``/estop`` stop the robot
 whatever else is going on. Nothing here opens a window, so it also runs
@@ -115,8 +113,6 @@ def generate_launch_description():
         align_waypoints=PythonExpression([
             '"""', align, '""" if "', mode, '" != "turn" else "[\'\']"'
         ]),
-        align_target=LaunchConfiguration('align_target'),
-        align_model=LaunchConfiguration('align_model'),
     )
     bridge = include(
         'so101_bridge.launch.py',
@@ -176,18 +172,7 @@ def generate_launch_description():
         DeclareLaunchArgument('console_host', default_value='127.0.0.1'),
         DeclareLaunchArgument('map', default_value=''),
         # Fine positioning on the object after Nav2; "['']": never.
-        DeclareLaunchArgument(
-            'align_waypoints', default_value="['box', 'table']"
-        ),
-        # The YOLO class the detector and the controller look for.
-        DeclareLaunchArgument('align_target', default_value='bottle'),
-        # A YOLO .pt model that has that class.
-        DeclareLaunchArgument(
-            'align_model',
-            default_value=str(
-                launch_dir.parents[4] / 'models' / 'yolov8n.pt'
-            ),
-        ),
+        DeclareLaunchArgument('align_waypoints', default_value='auto'),
         # The right arm's servo board.
         DeclareLaunchArgument(
             'arm_port',

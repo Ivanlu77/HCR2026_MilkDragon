@@ -417,7 +417,7 @@ All can be set while running (`ros2 param set /task_manager <name> <value>`).
 | `listen_timeout_s` | 30 | `LISTENING` without a task |
 | `wait_user_timeout_s` | 120 | `WAIT_LOAD` / `WAIT_TAKE` without `CONFIRM` |
 | `nav_timeout_s` / `arm_timeout_s` | 180 / 120 | sent with the goal |
-| `align_waypoints` | empty (`robot.launch.py`: `box`, `table`) | waypoints where the fine positioning follows the drive at once. `['']` clears it |
+| `align_waypoints` | empty (the launch files: the filled slots of `config/align_slots.yaml`) | waypoints where the fine positioning follows the drive at once. `['']` clears it |
 | `align_timeout_s` | 60 | sent with the fine positioning goal |
 | `turn_timeout_s` | 0 | 0: the navigation server decides |
 | `result_margin_s` | 5 | extra time for a result after the step's timeout |

@@ -24,14 +24,22 @@ their tools (e.g. ``watch_objects``) work with it:
 The default model is the stock 80-class YOLOv8n (``bottle`` is class 39).
 A custom model trained with identification/object_locator/training is a
 YOLOv8 ``.pt`` too: pass it as ``model:=/path/<name>_best.pt``.
+
+With ``slots_file`` set (``config/align_slots.yaml``, as the task launch
+does) one model recognises the object of every task: each ready slot is
+one class of it, and one slot is active at a time, so only that class is
+reported. A slot name on
+``/object_depth/select`` (``std_msgs/String``) makes it the active one;
+``object_approach`` sends it at the start of each fine positioning. An
+unknown or empty slot switches detection off.
 """
 
 import collections
 import math
 import time
 
+from mlkdrg_control import align_slots
 import numpy as np
-
 from object_locator.geometry import body_from_optical, optical_from_pixel
 
 
@@ -111,6 +119,7 @@ def main(args=None):
     from rclpy.node import Node
     from rclpy.qos import qos_profile_sensor_data
     from sensor_msgs.msg import CameraInfo, Image
+    from std_msgs.msg import String
     from object_locator_interfaces.msg import DetectedObject
     from object_locator_interfaces.msg import DetectedObjectArray
 
@@ -122,6 +131,9 @@ def main(args=None):
             self.declare_parameter('model', 'yolov8n.pt')
             # Class name to report; empty reports every class.
             self.declare_parameter('target', 'bottle')
+            # One class per task: see align_slots. Empty: `model` only.
+            self.declare_parameter('slots_file', '')
+            self.declare_parameter('model_dirs', [''])
             self.declare_parameter('min_confidence', 0.5)
             self.declare_parameter('rate_hz', 5.0)
             self.declare_parameter('image_size', 640)
@@ -137,7 +149,6 @@ def main(args=None):
             self.declare_parameter('info_topic', '/oak/rgb/camera_info')
 
             p = self.get_parameter
-            self.target = str(p('target').value).strip().lower()
             self.min_conf = float(p('min_confidence').value)
             self.image_size = int(p('image_size').value)
             self.fraction = float(p('center_fraction').value)
@@ -150,21 +161,45 @@ def main(args=None):
             device = str(p('device').value) or (
                 'cuda:0' if torch.cuda.is_available() else 'cpu')
             self.device = device
-            self.model = YOLO(str(p('model').value))
-            names = self.model.names
-            self.classes = None
-            if self.target:
-                ids = [i for i, n in names.items()
-                       if n.lower() == self.target]
-                if not ids:
-                    raise ValueError(
-                        f'target {self.target!r} is not a class of this '
-                        f'model: {sorted(names.values())}')
-                self.classes = ids
+            # slot -> (model, class ids or None, text for the log).
+            self.slots = {}
+            slots_file = str(p('slots_file').value)
+            if slots_file:
+                slots = align_slots.load_slots(slots_file)
+                folders = [d for d in p('model_dirs').value if d]
+                ready = align_slots.ready_slots(slots, folders)
+                loaded = {}     # one model serves several slots
+                for name, path in ready.items():
+                    if path not in loaded:
+                        loaded[path] = YOLO(str(path))
+                    model = loaded[path]
+                    try:
+                        classes, label = align_slots.pick_classes(
+                            model.names, slots[name]['target'])
+                    except ValueError as error:
+                        self.get_logger().error(
+                            f"Slot '{name}' ({path.name}) not used: {error}")
+                        continue
+                    self.slots[name] = (model, classes, label)
+                    self.get_logger().info(
+                        f"Slot '{name}': {path} looking for '{label}'")
+                empty = [name for name in slots if name not in self.slots]
+                if empty:
+                    self.get_logger().info(
+                        'Empty slots: ' + ', '.join(empty))
+            else:
+                model = YOLO(str(p('model').value))
+                target = str(p('target').value).strip()
+                classes, label = None, 'all'
+                if target:
+                    classes, label = align_slots.pick_classes(
+                        model.names, target)
+                self.slots[''] = (model, classes, label)
+            self.active = next(iter(self.slots), None)
             self.get_logger().info(
-                f"YOLO {p('model').value} on {device}; target "
-                f"'{self.target or 'all'}', confidence >= {self.min_conf}, "
-                f'depth from the central {self.fraction:.0%} of each box')
+                f'YOLO on {device}, confidence >= {self.min_conf}, depth '
+                f'from the central {self.fraction:.0%} of each box; active: '
+                + self.describe_active())
 
             self.rgb = None
             self.last_rgb_stamp = None
@@ -182,6 +217,8 @@ def main(args=None):
             self.create_subscription(
                 CameraInfo, p('info_topic').value, self.on_info,
                 qos_profile_sensor_data)
+            self.create_subscription(
+                String, '/object_depth/select', self.on_select, 10)
             self.det_pub = self.create_publisher(
                 DetectedObjectArray, '~/detections', 10)
             self.img_pub = self.create_publisher(Image, '~/image', 1)
@@ -194,6 +231,22 @@ def main(args=None):
             if key not in self.warned:
                 self.warned.add(key)
                 self.get_logger().warn(text)
+
+        def describe_active(self):
+            if self.active is None:
+                return 'none (detection off)'
+            label = self.slots[self.active][2]
+            return (f"slot '{self.active}' ('{label}')" if self.active
+                    else f"'{label}'")
+
+        def on_select(self, msg):
+            slot = msg.data if msg.data in self.slots else None
+            if msg.data and slot is None:
+                self.get_logger().warn(
+                    f"Slot '{msg.data}' has no model; detection off")
+            if slot != self.active:
+                self.active = slot
+                self.get_logger().info('Active: ' + self.describe_active())
 
         def on_rgb(self, msg):
             self.rgb = msg
@@ -217,6 +270,9 @@ def main(args=None):
             def stamp(msg):
                 return msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9
 
+            if self.active is None:
+                return
+            yolo, classes, _label = self.slots[self.active]
             t_rgb = stamp(rgb_msg)
             if t_rgb == self.last_rgb_stamp:
                 return  # no new colour frame since the last detection
@@ -237,8 +293,8 @@ def main(args=None):
                     'scaling boxes into the depth image (it must be '
                     'aligned to colour).')
 
-            result = self.model.predict(
-                frame, conf=self.min_conf, classes=self.classes,
+            result = yolo.predict(
+                frame, conf=self.min_conf, classes=classes,
                 imgsz=self.image_size, device=self.device, verbose=False)[0]
 
             out = self.DetectedObjectArray()
@@ -248,7 +304,7 @@ def main(args=None):
             for box, conf, cls in zip(result.boxes.xyxy.cpu().numpy(),
                                       result.boxes.conf.cpu().numpy(),
                                       result.boxes.cls.cpu().numpy()):
-                label = self.model.names[int(cls)]
+                label = yolo.names[int(cls)]
                 x0, y0, x1, y1 = (float(v) for v in box)
                 patch = centre_patch(x0, y0, x1, y1, self.fraction)
                 dpatch = patch if (dw, dh) == (w, h) else tuple(

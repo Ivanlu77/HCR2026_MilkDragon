@@ -36,8 +36,18 @@ with ``OBJECT_LOST`` when the object is not seen for ``lost_fail_s``,
 ``TIMEOUT``, ``NO_REFERENCE``, or ``DISABLED`` when somebody switched the
 controller off meanwhile.
 
-The reference depth is read from ``~/.ros/mlkdrg_object_reference.yaml``
-(written by ``~/capture_reference``). It is switched on and off with
+With ``slots_file`` set (``config/align_slots.yaml``, as the task launch
+does) there is one object per task: a slot for each waypoint where the
+arm works, with its own class of the model and reference depth
+(``~/.ros/mlkdrg_object_reference_<slot>.yaml``). A goal's ``waypoint``
+picks the slot and tells ``object_depth`` to report that slot's class
+(``/object_depth/select``); an empty slot fails with
+``NO_MODEL``. By hand, publish the slot name on ``/object_depth/select``
+before capturing its reference or enabling the controller.
+
+Without slots the reference depth is read from
+``~/.ros/mlkdrg_object_reference.yaml`` (written by
+``~/capture_reference``). It is switched on and off with
 ``/object_approach/enable`` (``std_msgs/Bool``); the keyboard teleop sends
 it on ``c`` / ``v``. The commands go to ``/cmd_vel_object``, a twist_mux
 input below the keyboard, so any drive key still overrides it. It never
@@ -50,6 +60,8 @@ import math
 from pathlib import Path
 import statistics
 import time
+
+from mlkdrg_control import align_slots
 
 
 DEFAULT_REFERENCE = Path.home() / '.ros' / 'mlkdrg_object_reference.yaml'
@@ -232,7 +244,7 @@ def main(args=None):
     from rclpy.action import ActionServer, CancelResponse, GoalResponse
     from rclpy.callback_groups import ReentrantCallbackGroup
     from rclpy.node import Node
-    from std_msgs.msg import Bool
+    from std_msgs.msg import Bool, String
     from std_srvs.srv import Trigger
     from xlerobot_interfaces.action import ApproachObject
 
@@ -243,6 +255,11 @@ def main(args=None):
             super().__init__('object_approach')
             self.declare_parameter('reference_file', str(DEFAULT_REFERENCE))
             self.declare_parameter('target', '')   # '' = label in the file
+            # One object per task: see align_slots. Empty: one object.
+            self.declare_parameter('slots_file', '')
+            self.declare_parameter('model_dirs', [''])
+            self.declare_parameter(
+                'reference_dir', str(DEFAULT_REFERENCE.parent))
             self.declare_parameter('detections_topic',
                                    '/object_depth/detections')
             self.declare_parameter('cmd_topic', '/cmd_vel_object')
@@ -274,16 +291,24 @@ def main(args=None):
             p = {k: self.get_parameter(k).value for k in settings}
             self.p = p
 
-            self.ref_file = str(self.get_parameter('reference_file').value)
-            self.label, self.ref_depth = '', None
-            try:
-                self.label, self.ref_depth = load_reference(self.ref_file)
-            except (OSError, KeyError, ValueError) as error:
-                self.get_logger().warn(
-                    f'No usable reference in {self.ref_file} ({error}); '
-                    'call ~/capture_reference first.')
-            target = str(self.get_parameter('target').value)
-            self.label = target or self.label or 'bottle'
+            # slot -> where the base stands relative to which object.
+            # Without a slots file there is one, named ''.
+            self.sites = {}
+            slots_file = str(self.get_parameter('slots_file').value)
+            if slots_file:
+                slots = align_slots.load_slots(slots_file)
+                folders = [d for d in
+                           self.get_parameter('model_dirs').value if d]
+                folder = str(self.get_parameter('reference_dir').value)
+                for name in align_slots.ready_slots(slots, folders):
+                    self.sites[name] = self.read_site(
+                        align_slots.reference_file(folder, name),
+                        slots[name]['target'])
+            else:
+                self.sites[''] = self.read_site(
+                    str(self.get_parameter('reference_file').value),
+                    str(self.get_parameter('target').value), single=True)
+            self.slot = next(iter(self.sites), None)
 
             self.tracker = ObjectTracker(
                 window_s=p['window_s'], min_samples=int(p['min_samples']),
@@ -311,6 +336,10 @@ def main(args=None):
                 self.on_detections, 10)
             self.create_subscription(Bool, '/object_approach/enable',
                                      self.on_enable, 10)
+            self.select_pub = self.create_publisher(
+                String, '/object_depth/select', 10)
+            self.create_subscription(String, '/object_depth/select',
+                                     self.on_select, 10)
             self.create_service(Trigger, '~/capture_reference',
                                 self.on_capture)
             self.create_timer(
@@ -324,16 +353,69 @@ def main(args=None):
                 goal_callback=self.on_goal,
                 cancel_callback=lambda _goal: CancelResponse.ACCEPT,
                 callback_group=self.group)
-            ref = ('none' if self.ref_depth is None
-                   else f'{self.ref_depth:.3f} m')
+            for name, site in self.sites.items():
+                ref = ('NOT SAVED' if site['depth'] is None
+                       else f"{site['depth']:.3f} m")
+                where = f"Slot '{name}'" if name else 'Target'
+                self.get_logger().info(
+                    f"{where}: looking for '{site['label']}', "
+                    f'reference depth {ref}')
+            if not self.sites:
+                self.get_logger().warn(
+                    'Every slot is empty: every goal fails with NO_MODEL')
             self.get_logger().info(
-                f"Ready (disabled). Target '{self.label}': centre it, then "
-                f"hold depth {ref}. Enable with 'c' in the keyboard window, "
+                "Ready (disabled). Enable with 'c' in the keyboard window, "
                 "disable with 'v'.")
+
+        def read_site(self, ref_file, target, single=False):
+            """Return one site: its label, reference file and depth."""
+            label, depth = '', None
+            try:
+                label, depth = load_reference(ref_file)
+            except (OSError, KeyError, ValueError):
+                pass    # reported at start and when it is needed
+            if single:
+                target = target or label or 'bottle'
+            return {'label': target, 'file': str(ref_file), 'depth': depth}
+
+        @property
+        def site(self):
+            return self.sites.get(self.slot)
+
+        @property
+        def ref_depth(self):
+            return self.site['depth'] if self.site else None
+
+        @property
+        def label(self):
+            return self.site['label'] if self.site else ''
+
+        def on_select(self, msg):
+            self.select(msg.data, announce=False)
+
+        def select(self, slot, announce=True):
+            """Make ``slot`` the object worked on; False if it has none."""
+            if announce:
+                self.select_pub.publish(String(data=slot))
+            if slot not in self.sites:
+                slot = None
+            if slot != self.slot:
+                self.set_enabled(False)
+                self.slot = slot
+                self.tracker.samples.clear()
+                self.tracker.candidates.clear()
+                self.tracker.last_time = None
+                self.recent_boxes.clear()
+                self.estimate = None
+                self.get_logger().info(
+                    f"Working on slot '{slot}'" if slot is not None
+                    else 'No slot selected')
+            return slot is not None
 
         def on_detections(self, msg):
             now = time.monotonic()
-            objects = [o for o in msg.objects if o.label == self.label
+            objects = [o for o in msg.objects
+                       if o.label.lower() == self.label.lower()
                        and o.confidence >= self.p['min_confidence']]
             if not objects:
                 self.counts['missed'] += 1
@@ -391,7 +473,9 @@ def main(args=None):
                        else self.p['goal_timeout_s'])
             error = ''
             try:
-                if self.ref_depth is None:
+                if '' not in self.sites and not self.select(goal.waypoint):
+                    error = 'NO_MODEL'
+                elif self.ref_depth is None:
                     error = 'NO_REFERENCE'
                 else:
                     # From a clean start, also if a key had it on already.
@@ -448,20 +532,27 @@ def main(args=None):
             return result
 
         def on_capture(self, _request, response):
+            if self.site is None:
+                response.success = False
+                response.message = (
+                    'No slot selected: publish its name on '
+                    '/object_depth/select (ready slots: '
+                    f"{', '.join(self.sites) or 'none'})")
+                return response
             if len(self.recent_boxes) < 3:
                 response.success = False
-                response.message = (f"Fewer than 3 recent '{self.label}' "
-                                    'detections')
+                response.message = 'Fewer than 3 recent detections'
                 return response
             depth = statistics.median(r[0] for r in self.recent_boxes)
             lateral = statistics.median(r[1] for r in self.recent_boxes)
             box = [int(statistics.median(r[2][i] for r in self.recent_boxes))
                    for i in range(4)]
-            save_reference(self.ref_file, self.label, depth, lateral, box,
-                           len(self.recent_boxes))
-            self.ref_depth = depth
+            save_reference(self.site['file'], self.label, depth, lateral,
+                           box, len(self.recent_boxes))
+            self.site['depth'] = depth
             response.success = True
-            response.message = f'Saved depth {depth:.3f} m'
+            response.message = (f'Saved depth {depth:.3f} m in '
+                                f"{self.site['file']}")
             self.get_logger().info(response.message)
             return response
 

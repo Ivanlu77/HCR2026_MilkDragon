@@ -26,15 +26,13 @@ Options:
     Let any wake word start the interaction. By default (with the
     console) a wake word is only taken after Start is pressed there.
 
-``align_waypoints:="['box', 'table']"``
+``align_waypoints:=auto``
     Waypoints at which, as soon as Nav2 has arrived, the base is
-    positioned on the detected object. With any, ``object_depth`` and
-    ``object_approach`` are started too, looking for ``align_target``
-    (default ``bottle``) with the YOLO ``.pt`` model ``align_model``
-    (default ``~/HCR_ws/models/yolov8n.pt``, the stock 80 classes). Off
-    by default; ``start.sh`` turns it on for ``box`` and ``table`` in
-    ``full`` mode. A custom model:
-    ``align_target:=pill_bottle align_model:=<path>/pill_bottle_best.pt``
+    positioned on the object seen there. ``auto`` (default): every slot
+    of ``config/align_slots.yaml`` that has a target class, once the
+    model file exists; so nowhere while the slots are empty.
+    ``"['box']"``: only these. ``"['']"``: never. With any,
+    ``object_depth`` and ``object_approach`` are started too.
 
 ``console:=false``
     Do not start the browser debug console (http://127.0.0.1:8090).
@@ -64,7 +62,9 @@ from launch import LaunchDescription
 from launch.actions import (
     DeclareLaunchArgument,
     IncludeLaunchDescription,
+    LogInfo,
     OpaqueFunction,
+    SetLaunchConfiguration,
 )
 from launch.conditions import IfCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
@@ -73,7 +73,7 @@ from launch.substitutions import (
 )
 from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
-from mlkdrg_control import map_sets
+from mlkdrg_control import align_slots, map_sets
 
 
 def generate_launch_description():
@@ -81,6 +81,28 @@ def generate_launch_description():
     share = Path(get_package_share_directory('mlkdrg_control'))
     prefix = Path(get_package_prefix('mlkdrg_control'))
     venv_python = prefix.parent.parent / 'venv' / 'bin' / 'python'
+
+    slots_file = share / 'config' / 'align_slots.yaml'
+
+    def resolve_align(context):
+        """Set align_list: the waypoints to fine-position at, as a list."""
+        wanted = LaunchConfiguration('align_waypoints').perform(context)
+        actions = []
+        if wanted.strip() == 'auto':
+            slots = align_slots.load_slots(slots_file)
+            folders = align_slots.model_folders(share, prefix.parent.parent)
+            ready = align_slots.ready_slots(slots, folders)
+            untargeted = align_slots.missing_targets(slots, folders)
+            text = ('Fine positioning after Nav2 at: '
+                    + (', '.join(ready) or 'nowhere (every slot is empty)'))
+            if untargeted:
+                text += ('. The model is there, but no target class is set '
+                         f"in {slots_file} for: {', '.join(untargeted)}")
+            actions.append(LogInfo(msg=text))
+            wanted = str(list(ready) or [''])
+        elif wanted.strip() in ('', '[]'):
+            wanted = "['']"
+        return actions + [SetLaunchConfiguration('align_list', wanted)]
 
     def flag(name):
         return ParameterValue(LaunchConfiguration(name), value_type=bool)
@@ -126,7 +148,7 @@ def generate_launch_description():
                 LaunchConfiguration('realign_min_deg'), value_type=float
             ),
             'align_waypoints': ParameterValue(
-                LaunchConfiguration('align_waypoints'), value_type=List[str]
+                LaunchConfiguration('align_list'), value_type=List[str]
             ),
             'debug_pause_after': ParameterValue(
                 LaunchConfiguration('pause_after'), value_type=List[str]
@@ -143,12 +165,10 @@ def generate_launch_description():
             str(share / 'launch' / 'object_depth.launch.py')
         ),
         condition=IfCondition(PythonExpression([
-            '"""', LaunchConfiguration('align_waypoints'),
-            '""".strip() not in ("", "[]", "[\'\']")'
+            '"""', LaunchConfiguration('align_list'), '""" != "[\'\']"'
         ])),
         launch_arguments={
-            'target': LaunchConfiguration('align_target'),
-            'model': LaunchConfiguration('align_model'),
+            'slots_file': str(slots_file),
         }.items(),
     )
 
@@ -217,14 +237,8 @@ def generate_launch_description():
         ),
         # An empty list cannot be passed as a parameter; '' means none.
         DeclareLaunchArgument('pause_after', default_value="['']"),
-        DeclareLaunchArgument('align_waypoints', default_value="['']"),
-        # The YOLO class the detector and the controller look for.
-        DeclareLaunchArgument('align_target', default_value='bottle'),
-        # A YOLO .pt model that has that class; runs on this PC.
-        DeclareLaunchArgument(
-            'align_model',
-            default_value=str(prefix.parent.parent / 'models' / 'yolov8n.pt'),
-        ),
+        DeclareLaunchArgument('align_waypoints', default_value='auto'),
+        OpaqueFunction(function=resolve_align),
         DeclareLaunchArgument('start_at', default_value=''),
         DeclareLaunchArgument('console', default_value='true'),
         # true: a wake word starts nothing until Start is pressed in the

@@ -12,9 +12,7 @@ terminal, the Task Manager, voice, and the motors enabled.
 
 Modes (default: full):
   full     Whole robot: navigation + Task Manager + voice, motors enabled
-           (base:=false cmd_vel_topic:=/cmd_vel_turn). After driving to the
-           box or the table the base is positioned on the detected object
-           (align_waypoints:=['box','table']; "align_waypoints:=['']": off)
+           (base:=false cmd_vel_topic:=/cmd_vel_turn)
   nomap    Task Manager and base only: wake, turn, listen. Needs no map.
            Motors and voice are off unless --hw / --voice is given.
   sim      Simulated navigation and arm, to rehearse the task flows
@@ -129,7 +127,7 @@ needs_build() {
     # Python sources are symlinked; only these need a rebuild.
     [[ -n "$(cd "$REPO" && find setup.py setup.cfg package.xml \
         xlerobot_interfaces identification/object_locator_interfaces \
-        identification/object_locator/setup.py \
+        identification/object_locator/setup.py identification/models \
         launch config resource scripts/teleop_terminal.sh \
         -newer "$stamp" -print -quit 2>/dev/null)" ]]
 }
@@ -155,8 +153,7 @@ fi
 tm_args=() nav_args=()
 case "$mode" in
     sim)  tm_args+=(nav:=sim arm:=sim) ;;
-    full) tm_args+=(base:=false cmd_vel_topic:=/cmd_vel_turn
-                    "align_waypoints:=['box','table']") ;;
+    full) tm_args+=(base:=false cmd_vel_topic:=/cmd_vel_turn) ;;
 esac
 if $hw; then
     hw_args=(enable_hardware:=true "wheel_ids:=$WHEEL_IDS")

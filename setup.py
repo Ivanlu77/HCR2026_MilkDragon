@@ -25,6 +25,9 @@ setup(
         (join('share', package_name, 'config'), glob('config/*.rviz')),
         (join('share', package_name, 'config'), glob('config/*.rules')),
         (join('share', package_name, 'config'), glob('config/*.json')),
+        # Models for config/align_slots.yaml that are kept in the repository.
+        (join('share', package_name, 'models'),
+            glob('identification/models/*.pt')),
         (join('share', package_name, 'scripts'),
             ['scripts/teleop_terminal.sh',
              'scripts/fake_xvf_tracking.py',

@@ -48,7 +48,7 @@ For `task_manager.launch.py`, directly or through `start.sh`:
 | `enable_hardware` | `false` | `true` writes to the motors; also give `wheel_ids:=[7,8,9]` |
 | `nav` | `real` | `sim`: drives to waypoints succeed after 3 s without moving. Turns stay real |
 | `arm` | `real` | `sim`: simulated arm server and `/robot/state`: arm steps succeed after 2 s and nothing moves. Use it to run everything else without the arm (`start.sh arm:=sim`) |
-| `align_waypoints`, `align_target` | `['']` (`start.sh` full mode: `['box','table']`), `bottle` | After driving to these waypoints, position the base on the detected object; also starts `object_depth` and `object_approach` ([ROBOT_STACK.md](ROBOT_STACK.md)). `"align_waypoints:=['']"`: off |
+| `align_waypoints` | `auto` | After driving to these waypoints, position the base on the object seen there. `auto`: every filled slot of `config/align_slots.yaml` ([ROBOT_STACK.md](ROBOT_STACK.md)); `"['']"`: never |
 | `voice` | `false` | Start the voice node |
 | `llm` | `gemini` | `gemini`, `deepseek` or `openai` (keys: [SETUP.md](SETUP.md)) |
 | `mic_service` | `inprocess` | `inprocess`: read the sound direction in the voice node. `external`: use a running `sound_localization/server.py`. `none`: plain microphone, no turn |

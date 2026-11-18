@@ -1,0 +1,32 @@
+# Objects for the fine positioning that follows a drive (see
+# docs/ROBOT_STACK.md, "After Nav2, in a task").
+#
+# ONE YOLO model recognises all of them. There is one slot per task, named
+# after the waypoint where that task's arm works; its `target` is the class
+# of the model to position on there. A slot is EMPTY while its target is ''
+# or the model file is missing: the Task Manager then drives to that
+# waypoint and starts the arm without positioning on anything.
+#
+# To fill the slots:
+#   1. Put the trained YOLOv8 model (the <name>_best.pt that the training
+#      notebook downloads; NOT the .tar.xz / .blob built for the camera)
+#      under the name below in either of
+#        ~/HCR_ws/models/                               this computer only
+#        src/HCR2026_MilkDragon/identification/models/  committed, for all
+#   2. Write each slot's class name as its target. To list the classes:
+#        cd ~/HCR_ws && venv/bin/python -c "from ultralytics import YOLO; \
+#          print(YOLO('models/task_objects.pt').names)"
+#   3. Restart, then save once per slot how far from the object the base
+#      should stand (see the docs).
+#
+# A slot may name its own `model:` if one object ever needs a separate one.
+model: task_objects.pt
+slots:
+  box:                    # FETCH_BOX: pick from the box
+    target: ''
+  table:                  # FETCH_TABLE: pick from the table
+    target: ''
+  light_switch:           # TURN_OFF_LIGHT: press the switch
+    target: ''
+  rubbish_bin:            # THROW_TRASH: drop into the bin
+    target: ''

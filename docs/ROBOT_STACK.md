@@ -139,39 +139,60 @@ ros2 launch mlkdrg_control object_depth.launch.py target:=bottle
 
 ### After Nav2, in a task
 
-`robot.launch.py` and `start.sh` (full mode) start both nodes themselves
-(`align_target:=bottle`) and tell the Task Manager to position the base on the object as soon as Nav2
-has arrived at `box` or `table` (`align_waypoints`), before the arm
-starts. The state is `ALIGNING` meanwhile. Switch it off with
-`align_waypoints:="['']"`.
+Nav2 stops within its goal tolerance, which is too coarse for the arm. So
+as soon as it has arrived where the arm works, the Task Manager has the
+base positioned on the object seen there, and only then starts the arm.
+The state is `ALIGNING` meanwhile.
 
-To look for the team's pill bottle instead of the stock `bottle` class,
-give the detector the trained YOLOv8 model (the `pill_bottle_best.pt` that
-the training notebook downloads):
+One YOLO model recognises the object of every task.
+[`config/align_slots.yaml`](../config/align_slots.yaml) has one slot per
+task, named after its waypoint, and each slot's `target` is the class to
+position on there:
+
+| Slot (waypoint) | Task | `target` |
+| --- | --- | --- |
+| `box` | `FETCH_BOX` | empty |
+| `table` | `FETCH_TABLE` | empty |
+| `light_switch` | `TURN_OFF_LIGHT` | empty |
+| `rubbish_bin` | `THROW_TRASH` | empty |
+
+A slot is empty while it has no target or the model file is missing; the
+arm then starts straight after the drive, as before. To fill them:
+
+1. Put the trained YOLOv8 `.pt` (the `<name>_best.pt` the training
+   notebook downloads) at `~/HCR_ws/models/task_objects.pt`, or commit it
+   as `identification/models/task_objects.pt`.
+2. Write the class names into the slots' `target`. To list them:
+   `cd ~/HCR_ws && venv/bin/python -c "from ultralytics import YOLO; print(YOLO('models/task_objects.pt').names)"`
+3. Start the robot (`start.sh` or `robot.launch.py`). The launch prints
+   where it will position, and starts `object_depth` and
+   `object_approach` when there is at least one such place.
+4. Save each slot's reference depth once. Drive the base to where the arm
+   works well there, with the object in view, then:
 
 ```bash
-~/HCR_ws/start.sh align_target:=pill_bottle \
-    align_model:=$HOME/HCR_ws/models/pill_bottle_best.pt
-```
-
-`identification/models/pill_bottle_oak.tar.xz` is the same detector
-compiled for the OAK-D's own chip (a `.blob`). It only runs on the camera,
-through `object_locator`, which needs the camera to itself; while
-navigating, the camera belongs to the DepthAI ROS driver, so the `.pt`
-is the one to use here.
-
-Save the reference once per pick-up pose: drive the base to where the arm
-picks well, with the object in view, then
-
-```bash
+ros2 topic pub --once /object_depth/select std_msgs/msg/String "data: box"
 ros2 service call /object_approach/capture_reference std_srvs/srv/Trigger
 ```
 
-The task fails at that step with `NO_REFERENCE` (none saved),
-`OBJECT_LOST` (not seen for 5 s), `TIMEOUT` (60 s) or
-`ALIGN_SERVER_UNAVAILABLE` (`object_approach` not running). The heading
-is not changed: only the sideways offset and the depth are corrected.
+It is kept in `~/.ros/mlkdrg_object_reference_<slot>.yaml`.
 
+`align_waypoints:="['box']"` positions only at these waypoints, and
+`align_waypoints:="['']"` nowhere.
+
+The task fails at that step with `NO_REFERENCE` (none saved for the
+slot), `OBJECT_LOST` (not seen for 5 s), `TIMEOUT` (60 s), `NO_MODEL` (the
+slot is empty) or `ALIGN_SERVER_UNAVAILABLE` (`object_approach` not
+running). The heading is not changed: only the sideways offset and the
+depth are corrected.
+
+`identification/models/pill_bottle_oak.tar.xz` is a detector compiled for
+the OAK-D's own chip (a `.blob`). It only runs on the camera, through
+`object_locator`, which needs the camera to itself; while navigating, the
+camera belongs to the DepthAI ROS driver, so a `.pt` is needed here.
+
+Run by itself (`object_depth.launch.py` without `slots_file`) the
+controller has one object and one reference:
 The target depth lives in `~/.ros/mlkdrg_object_reference.yaml`. The
 controller acts on the median of recent detections, rejects outliers,
 holds still when the object is not seen, moves at most 4 cm/s, never

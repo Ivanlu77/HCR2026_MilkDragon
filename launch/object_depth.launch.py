@@ -17,13 +17,17 @@ mlkdrg_control/object_depth.py and docs/SETUP.md.
 
 from pathlib import Path
 
-from ament_index_python.packages import get_package_prefix
+from ament_index_python.packages import (
+    get_package_prefix,
+    get_package_share_directory,
+)
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument
 from launch.conditions import IfCondition
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
+from mlkdrg_control import align_slots
 
 
 def generate_launch_description():
@@ -33,6 +37,12 @@ def generate_launch_description():
     if not yolo_python.exists():
         yolo_python = workspace / 'venv' / 'bin' / 'python'
     default_model = workspace / 'models' / 'yolov8n.pt'
+    share = get_package_share_directory('mlkdrg_control')
+    # One model per task when slots_file is given (config/align_slots.yaml).
+    slots = {
+        'slots_file': LaunchConfiguration('slots_file'),
+        'model_dirs': align_slots.model_folders(share, workspace),
+    }
 
     node = Node(
         package='mlkdrg_control',
@@ -48,6 +58,7 @@ def generate_launch_description():
                 LaunchConfiguration('rate_hz'), value_type=float),
             'center_fraction': ParameterValue(
                 LaunchConfiguration('center_fraction'), value_type=float),
+            **slots,
         }],
     )
 
@@ -57,7 +68,7 @@ def generate_launch_description():
         executable='object_approach',
         condition=IfCondition(LaunchConfiguration('controller')),
         output='screen',
-        parameters=[{'target': LaunchConfiguration('target')}],
+        parameters=[{'target': LaunchConfiguration('target'), **slots}],
     )
 
     return LaunchDescription([
@@ -71,6 +82,8 @@ def generate_launch_description():
         # Depth is the median over this central share of each box.
         DeclareLaunchArgument('center_fraction', default_value='0.3'),
         DeclareLaunchArgument('controller', default_value='true'),
+        # Empty: the one `model` / `target` above.
+        DeclareLaunchArgument('slots_file', default_value=''),
         node,
         approach,
     ])
