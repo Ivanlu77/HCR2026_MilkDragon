@@ -3,9 +3,10 @@ Object slots for the fine positioning after a drive, with no ROS imports.
 
 ``config/align_slots.yaml`` names one YOLO model and one slot per waypoint
 where the arm works. A slot's ``target`` is the class of the model to
-position on at that waypoint. A slot is *ready* once it has a target and
-the model file exists in one of the model folders. Each slot also has its
-own reference file: the depth the base holds to the object there (see
+position on at that waypoint. A slot is *ready* once the model file
+exists in one of the model folders and has that class; a model trained
+on only some of the objects fills only their slots. Each slot also has
+its own reference file: the depth the base holds to the object there (see
 ``object_approach``).
 """
 
@@ -46,23 +47,65 @@ def find_model(model, folders):
     return None
 
 
-def ready_slots(slots, folders):
-    """Return ``{slot: model path}`` for slots with a target and a model."""
-    ready = {}
+def has_class(model, target):
+    """
+    Return whether a YOLO ``.pt`` file names the class ``target``.
+
+    Read without PyTorch, which the launch files do not have: a ``.pt``
+    is a zip whose pickle holds the class names as plain text. A file
+    that is not such a zip cannot be checked and counts as having it;
+    ``object_depth`` checks again when it loads the model.
+    """
+    import zipfile
+    try:
+        with zipfile.ZipFile(model) as archive:
+            pickles = [name for name in archive.namelist()
+                       if name.endswith('data.pkl')]
+            if not pickles:
+                return True
+            return target.encode() in archive.read(pickles[0])
+    except (zipfile.BadZipFile, OSError):
+        return True
+
+
+def slot_states(slots, folders):
+    """
+    Return ``{slot: (model path or None, why it is not ready or '')}``.
+
+    The reasons are 'no target', 'no model file' and 'not in the model'.
+    """
+    states = {}
     for name, entry in slots.items():
-        if not (entry['target'] and entry['model']):
-            continue
-        path = find_model(entry['model'], folders)
-        if path is not None:
-            ready[name] = path
-    return ready
+        path = find_model(entry['model'], folders) if entry['model'] else None
+        if not entry['target']:
+            states[name] = (None, 'no target')
+        elif path is None:
+            states[name] = (None, 'no model file')
+        elif not has_class(path, entry['target']):
+            states[name] = (None, 'not in the model')
+        else:
+            states[name] = (path, '')
+    return states
 
 
-def missing_targets(slots, folders):
-    """Return the slots whose model exists but that have no target yet."""
-    return [name for name, entry in slots.items()
-            if not entry['target'] and entry['model']
-            and find_model(entry['model'], folders) is not None]
+def ready_slots(slots, folders):
+    """Return ``{slot: model path}`` for the slots that can be used."""
+    return {name: path
+            for name, (path, _why) in slot_states(slots, folders).items()
+            if path is not None}
+
+
+def describe(slots, folders):
+    """Return one line saying which slots are ready and why not the rest."""
+    states = slot_states(slots, folders)
+    ready = [name for name, (path, _why) in states.items() if path]
+    text = ('Fine positioning after Nav2 at: '
+            + (', '.join(ready) or 'nowhere (every slot is empty)'))
+    waiting = [f"{name} ('{slots[name]['target']}': {why})"
+               for name, (path, why) in states.items() if not path]
+    if ready and waiting:
+        text += '. Not yet at: ' + ', '.join(waiting)
+    return text
 
 
 def model_folders(share, workspace):

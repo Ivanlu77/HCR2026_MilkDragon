@@ -156,20 +156,18 @@ position on there:
 | `light_switch` | `TURN_OFF_LIGHT` | `dragon_drawing` |
 | `rubbish_bin` | `THROW_TRASH` | `trash_bin` |
 
-Until the model file is there, every slot is empty and the arm starts
-straight after the drive, as before. The same goes for a slot whose
-`target` is `''`. To fill them:
+A slot is used only when the model has its class. The model in the
+repository, `identification/models/pill_bottle-cardboard_box_best.pt`,
+knows `pill_bottle` and `cardboard_box`, so the base is positioned at
+`box` and `table`; at `light_switch` and `rubbish_bin` the arm still
+starts straight after the drive. The launch prints which is which.
 
-1. Put the trained YOLOv8 `.pt` (the `<name>_best.pt` the training
-   notebook downloads) at `~/HCR_ws/models/task_objects.pt`, or commit it
-   as `identification/models/task_objects.pt`.
-2. Write the class names into the slots' `target`. To list them:
-   `cd ~/HCR_ws && venv/bin/python -c "from ultralytics import YOLO; print(YOLO('models/task_objects.pt').names)"`
-3. Start the robot (`start.sh` or `robot.launch.py`). The launch prints
-   where it will position, and starts `object_depth` and
-   `object_approach` when there is at least one such place.
-4. Save each slot's reference depth once. Drive the base to where the arm
-   works well there, with the object in view, then:
+To add the other objects, train one model on all four, commit its
+`<names>_best.pt` in `identification/models/` and name it in
+`config/align_slots.yaml`.
+
+Save each slot's reference depth once. Drive the base to where the arm
+works well there, with the object in view, then:
 
 ```bash
 ros2 topic pub --once /object_depth/select std_msgs/msg/String "data: box"
@@ -187,10 +185,10 @@ slot is empty) or `ALIGN_SERVER_UNAVAILABLE` (`object_approach` not
 running). The heading is not changed: only the sideways offset and the
 depth are corrected.
 
-`identification/models/pill_bottle_oak.tar.xz` is a detector compiled for
-the OAK-D's own chip (a `.blob`). It only runs on the camera, through
-`object_locator`, which needs the camera to itself; while navigating, the
-camera belongs to the DepthAI ROS driver, so a `.pt` is needed here.
+The `_oak.tar.xz` next to it is the same detector compiled for the OAK-D's
+own chip. It only runs on the camera, through `object_locator`, which
+needs the camera to itself; while navigating, the camera belongs to the
+DepthAI ROS driver, so the `.pt` is the one used here.
 
 Run by itself (`object_depth.launch.py` without `slots_file`) the
 controller has one object and one reference:

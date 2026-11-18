@@ -3,24 +3,21 @@
 #
 # ONE YOLO model recognises all of them. There is one slot per task, named
 # after the waypoint where that task's arm works; its `target` is the class
-# of the model to position on there. A slot is EMPTY while its target is ''
-# or the model file is missing: the Task Manager then drives to that
-# waypoint and starts the arm without positioning on anything.
+# of the model to position on there. A slot is used only when the model has
+# that class: the current model knows two of the four objects, so the Task
+# Manager positions at the box and the table, and at the light switch and
+# the bin it starts the arm straight after the drive.
 #
-# To fill the slots:
-#   1. Put the trained YOLOv8 model (the <name>_best.pt that the training
-#      notebook downloads; NOT the .tar.xz / .blob built for the camera)
-#      under the name below in either of
-#        ~/HCR_ws/models/                               this computer only
-#        src/HCR2026_MilkDragon/identification/models/  committed, for all
-#   2. Write each slot's class name as its target. To list the classes:
-#        cd ~/HCR_ws && venv/bin/python -c "from ultralytics import YOLO; \
-#          print(YOLO('models/task_objects.pt').names)"
-#   3. Restart, then save once per slot how far from the object the base
-#      should stand (see the docs).
+# To add the other objects, train one model on all of them, commit its
+# <names>_best.pt (the PyTorch weights the training notebook downloads; NOT
+# the .tar.xz / .blob built for the camera) in
+#   src/HCR2026_MilkDragon/identification/models/
+# and name it below. ~/HCR_ws/models/ is looked in first, for a model that
+# should stay on this computer. Then save once per new slot how far from
+# the object the base should stand (see the docs).
 #
 # A slot may name its own `model:` if one object ever needs a separate one.
-model: task_objects.pt
+model: pill_bottle-cardboard_box_best.pt
 slots:
   box:                    # FETCH_BOX: pick from the box
     target: cardboard_box

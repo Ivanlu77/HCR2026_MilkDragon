@@ -29,8 +29,7 @@ Options:
 ``align_waypoints:=auto``
     Waypoints at which, as soon as Nav2 has arrived, the base is
     positioned on the object seen there. ``auto`` (default): every slot
-    of ``config/align_slots.yaml`` that has a target class, once the
-    model file exists; so nowhere while the slots are empty.
+    of ``config/align_slots.yaml`` whose class the model has.
     ``"['box']"``: only these. ``"['']"``: never. With any,
     ``object_depth`` and ``object_approach`` are started too.
 
@@ -92,13 +91,7 @@ def generate_launch_description():
             slots = align_slots.load_slots(slots_file)
             folders = align_slots.model_folders(share, prefix.parent.parent)
             ready = align_slots.ready_slots(slots, folders)
-            untargeted = align_slots.missing_targets(slots, folders)
-            text = ('Fine positioning after Nav2 at: '
-                    + (', '.join(ready) or 'nowhere (every slot is empty)'))
-            if untargeted:
-                text += ('. The model is there, but no target class is set '
-                         f"in {slots_file} for: {', '.join(untargeted)}")
-            actions.append(LogInfo(msg=text))
+            actions.append(LogInfo(msg=align_slots.describe(slots, folders)))
             wanted = str(list(ready) or [''])
         elif wanted.strip() in ('', '[]'):
             wanted = "['']"

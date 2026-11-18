@@ -3,12 +3,14 @@
 from pathlib import Path
 
 from mlkdrg_control.align_slots import (
+    describe,
     find_model,
+    has_class,
     load_slots,
-    missing_targets,
     pick_classes,
     ready_slots,
     reference_file,
+    slot_states,
 )
 import pytest
 
@@ -23,7 +25,7 @@ def test_shipped_file_has_one_class_per_task_on_one_model():
         'light_switch': 'dragon_drawing',
         'rubbish_bin': 'trash_bin',
     }
-    assert {slot['model'] for slot in slots.values()} == {'task_objects.pt'}
+    assert len({slot['model'] for slot in slots.values()}) == 1
 
 
 def test_slots_share_the_model_unless_they_name_their_own(tmp_path):
@@ -46,10 +48,8 @@ def test_slot_is_ready_with_a_target_and_the_model_file(tmp_path):
     slots = {'box': {'model': 'all.pt', 'target': 'pill_bottle'},
              'table': {'model': 'all.pt', 'target': ''}}
     assert ready_slots(slots, [first, second]) == {}
-    assert missing_targets(slots, [first, second]) == []
     (second / 'all.pt').write_bytes(b'x')
     assert ready_slots(slots, [first, second]) == {'box': second / 'all.pt'}
-    assert missing_targets(slots, [first, second]) == ['table']
     # The first folder wins.
     (first / 'all.pt').write_bytes(b'x')
     assert find_model('all.pt', [first, second]) == first / 'all.pt'
@@ -73,3 +73,38 @@ def test_target_picks_its_class_whatever_the_case():
     assert pick_classes(names, 'Bottle') == ([39], 'bottle')
     with pytest.raises(ValueError, match='not a class'):
         pick_classes(names, 'switch')
+
+
+def fake_model(path, names):
+    """Write a zip laid out like a YOLO .pt, naming these classes."""
+    import pickle
+    import zipfile
+    with zipfile.ZipFile(path, 'w') as archive:
+        archive.writestr('best/data.pkl', pickle.dumps({'names': names}))
+    return path
+
+
+def test_slot_needs_its_class_to_be_in_the_model(tmp_path):
+    model = fake_model(tmp_path / 'two.pt',
+                       {0: 'pill_bottle', 1: 'cardboard_box'})
+    assert has_class(model, 'pill_bottle')
+    assert not has_class(model, 'trash_bin')
+    slots = {'box': {'model': 'two.pt', 'target': 'cardboard_box'},
+             'table': {'model': 'two.pt', 'target': 'pill_bottle'},
+             'bin': {'model': 'two.pt', 'target': 'trash_bin'},
+             'switch': {'model': 'two.pt', 'target': ''},
+             'door': {'model': 'none.pt', 'target': 'handle'}}
+    states = slot_states(slots, [tmp_path])
+    assert list(ready_slots(slots, [tmp_path])) == ['box', 'table']
+    assert states['bin'] == (None, 'not in the model')
+    assert states['switch'] == (None, 'no target')
+    assert states['door'] == (None, 'no model file')
+    text = describe(slots, [tmp_path])
+    assert text.startswith('Fine positioning after Nav2 at: box, table.')
+    assert "bin ('trash_bin': not in the model)" in text
+
+
+def test_shipped_model_fills_the_box_and_table_slots():
+    models = CONFIG.parent.parent / 'identification' / 'models'
+    ready = ready_slots(load_slots(CONFIG), [models])
+    assert list(ready) == ['box', 'table']

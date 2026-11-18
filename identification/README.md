@@ -272,13 +272,13 @@ git add models/ && git commit -m "Add <name> model" && git push
 | Model | Objects | Photos | Camera file | PyTorch weights |
 | --- | --- | --- | --- | --- |
 | **Current default** | `pill_bottle`, `cardboard_box` | 91 + 74 | [`pill_bottle-cardboard_box_oak.tar.xz`](models/pill_bottle-cardboard_box_oak.tar.xz) | [`pill_bottle-cardboard_box_best.pt`](models/pill_bottle-cardboard_box_best.pt) |
-| Older | `pill_bottle` | about 100 | [`pill_bottle_oak.tar.xz`](models/pill_bottle_oak.tar.xz) | [`pill_bottle_best.pt`](models/pill_bottle_best.pt) |
 
-All are YOLOv8n at 416x416, converted for the OAK-D (RVC2).
+It is a YOLOv8n at 416x416, converted for the OAK-D (RVC2).
 `models/current` points at the default, so a fresh checkout finds pill
-bottles and cardboard boxes with no install step. The `.pt` files are not
-used by the camera; keep them to convert again at tools.luxonis.com or as a
-starting point for more training. To add a model, commit both files here
+bottles and cardboard boxes with no install step. The `.pt` file is not
+used by the camera: it is what `mlkdrg_control`'s `object_depth` runs on
+the PC while navigating (`config/align_slots.yaml`), and what to convert
+again at tools.luxonis.com or to start more training from. To add a model, commit both files here
 and add a row to this table.
 
 A custom model knows **only** the objects it was trained on. To add an
@@ -288,7 +288,6 @@ Switch models with:
 ~~~bash
 ros2 run object_locator install_model --list
 ros2 run object_locator install_model --use pill_bottle-cardboard_box_oak.tar.xz
-ros2 run object_locator install_model --use pill_bottle_oak.tar.xz      # the older one
 ros2 run object_locator install_model --default    # back to the 80 classes
 ~~~
 

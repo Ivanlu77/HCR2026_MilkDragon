@@ -23,8 +23,8 @@ The whole robot from one launch file.
 
 ``align_waypoints`` lists the waypoints at which the base is positioned
 on the object seen there as soon as Nav2 has arrived. ``auto`` (default):
-every slot of ``config/align_slots.yaml`` that has a target class, once
-the model file exists; ``"['']"``: never. See docs/ROBOT_STACK.md.
+every slot of ``config/align_slots.yaml`` whose class the model has;
+``"['']"``: never. See docs/ROBOT_STACK.md.
 
 ``safety_stop`` always runs: ``/stop`` and ``/estop`` stop the robot
 whatever else is going on. Nothing here opens a window, so it also runs

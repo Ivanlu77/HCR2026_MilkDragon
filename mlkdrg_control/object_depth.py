@@ -136,7 +136,8 @@ def main(args=None):
             self.declare_parameter('model_dirs', [''])
             self.declare_parameter('min_confidence', 0.5)
             self.declare_parameter('rate_hz', 5.0)
-            self.declare_parameter('image_size', 640)
+            # 0: the size each model was trained at.
+            self.declare_parameter('image_size', 0)
             # '' picks the GPU when available, else the CPU.
             self.declare_parameter('device', '')
             self.declare_parameter('center_fraction', 0.3)
@@ -195,6 +196,11 @@ def main(args=None):
                     classes, label = align_slots.pick_classes(
                         model.names, target)
                 self.slots[''] = (model, classes, label)
+            # slot -> inference size.
+            self.sizes = {
+                name: self.image_size or int(
+                    model.overrides.get('imgsz') or 640)
+                for name, (model, _classes, _label) in self.slots.items()}
             self.active = next(iter(self.slots), None)
             self.get_logger().info(
                 f'YOLO on {device}, confidence >= {self.min_conf}, depth '
@@ -295,7 +301,8 @@ def main(args=None):
 
             result = yolo.predict(
                 frame, conf=self.min_conf, classes=classes,
-                imgsz=self.image_size, device=self.device, verbose=False)[0]
+                imgsz=self.sizes[self.active], device=self.device,
+                verbose=False)[0]
 
             out = self.DetectedObjectArray()
             out.header = rgb_msg.header
