@@ -70,7 +70,14 @@ def generate_launch_description():
         'max_raw_speed': LaunchConfiguration('max_raw_speed'),
         'teleop': LaunchConfiguration('teleop'),
         'teleop_topic': '/cmd_vel_teleop',
-        'odom': LaunchConfiguration('odom'),
+        # auto: wheel encoders in a saved map, where RTAB-Map corrects
+        # the drift; centre mouse + phone compass while building one.
+        'odom': PythonExpression([
+            "'", LaunchConfiguration('odom'), "' if '",
+            LaunchConfiguration('odom'), "' != 'auto' else ('mouse_compass'"
+            " if '", LaunchConfiguration('mapping'),
+            "'.lower() in ('true', '1') else 'wheel')",
+        ]),
         'ekf_config': LaunchConfiguration('ekf_config'),
         'use_compass': LaunchConfiguration('use_compass'),
         'phone_ip': LaunchConfiguration('phone_ip'),
@@ -199,8 +206,9 @@ def generate_launch_description():
         # Keyboard window; keys override Nav2 while pressed.
         DeclareLaunchArgument('teleop', default_value='false'),
         # Odometry sources for the EKF: mice, mouse_compass, mouse_wheel,
-        # wheel, wheel_gyro or fused. See base.launch.py.
-        DeclareLaunchArgument('odom', default_value='mice'),
+        # wheel, wheel_gyro or fused (see base.launch.py). auto: wheel,
+        # or mouse_compass with mapping:=true.
+        DeclareLaunchArgument('odom', default_value='auto'),
         DeclareLaunchArgument('ekf_config', default_value=''),
         DeclareLaunchArgument('use_compass', default_value='auto'),
         DeclareLaunchArgument('phone_ip', default_value=''),

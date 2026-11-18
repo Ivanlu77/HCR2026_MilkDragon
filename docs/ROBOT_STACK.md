@@ -17,6 +17,7 @@ ros2 launch mlkdrg_control robot.launch.py mode:=task enable_hardware:=true
 | | `sim` | Simulated arm (`sim_robot`). |
 | `nav` | `real` / `sim` | `sim`: MoveTo goals succeed without driving. |
 | `enable_hardware` | `false` (default) / `true` | `true` turns the wheel (and arm) motors on. |
+| `odom` | `auto` (default) | Odometry sources: `wheel` (encoders) in `task` mode, where RTAB-Map corrects the drift; `mouse_compass` (centre floor mouse + phone compass) in `mapping` mode. Or name one: `mice`, `mouse_compass`, `mouse_wheel`, `wheel`, `wheel_gyro`, `fused`. |
 | `voice`, `speaker`, `llm`, `console_host`, `map` | | Passed on to `task_manager.launch.py`. |
 
 Dry run of a whole task with nothing moving:

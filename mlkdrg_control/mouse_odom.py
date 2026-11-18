@@ -160,12 +160,12 @@ class MouseOdometry(Node):
         super().__init__('mouse_odom')
         self.declare_parameter(
             'device',
-            '/dev/input/by-path/platform-3610000.usb-usb-0:1.1:1.0-event-mouse',
+            '/dev/input/by-id/usb-PixArt_HP_USB_Optical_Mouse-event-mouse',
         )
         # Second mouse for yaw rate; empty disables it.
         self.declare_parameter(
             'second_device',
-            '/dev/input/by-path/platform-3610000.usb-usb-0:1.4:1.0-event-mouse',
+            '',
         )
         # Counts per radian of (mouse 2 - mouse 1), from
         # mouse_rotation_calibrate; both zero disables mouse yaw.

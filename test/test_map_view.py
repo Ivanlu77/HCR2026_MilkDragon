@@ -128,9 +128,9 @@ def test_a_new_map_set_starts_with_the_packaged_waypoints(tmp_path):
         'box', 'home',
     ]
     assert map_sets.names(config) == ['2']
-    # A missing or broken config falls back to set 1 in ~/.ros.
+    # A missing or broken config falls back to set 1 in the workspace.
     active, root = map_sets.load(tmp_path / 'none.yaml')
-    assert active == '1' and root.name == 'mlkdrg_maps'
+    assert active == '1' and root.name == 'map_sets'
 
 
 def test_console_only_saves_known_names_and_real_numbers(tmp_path):

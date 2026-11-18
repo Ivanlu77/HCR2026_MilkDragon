@@ -22,7 +22,7 @@ import shutil
 from ament_index_python.packages import get_package_share_directory
 import yaml
 
-DEFAULT_ROOT = '~/.ros/mlkdrg_maps'
+DEFAULT_ROOT = '~/HCR_ws/map_sets'
 DEFAULT_SET = '1'
 NAME = re.compile(r'[A-Za-z0-9_-]+')
 

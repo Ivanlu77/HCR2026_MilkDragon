@@ -313,7 +313,7 @@ class DebugConsole(Node):
         )
         declare(
             'mouse_device',
-            '/dev/input/by-path/platform-3610000.usb-usb-0:1.1:1.0-event-mouse',
+            '/dev/input/by-id/usb-PixArt_HP_USB_Optical_Mouse-event-mouse',
         )
 
         # The HTTP threads read what the ROS thread writes.

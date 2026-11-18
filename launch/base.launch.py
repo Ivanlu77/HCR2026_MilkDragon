@@ -260,17 +260,17 @@ def generate_launch_description():
         DeclareLaunchArgument('use_mouse', default_value='true'),
         DeclareLaunchArgument(
             'mouse_device',
+            # By its USB name, so any port on any computer will do.
             default_value=(
-                '/dev/input/by-path/'
-                'platform-3610000.usb-usb-0:1.1:1.0-event-mouse'
+                '/dev/input/by-id/'
+                'usb-PixArt_HP_USB_Optical_Mouse-event-mouse'
             ),
         ),
         DeclareLaunchArgument(
             'second_mouse_device',
-            default_value=(
-                '/dev/input/by-path/'
-                'platform-3610000.usb-usb-0:1.4:1.0-event-mouse'
-            ),
+            # The robot carries one mouse. For the two-mouse modes
+            # (odom:=mice or fused) name the second one's device here.
+            default_value='',
         ),
         # Which sources the EKF fuses into /odometry/filtered:
         #   mice           the two floor mice

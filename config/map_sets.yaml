@@ -17,4 +17,6 @@
 # no folder yet starts a new, empty set; mapping into an existing one
 # extends its map. Names are letters, digits, "-" and "_".
 active: "1"
-root: ~/.ros/mlkdrg_maps
+# In the workspace, so a set is easy to find and to copy to another
+# computer (docs/NAVIGATION.md, "Map sets").
+root: ~/HCR_ws/map_sets

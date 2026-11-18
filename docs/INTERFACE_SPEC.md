@@ -257,7 +257,7 @@ second is rejected. Cancelling stops the base.
   has matched the live view to the saved map (`LOCALIZING`, up to 60 s).
   Arrival is within 0.15 m and 0.20 rad. Default timeout 180 s.
 - **Waypoints** are `waypoints: {<name>: {x, y, yaw_degrees}}` in the active
-  map set's `waypoints.yaml` (`~/.ros/mlkdrg_maps/<set>/`), read again for
+  map set's `waypoints.yaml` (`~/HCR_ws/map_sets/<set>/`), read again for
   every goal. They are only valid for that set's map. The tasks need `home`,
   `user_delivery`, `box`, `table`, `light_switch` and `rubbish_bin`; set them
   in the console. See [NAVIGATION.md](NAVIGATION.md).

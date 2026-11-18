@@ -42,6 +42,7 @@ overrides the defaults above. Examples:
   start.sh llm:=deepseek
   start.sh arm:=sim          (no arm: its steps succeed without moving)
   start.sh map:=2            (map set 2; see config/map_sets.yaml)
+  start.sh odom:=wheel_gyro  (odometry sources; default: wheel encoders)
 
 API keys (GEMINI_API_KEY, ...) can be kept in a .env file in the workspace
 root; this script loads it.
@@ -162,9 +163,13 @@ fi
 $voice && tm_args+=(voice:=true speaker:=default)
 $lan && tm_args+=(console_host:=0.0.0.0)
 tm_args+=("${extra[@]}")
-# Navigation must load the same map set as the tasks' waypoints.
+# Navigation must load the same map set as the tasks' waypoints, and it
+# runs the base, so the odometry choices are its arguments.
 for item in "${extra[@]}"; do
-    [[ "$item" == map:=* ]] && nav_args+=("$item")
+    case "$item" in
+        map:=*|odom:=*|ekf_config:=*|mouse_device:=*|second_mouse_device:=*)
+            nav_args+=("$item") ;;
+    esac
 done
 
 tm_cmd=(ros2 launch mlkdrg_control task_manager.launch.py "${tm_args[@]}")

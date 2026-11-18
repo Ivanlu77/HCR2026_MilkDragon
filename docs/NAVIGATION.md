@@ -68,7 +68,7 @@ three launch files; edit the YAML files for the rest.
 | Height of `base_link` | 0.05 m | `base_height:=` (also sets RTAB-Map's grid heights) |
 | Wheel / encoder direction | `[1,1,1]` / follows `wheel_signs` | `wheel_signs:=` `encoder_signs:=` |
 | Camera position / pitch | `(0, 0, 1.0)` m / 0.5323 rad | `cam_pos_x/y/z:=` `cam_pitch:=` |
-| Mouse device | `/dev/input/by-path/platform-3610000.usb-usb-0:1.1:1.0-event-mouse` (centre mouse, USB port 1.1; see `config/odometry_sensors.yaml`) | `mouse_device:=` |
+| Mouse device | `/dev/input/by-id/usb-PixArt_HP_USB_Optical_Mouse-event-mouse` (the one floor mouse, found by its USB name on any port; see `config/odometry_sensors.yaml`) | `mouse_device:=` |
 | Mouse scale / mount | 587.9 CPI, -1.21°, (0.0034, 0.0017) m | `config/odometry_sensors.yaml` |
 | Compass mount offset, declination | 0°, 0° | `config/odometry_sensors.yaml` |
 | Nav2 robot radius / inflation | 0.09 / 0.14 m (see [Known limits](#9-known-limits)) | `config/nav2.yaml` |
@@ -134,14 +134,24 @@ settings accept every reading; to reject magnetically disturbed ones set
 A map set is one surveyed map with the waypoints placed in it:
 
 ```text
-~/.ros/mlkdrg_maps/<name>/
+~/HCR_ws/map_sets/<name>/
     map.db           RTAB-Map database
     waypoints.yaml   named poses in this map
 ```
 
+The two files are all there is to a set. To use one on another computer,
+copy its folder there, with nothing running on either side:
+
+```bash
+rsync -av --progress ~/HCR_ws/map_sets/1/ <user>@<jetson>:HCR_ws/map_sets/1/
+```
+
+Sets made before 2026-11-18 are in `~/.ros/mlkdrg_maps/`; move them once:
+`mv ~/.ros/mlkdrg_maps ~/HCR_ws/map_sets`.
+
 - The set used by default is `active` in `config/map_sets.yaml` (`"1"`).
   Choosing a set on the debug console's map overrides it (stored in
-  `~/.ros/mlkdrg_maps/active`).
+  `~/HCR_ws/map_sets/active`).
 - `map:=<name>` on `mapping.launch.py`, `navigation.launch.py`,
   `task_manager.launch.py` or `start.sh` uses another set for that run.
   Names: letters, digits, `-`, `_`. Navigation and the Task Manager must

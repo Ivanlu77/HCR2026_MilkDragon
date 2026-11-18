@@ -1,16 +1,18 @@
 # Calibration for the current robot. Re-measure when replacing or moving sensors.
 
-# Odometry mice and the Jetson USB port each one is plugged into. Both are
-# the same model (HP 03F0:094A), so they share one /dev/input/by-id name and
-# can only be told apart by port. Keep each mouse in its own port.
+# The odometry mouse (HP USB Optical Mouse, PixArt sensor, 03F0:094A) rides
+# under the centre of the chassis and measures floor translation. It is
+# found by its USB name, whatever port or computer it is plugged into:
 #
-#   centre mouse  -> USB port 1.1  (floor translation for mouse_odom)
-#                    /dev/input/by-path/platform-3610000.usb-usb-0:1.1:1.0-event-mouse
-#   second mouse  -> USB port 1.4  (yaw rate for mouse_odom, with the centre mouse)
-#                    /dev/input/by-path/platform-3610000.usb-usb-0:1.4:1.0-event-mouse
+#   /dev/input/by-id/usb-PixArt_HP_USB_Optical_Mouse-event-mouse
 #
-# mouse_odom's devices come from the mouse_device and second_mouse_device
-# launch arguments, whose defaults are the port paths above.
+# The mouse reports no serial number of its own, so that name is its vendor
+# and model: plug in only one of this model. Another mouse: mouse_device:=
+# on the launch.
+#
+# The robot carries this one mouse. The rotation_k_* values below belong to
+# a second mouse that is no longer fitted; they are only used when
+# second_mouse_device:= names one (odom:=mice or fused).
 
 mouse_odom:
   ros__parameters:
