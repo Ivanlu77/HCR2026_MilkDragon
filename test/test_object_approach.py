@@ -107,6 +107,18 @@ def test_reaches_within_one_centimetre():
     assert control(0.432, 0.0, 0.426, strafe, drive, P)[2] == 'at target'
 
 
+def test_holds_the_saved_sideways_offset():
+    """At home the box is off to one side: that offset is the target."""
+    strafe, drive = axes()
+    # Saved 24 cm right of centre, seen in the middle: slide left (+y)
+    # so the box moves right in the image.
+    _, vy, phase = control(0.79, 0.0, 0.79, strafe, drive, P, -0.24)
+    assert vy > 0.0 and phase == 'centring'
+    strafe, drive = axes()
+    assert control(0.79, -0.24, 0.79, strafe, drive, P, -0.24)[2] == (
+        'at target')
+
+
 def test_never_drives_closer_than_min_depth():
     strafe, drive = axes()
     vx, _, _ = control(0.45, 0.0, 0.30, strafe, drive,
@@ -119,14 +131,16 @@ def test_never_drives_closer_than_min_depth():
 def test_reference_round_trip(tmp_path):
     path = tmp_path / 'ref.yaml'
     save_reference(path, 'bottle', 0.4265, 0.004, (270, 24, 354, 297), 6)
-    assert load_reference(path) == ('bottle', pytest.approx(0.4265))
+    assert load_reference(path) == (
+        'bottle', pytest.approx(0.4265), pytest.approx(0.004))
 
 
 def test_reads_first_capture_format(tmp_path):
     path = tmp_path / 'old.yaml'
     path.write_text('label: bottle\ndepth_m: 0.4265  # c\n'
                     'bearing_rad: 0.00976\nbox_px: [1, 2, 3, 4]\n')
-    assert load_reference(path) == ('bottle', pytest.approx(0.4265))
+    # No offset saved: hold the object in the middle of the image.
+    assert load_reference(path) == ('bottle', pytest.approx(0.4265), 0.0)
 
 
 # --- ApproachGoal ----------------------------------------------------------

@@ -24,6 +24,7 @@ def test_shipped_file_has_one_class_per_task_on_one_model():
         'table': 'pill_bottle',
         'light_switch': 'dragon_drawing',
         'rubbish_bin': 'trash_bin',
+        'home': 'cardboard_box',
     }
     assert len({slot['model'] for slot in slots.values()}) == 1
 
@@ -104,7 +105,7 @@ def test_slot_needs_its_class_to_be_in_the_model(tmp_path):
     assert "bin ('trash_bin': not in the model)" in text
 
 
-def test_shipped_model_fills_the_box_and_table_slots():
+def test_shipped_model_fills_every_slot_but_the_bin():
     models = CONFIG.parent.parent / 'identification' / 'models'
     ready = ready_slots(load_slots(CONFIG), [models])
-    assert list(ready) == ['box', 'table']
+    assert list(ready) == ['box', 'table', 'light_switch', 'home']

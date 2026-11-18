@@ -4,10 +4,12 @@ Centre a detected object in the image, then hold a saved depth to it.
 While enabled, this node drives the (holonomic) base slowly using the
 detections from ``object_depth``, in two steps:
 
-1. **Centre**: strafe left / right until the bounding box is in the
-   middle of the image, i.e. the object's sideways offset from the
-   camera's optical axis (``position.y``, + = left) is zero. The heading
-   does not change.
+1. **Centre**: strafe left / right until the object's sideways offset
+   from the camera's optical axis (``position.y``, + = left) equals the
+   offset saved with the reference (0 for an object straight ahead; not
+   0 where the robot stands at an angle to it, as at home). The heading
+   does not change: the drive before turned the base to the waypoint's
+   heading, and depth plus offset at that heading fix the position.
 2. **Depth**: once centred, drive forward / back until the object's
    forward depth equals the saved reference depth. Small strafe
    corrections continue meanwhile.
@@ -155,19 +157,20 @@ class Axis:
         return math.copysign(magnitude, error)
 
 
-def control(depth, lateral, ref_depth, strafe, drive, p):
+def control(depth, lateral, ref_depth, strafe, drive, p, ref_lateral=0.0):
     """
     Return (vx, vy, phase) for one smoothed object estimate.
 
     ``lateral`` is the object's sideways offset from the optical axis in
-    metres (+ = left); its target is 0, the box centred in the image.
+    metres (+ = left); its target is ``ref_lateral``, the offset saved
+    with the reference.
     ``strafe`` and ``drive`` are the two ``Axis`` controllers. While the
     offset exceeds ``centre_first_m`` only the strafe acts ("centring");
     after that the depth is driven to ``ref_depth`` too ("depth"). It
     never drives closer than ``min_depth_m``.
     """
-    vy = strafe.command(lateral)
-    if abs(lateral) > p['centre_first_m']:
+    vy = strafe.command(lateral - ref_lateral)
+    if abs(lateral - ref_lateral) > p['centre_first_m']:
         return 0.0, vy, 'centring'
     vx = drive.command(depth - ref_depth)
     if vx > 0.0 and depth <= p['min_depth_m']:
@@ -213,26 +216,28 @@ class ApproachGoal:
 
 
 def load_reference(path):
-    """Read label and depth_m from a reference file."""
+    """Read label, depth_m and lateral_m (0 if absent) from a reference."""
     values = {}
     for line in Path(path).read_text().splitlines():
         line = line.split('#', 1)[0].strip()
         if ':' in line:
             key, value = line.split(':', 1)
             values[key.strip()] = value.strip()
-    return values.get('label', ''), float(values['depth_m'])
+    return (values.get('label', ''), float(values['depth_m']),
+            float(values.get('lateral_m', 0.0)))
 
 
 def save_reference(path, label, depth, lateral, box, samples):
     """Write a reference file (same format the capture tool writes)."""
     Path(path).parent.mkdir(parents=True, exist_ok=True)
     Path(path).write_text(
-        '# Reference for object_approach: the depth to hold to the object\n'
+        '# Reference for object_approach: the depth and sideways offset to\n'
+        '# hold to the object\n'
         f'# (captured {datetime.datetime.now().isoformat(timespec="seconds")}'
         f' from {samples} detections, medians).\n'
         f'label: {label}\n'
         f'depth_m: {depth:.4f}           # forward distance from the camera\n'
-        f'lateral_m: {lateral:.4f}       # info only; the target is 0\n'
+        f'lateral_m: {lateral:.4f}       # sideways offset, + = left\n'
         f'box_px: {list(box)}  # x_min, y_min, x_max, y_max (info only)\n')
 
 
@@ -368,15 +373,16 @@ def main(args=None):
                 "disable with 'v'.")
 
         def read_site(self, ref_file, target, single=False):
-            """Return one site: its label, reference file and depth."""
-            label, depth = '', None
+            """Return one site: its label, reference file, depth, offset."""
+            label, depth, lateral = '', None, 0.0
             try:
-                label, depth = load_reference(ref_file)
+                label, depth, lateral = load_reference(ref_file)
             except (OSError, KeyError, ValueError):
                 pass    # reported at start and when it is needed
             if single:
                 target = target or label or 'bottle'
-            return {'label': target, 'file': str(ref_file), 'depth': depth}
+            return {'label': target, 'file': str(ref_file), 'depth': depth,
+                    'lateral': lateral}
 
         @property
         def site(self):
@@ -385,6 +391,10 @@ def main(args=None):
         @property
         def ref_depth(self):
             return self.site['depth'] if self.site else None
+
+        @property
+        def ref_lateral(self):
+            return self.site['lateral'] if self.site else 0.0
 
         @property
         def label(self):
@@ -549,9 +559,10 @@ def main(args=None):
                    for i in range(4)]
             save_reference(self.site['file'], self.label, depth, lateral,
                            box, len(self.recent_boxes))
-            self.site['depth'] = depth
+            self.site['depth'], self.site['lateral'] = depth, lateral
             response.success = True
-            response.message = (f'Saved depth {depth:.3f} m in '
+            response.message = (f'Saved depth {depth:.3f} m, offset '
+                                f'{lateral * 100:+.1f} cm in '
                                 f"{self.site['file']}")
             self.get_logger().info(response.message)
             return response
@@ -578,11 +589,13 @@ def main(args=None):
                 self.lost_reported = False
                 depth, lateral, n = estimate
                 vx, vy, phase = control(depth, lateral, self.ref_depth,
-                                        self.strafe, self.drive, self.p)
+                                        self.strafe, self.drive, self.p,
+                                        self.ref_lateral)
                 msg.linear.x, msg.linear.y = vx, vy
                 self.phase, self.estimate = phase, (depth, lateral)
                 status = (
-                    f'[{phase}] offset {lateral * 100:+.1f} cm (target 0), '
+                    f'[{phase}] offset {lateral * 100:+.1f} cm '
+                    f'(target {self.ref_lateral * 100:+.1f}), '
                     f'depth {depth:.3f} m (target {self.ref_depth:.3f}, '
                     f'error {(depth - self.ref_depth) * 100:+.1f} cm) -> '
                     f'vx {vx:+.3f}, vy {vy:+.3f} m/s | median of {n}')
