@@ -192,7 +192,7 @@ The default model knows 80 everyday classes (person, bottle, cup, chair,
 cell phone, ...). For a specific object:
 
 **1. Take 100+ photos per object**, each object in its own folder named
-like the object (`~/photos/pill_bottle`, `~/photos/tv_remote`, ...), using
+like the object (`~/photos/pill_bottle`, `~/photos/cardboard_box`, ...), using
 `take_photo` above. Vary angle, distance (0.5-3 m), lighting and background,
 and keep similar-looking objects out of shot.
 
@@ -208,20 +208,22 @@ label_venv/bin/pip install ultralytics git+https://github.com/ultralytics/CLIP.g
 
 cd ~/HCR_ws/label_venv
 ./bin/python ../src/hcr_identification/identification/object_locator/training/preview_labels.py \
-  ~/photos --object pill_bottle="white plastic bottle"
+  ~/photos --object pill_bottle="white plastic bottle" \
+           --object cardboard_box="cardboard box"
 eog ~/photos/label_preview/
 ~~~
 
 Add one `--object name="description"` per object. It writes numbered sheets
 of 20 photos and lists skipped photos. Describe what the object **looks
 like** (colour, material): for a white pill bottle, `"white plastic bottle"`
-boxed 95 of 100 photos where `"pill bottle"` found far fewer. Delete photos
-with wrong boxes.
+boxed 95 of 100 photos where `"pill bottle"` found far fewer; `"cardboard
+box"` worked as is. Delete photos with wrong boxes: move them out of
+`~/photos` (e.g. to `~/photos_discarded/`) so the zip leaves them out.
 
 **3. Zip the photo folders**, without the previews:
 
 ~~~bash
-cd ~/photos && zip -r photos.zip pill_bottle -x '*/label_preview/*'
+cd ~/photos && zip -r photos.zip pill_bottle cardboard_box -x '*/label_preview/*'
 ~~~
 
 **4. Train in Google Colab.** Open
@@ -234,7 +236,7 @@ objects with the same names and descriptions:
 ~~~python
 OBJECTS = {
     'pill_bottle': 'white plastic bottle',
-    # 'tv_remote': 'black tv remote',
+    'cardboard_box': 'cardboard box',
 }
 ~~~
 
@@ -246,14 +248,16 @@ shows the boxes, trains YOLOv8n (about 20-40 minutes) and downloads
 If the conversion step fails (Luxonis's converter does not always install
 on Colab), convert `<name>_best.pt` at **[tools.luxonis.com](https://tools.luxonis.com)**:
 YOLO version **YOLOv8**, input size **416**, platform **RVC2**. It gives a
-`result.zip`.
+`result.zip`. The browser may save it as `result (1).zip` if an older
+one is there: rename it after the model, e.g.
+`pill_bottle-cardboard_box_result.zip`.
 
 **5. Install the model** (either file works) and restart the node:
 
 ~~~bash
-ros2 run object_locator install_model ~/Downloads/result.zip      # or <name>_oak.tar.xz
+ros2 run object_locator install_model ~/Downloads/pill_bottle-cardboard_box_result.zip   # or <name>_oak.tar.xz
 ros2 launch object_locator object_locator.launch.py
-ros2 run object_locator locate_object pill_bottle
+ros2 run object_locator locate_object cardboard_box
 ~~~
 
 `install_model` copies the model into [`models/`](models/) in this folder
@@ -263,15 +267,19 @@ and makes it current. Commit it there so everyone gets it with the code:
 git add models/ && git commit -m "Add <name> model" && git push
 ~~~
 
-The trained pill bottle model is already there:
-[`models/pill_bottle_oak.tar.xz`](models/pill_bottle_oak.tar.xz), and
-`models/current` points at it, so a fresh checkout finds pill bottles with
-no install step.
+### Trained models
 
-Each model's PyTorch weights from training are kept next to it, e.g.
-[`models/pill_bottle_best.pt`](models/pill_bottle_best.pt). The camera does
-not use them, but they can be converted again at tools.luxonis.com or used
-as a starting point for further training.
+| Model | Objects | Photos | Camera file | PyTorch weights |
+| --- | --- | --- | --- | --- |
+| **Current default** | `pill_bottle`, `cardboard_box` | 91 + 74 | [`pill_bottle-cardboard_box_oak.tar.xz`](models/pill_bottle-cardboard_box_oak.tar.xz) | [`pill_bottle-cardboard_box_best.pt`](models/pill_bottle-cardboard_box_best.pt) |
+| Older | `pill_bottle` | about 100 | [`pill_bottle_oak.tar.xz`](models/pill_bottle_oak.tar.xz) | [`pill_bottle_best.pt`](models/pill_bottle_best.pt) |
+
+All are YOLOv8n at 416x416, converted for the OAK-D (RVC2).
+`models/current` points at the default, so a fresh checkout finds pill
+bottles and cardboard boxes with no install step. The `.pt` files are not
+used by the camera; keep them to convert again at tools.luxonis.com or as a
+starting point for more training. To add a model, commit both files here
+and add a row to this table.
 
 A custom model knows **only** the objects it was trained on. To add an
 object later, train again with all objects' photo folders in the zip.
@@ -279,7 +287,8 @@ Switch models with:
 
 ~~~bash
 ros2 run object_locator install_model --list
-ros2 run object_locator install_model --use pill_bottle_oak.tar.xz
+ros2 run object_locator install_model --use pill_bottle-cardboard_box_oak.tar.xz
+ros2 run object_locator install_model --use pill_bottle_oak.tar.xz      # the older one
 ros2 run object_locator install_model --default    # back to the 80 classes
 ~~~
 
