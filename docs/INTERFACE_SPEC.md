@@ -75,6 +75,7 @@ value of `console`.
 | `TURNING_TO_USER` | base turning to the voice | turn ended, even if it failed → `LISTENING` |
 | `LISTENING` | waiting for the voice node to submit | task submitted; `LISTEN_END` or 30 s timeout → `WAIT_WAKE` / `IDLE` |
 | `NAVIGATING` | driving to a waypoint, or the 180° turn | goal succeeded |
+| `ALIGNING` | Nav2 has arrived at one of `align_waypoints`: the base centres the detected object and holds the saved depth (`/object_approach/align`). Part of the drive's step | goal succeeded |
 | `MANIPULATING` | arm working | goal succeeded with the arm stowed |
 | `WAIT_LOAD` / `WAIT_TAKE` | tray facing the user | `CONFIRM`; 120 s timeout → `FAILED` |
 | `RETURNING` | driving home | goal succeeded |
@@ -416,6 +417,8 @@ All can be set while running (`ros2 param set /task_manager <name> <value>`).
 | `listen_timeout_s` | 30 | `LISTENING` without a task |
 | `wait_user_timeout_s` | 120 | `WAIT_LOAD` / `WAIT_TAKE` without `CONFIRM` |
 | `nav_timeout_s` / `arm_timeout_s` | 180 / 120 | sent with the goal |
+| `align_waypoints` | empty (`robot.launch.py`: `box`, `table`) | waypoints where the fine positioning follows the drive at once. `['']` clears it |
+| `align_timeout_s` | 60 | sent with the fine positioning goal |
 | `turn_timeout_s` | 0 | 0: the navigation server decides |
 | `result_margin_s` | 5 | extra time for a result after the step's timeout |
 | `cancel_timeout_s` | 5 | time for a cancelled goal to confirm it stopped |
@@ -434,6 +437,7 @@ All can be set while running (`ros2 param set /task_manager <name> <value>`).
 | `mlkdrg_control/task_manager_node.py` | connects it to ROS |
 | `mlkdrg_control/voice_node.py`, `task_parser.py` | voice node; text → task |
 | `mlkdrg_control/move_to_server.py`, `base_turn.py` | `/navigation/move_to` |
+| `mlkdrg_control/object_depth.py`, `object_approach.py` | object detection; `/object_approach/align` |
 | `mlkdrg_control/sim_robot.py` | simulated arm and `/robot/state` |
 | `mlkdrg_control/debug_console.py`, `.html` | the browser console |
 | `launch/task_manager.launch.py` | starts all of the above |

@@ -8,10 +8,13 @@ changes state on their results.
 
 ``io`` must provide:
 
-* ``navigation_ready()`` / ``arm_ready()``: whether the action server is up.
+* ``navigation_ready()`` / ``arm_ready()`` / ``align_ready()``: whether
+  the action server is up.
 * ``start_navigation(command_id, target_type, waypoint, yaw_degrees,
   timeout_s)`` and ``start_arm(command_id, operation, target_id,
   object_name, description, timeout_s)``: send one goal.
+* ``start_align(command_id, waypoint, timeout_s)``: send one fine
+  positioning goal (see below).
 * ``cancel_active()``: cancel the goal that is running.
 * ``robot_state()``: the latest ``/robot/state`` as a dict with an
   ``age_s`` entry, or None if none has arrived.
@@ -20,6 +23,13 @@ changes state on their results.
 
 Results come back through :meth:`TaskFsm.step_result`; time-based checks
 run in :meth:`TaskFsm.tick`, which the node calls about ten times a second.
+
+Nav2 stops within its goal tolerance, which is too coarse for the arm.
+So a drive to one of the waypoints in ``align_waypoints`` is followed at
+once by a fine positioning on the object seen there (``object_approach``:
+centre it in the image, then hold the saved depth). It belongs to the
+same step: the state is ALIGNING and the step only counts as done when
+the positioning succeeded.
 
 Before a task there is an interaction, which the state machine also owns
 because it needs the voice module and the base to work together:
@@ -107,6 +117,10 @@ class FsmConfig:
     nav_timeout_s: float = 180.0
     turn_timeout_s: float = 0.0       # 0: the navigation server decides
     arm_timeout_s: float = 120.0
+    # Waypoints at which the base is positioned on the detected object
+    # as soon as Nav2 has arrived. Empty: never.
+    align_waypoints: tuple = ()
+    align_timeout_s: float = 60.0
     # How long the user has to load or empty the tray and say so.
     wait_user_timeout_s: float = 120.0
     # How long LISTENING waits for the voice module to submit a command.
@@ -415,6 +429,9 @@ class TaskFsm:
         if kind == 'MANIPULATE':
             if not self.io.arm_ready():
                 return 'ARM_SERVER_UNAVAILABLE'
+        elif kind == 'ALIGN':
+            if not self.io.align_ready():
+                return 'ALIGN_SERVER_UNAVAILABLE'
         elif not self.io.navigation_ready():
             return 'NAV_SERVER_UNAVAILABLE'
         if not self.config.require_robot_state:
@@ -464,13 +481,33 @@ class TaskFsm:
                 self.config.nav_timeout_s,
             )
 
+    def _try_align(self):
+        """Start the fine positioning that follows a drive."""
+        problem = self._start_problem('ALIGN', None)
+        if problem:
+            waited = self.clock() - self.pending['since']
+            if waited >= self.config.precondition_timeout_s:
+                self.pending = None
+                self._fail(problem)
+            return
+        _kind, waypoint = self._step()
+        self.pending = None
+        self._dispatch('ALIGN', waypoint)
+        self.io.publish_status(self.status())
+        self.io.start_align(
+            self.active['command_id'], waypoint,
+            self.config.align_timeout_s,
+        )
+
     def _dispatch(self, kind, target, interaction=False):
         """Record the goal about to be sent as the one that is running."""
         self.command_count += 1
-        prefix = 'arm' if kind == 'MANIPULATE' else 'nav'
+        prefix = {'MANIPULATE': 'arm', 'ALIGN': 'align'}.get(kind, 'nav')
         command_id = f'{prefix}_{self.command_count:03d}'
         if kind == 'MANIPULATE':
             timeout = self.config.arm_timeout_s
+        elif kind == 'ALIGN':
+            timeout = self.config.align_timeout_s
         elif kind == 'TURN':
             timeout = self.config.turn_timeout_s
         else:
@@ -522,6 +559,12 @@ class TaskFsm:
             self.pending = {'phase': 'verify', 'since': self.clock(),
                             'operation': active['target']}
             self._try_verify()
+        elif (active['kind'] == 'NAVIGATE'
+              and active['target'] in self.config.align_waypoints):
+            # Nav2 has arrived: position the base on the object at once.
+            self.pending = {'phase': 'align', 'since': self.clock()}
+            self._set_state('ALIGNING')
+            self._try_align()
         else:
             self._step_done()
         return True
@@ -547,6 +590,8 @@ class TaskFsm:
         if self.pending is not None:
             if self.pending['phase'] == 'start':
                 self._try_start()
+            elif self.pending['phase'] == 'align':
+                self._try_align()
             else:
                 self._try_verify()
         elif self.active is not None:

@@ -116,14 +116,18 @@ done
 stamp="$WS/build/.start_sh_stamp"
 build_cmd=(colcon build --symlink-install
     --base-paths src src/HCR2026_MilkDragon/xlerobot_interfaces
-    --packages-select xlerobot_interfaces mlkdrg_control
+        src/HCR2026_MilkDragon/identification
+    --packages-select xlerobot_interfaces object_locator_interfaces
+        object_locator mlkdrg_control
     --cmake-args -DPython3_EXECUTABLE=/usr/bin/python3)
 
 needs_build() {
     [[ -f "$WS/install/setup.bash" && -f "$stamp" ]] || return 0
     # Python sources are symlinked; only these need a rebuild.
     [[ -n "$(cd "$REPO" && find setup.py setup.cfg package.xml \
-        xlerobot_interfaces launch config resource scripts/teleop_terminal.sh \
+        xlerobot_interfaces identification/object_locator_interfaces \
+        identification/object_locator/setup.py \
+        launch config resource scripts/teleop_terminal.sh \
         -newer "$stamp" -print -quit 2>/dev/null)" ]]
 }
 

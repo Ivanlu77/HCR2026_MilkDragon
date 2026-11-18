@@ -26,6 +26,11 @@ Options:
     Let any wake word start the interaction. By default (with the
     console) a wake word is only taken after Start is pressed there.
 
+``align_waypoints:="['box', 'table']"``
+    Waypoints at which, as soon as Nav2 has arrived, the base is
+    positioned on the detected object (``object_approach``, started by
+    ``object_depth.launch.py``). Off by default.
+
 ``console:=false``
     Do not start the browser debug console (http://127.0.0.1:8090).
     ``console_host:=0.0.0.0`` opens it to other machines on the network.
@@ -113,6 +118,9 @@ def generate_launch_description():
             'realign_min_deg': ParameterValue(
                 LaunchConfiguration('realign_min_deg'), value_type=float
             ),
+            'align_waypoints': ParameterValue(
+                LaunchConfiguration('align_waypoints'), value_type=List[str]
+            ),
             'debug_pause_after': ParameterValue(
                 LaunchConfiguration('pause_after'), value_type=List[str]
             ),
@@ -187,6 +195,7 @@ def generate_launch_description():
         ),
         # An empty list cannot be passed as a parameter; '' means none.
         DeclareLaunchArgument('pause_after', default_value="['']"),
+        DeclareLaunchArgument('align_waypoints', default_value="['']"),
         DeclareLaunchArgument('start_at', default_value=''),
         DeclareLaunchArgument('console', default_value='true'),
         # true: a wake word starts nothing until Start is pressed in the

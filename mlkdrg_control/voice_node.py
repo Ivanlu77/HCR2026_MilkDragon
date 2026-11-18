@@ -66,7 +66,8 @@ from xlerobot_interfaces.srv import SubmitTask, TaskControl, Wake
 
 WAIT_STATES = ('WAIT_LOAD', 'WAIT_TAKE')
 # States in which "stop" is listened for without a wake word.
-MOVING_STATES = ('TURNING_TO_USER', 'NAVIGATING', 'MANIPULATING', 'RETURNING')
+MOVING_STATES = ('TURNING_TO_USER', 'NAVIGATING', 'ALIGNING', 'MANIPULATING',
+                 'RETURNING')
 
 
 class VoiceNode(Node):

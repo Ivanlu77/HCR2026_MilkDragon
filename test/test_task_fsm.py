@@ -21,6 +21,7 @@ class FakeIo:
     def __init__(self):
         self.nav_up = True
         self.arm_up = True
+        self.align_up = True
         self.goals = []
         self.cancels = 0
         self.statuses = []
@@ -32,6 +33,12 @@ class FakeIo:
 
     def arm_ready(self):
         return self.arm_up
+
+    def align_ready(self):
+        return self.align_up
+
+    def start_align(self, command_id, waypoint, timeout_s):
+        self.goals.append(('align', command_id, waypoint, timeout_s))
 
     def start_navigation(self, command_id, target_type, waypoint,
                          yaw_degrees, timeout_s):
@@ -684,3 +691,131 @@ def test_without_the_gate_any_wake_word_is_taken(setup):
     fsm.control('', 'CANCEL')
     assert fsm.control('', 'ARM') == (True, 'WAIT_WAKE', '')
     assert fsm.wake(False) == (True, False, '')
+
+
+# --- fine positioning after a drive ----------------------------------------
+
+@pytest.fixture
+def aligning():
+    """Return a state machine that aligns at the box and the table."""
+    io, clock = FakeIo(), FakeClock()
+    config = FsmConfig(align_waypoints=('box', 'table'))
+    return TaskFsm(io, config, clock), io, clock
+
+
+def test_align_starts_as_soon_as_the_drive_has_arrived(aligning):
+    """Nav2 arriving at the source starts the fine positioning."""
+    fsm, io, _ = aligning
+    fsm.submit('FETCH_BOX', 'bottle')
+    assert io.goals[-1][2:4] == ('WAYPOINT', 'box')
+    finish(fsm, io)
+    assert io.goals[-1] == ('align', 'align_002', 'box', 60.0)
+    assert fsm.state == 'ALIGNING'
+    assert fsm.step == 'go_to_source'
+    assert fsm.status()['active_command_id'] == 'align_002'
+    finish(fsm, io)
+    assert io.goals[-1][:3] == ('arm', 'arm_003', 'PICK_TO_TRAY')
+    assert fsm.state == 'MANIPULATING'
+
+
+def test_align_only_at_the_listed_waypoints(aligning):
+    """Other drives (to the user, home, the switch) are not followed."""
+    fsm, io, _ = aligning
+    fsm.submit('FETCH_TABLE', 'cup')
+    finish(fsm, io)               # table
+    finish(fsm, io)               # align
+    finish(fsm, io)               # pick
+    assert io.goals[-1][2:4] == ('WAYPOINT', 'user_delivery')
+    finish(fsm, io)
+    assert io.goals[-1][2:5] == ('TURN', '', 180.0)
+    finish(fsm, io)
+    fsm.control('', 'CONFIRM')
+    finish(fsm, io)               # home
+    assert [goal[0] for goal in io.goals].count('align') == 1
+    assert io.states() == [
+        'NAVIGATING', 'ALIGNING', 'MANIPULATING', 'NAVIGATING', 'WAIT_TAKE',
+        'RETURNING', 'COMPLETED', 'IDLE',
+    ]
+
+
+def test_no_align_unless_configured(setup):
+    """With no align waypoints the arm follows the drive directly."""
+    fsm, io, _ = setup
+    fsm.submit('FETCH_BOX', 'bottle')
+    finish(fsm, io)
+    assert io.goals[-1][0] == 'arm'
+
+
+def test_failed_drive_is_not_followed_by_an_align(aligning):
+    """Only a drive that succeeded is fine-positioned."""
+    fsm, io, _ = aligning
+    fsm.submit('FETCH_BOX', 'bottle')
+    finish(fsm, io, success=False, error='ABORTED')
+    assert (fsm.state, fsm.error) == ('FAILED', 'ABORTED')
+    assert len(io.goals) == 1
+
+
+def test_align_failure_fails_the_task(aligning):
+    """The arm is not started on an object the base could not reach."""
+    fsm, io, _ = aligning
+    fsm.submit('FETCH_BOX', 'bottle')
+    finish(fsm, io)
+    finish(fsm, io, success=False, error='OBJECT_LOST')
+    assert (fsm.state, fsm.error) == ('FAILED', 'OBJECT_LOST')
+    assert io.goals[-1][0] == 'align'
+
+
+def test_align_waits_for_its_server(aligning):
+    """A missing approach server is given a moment to come up."""
+    fsm, io, clock = aligning
+    io.align_up = False
+    fsm.submit('FETCH_BOX', 'bottle')
+    finish(fsm, io)
+    assert fsm.state == 'ALIGNING'
+    assert len(io.goals) == 1
+    clock.now += 1.0
+    io.align_up = True
+    fsm.tick()
+    assert io.goals[-1][0] == 'align'
+
+
+def test_align_fails_when_its_server_stays_away(aligning):
+    """Without the approach server the task stops before the arm."""
+    fsm, io, clock = aligning
+    io.align_up = False
+    fsm.submit('FETCH_BOX', 'bottle')
+    finish(fsm, io)
+    clock.now += 3.0
+    fsm.tick()
+    assert (fsm.state, fsm.error) == ('FAILED', 'ALIGN_SERVER_UNAVAILABLE')
+
+
+def test_align_can_be_canceled_and_times_out(aligning):
+    """CANCEL and the timeout stop the fine positioning like any step."""
+    fsm, io, clock = aligning
+    fsm.submit('FETCH_BOX', 'bottle')
+    finish(fsm, io)
+    assert fsm.control('', 'CANCEL') == (True, 'ALIGNING', '')
+    assert io.cancels == 1
+    finish(fsm, io, success=False, error='CANCELED')
+    assert fsm.state == 'IDLE'
+
+    fsm.submit('FETCH_BOX', 'bottle')
+    finish(fsm, io)
+    clock.now += 60.0 + 5.0
+    fsm.tick()
+    assert io.cancels == 2
+    finish(fsm, io, success=False, error='CANCELED')
+    assert (fsm.state, fsm.error) == ('FAILED', 'TIMEOUT')
+
+
+def test_breakpoint_after_the_drive_comes_after_its_align(aligning):
+    """The step is only done, and paused after, once aligned."""
+    fsm, io, _ = aligning
+    fsm.config.debug_pause_after = ('go_to_source',)
+    fsm.submit('FETCH_BOX', 'bottle')
+    finish(fsm, io)
+    assert fsm.state == 'ALIGNING'
+    finish(fsm, io)
+    assert fsm.state == 'PAUSED'
+    assert fsm.control('', 'CONTINUE') == (True, 'MANIPULATING', '')

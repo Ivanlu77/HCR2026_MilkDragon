@@ -21,6 +21,12 @@ The whole robot from one launch file.
   the base will not move.
 * ``sim``: the simulated arm (``sim_robot``), for trying the task flows.
 
+``align_waypoints`` lists the waypoints at which the base is positioned
+on the detected object as soon as Nav2 has arrived (``box`` and ``table``
+by default; ``"['']"`` switches it off). With any, ``object_depth`` and
+``object_approach`` are started too, looking for ``align_target``. That
+needs the YOLO venv and a saved reference depth: see docs/ROBOT_STACK.md.
+
 ``safety_stop`` always runs: ``/stop`` and ``/estop`` stop the robot
 whatever else is going on. Nothing here opens a window, so it also runs
 from systemd (``scripts/mlkdrg-robot.service``).
@@ -57,6 +63,7 @@ def generate_launch_description():
     launch_dir = Path(get_package_share_directory('mlkdrg_control')) / 'launch'
     mode = LaunchConfiguration('mode')
     arm = LaunchConfiguration('arm')
+    align = LaunchConfiguration('align_waypoints')
     turn_only = EqualsSubstitution(mode, 'turn')
     arm_real = EqualsSubstitution(arm, 'real')
 
@@ -102,6 +109,19 @@ def generate_launch_description():
         llm=LaunchConfiguration('llm'),
         console_host=LaunchConfiguration('console_host'),
         map=LaunchConfiguration('map'),
+        align_waypoints=PythonExpression([
+            '"""', align, '""" if "', mode, '" != "turn" else "[\'\']"'
+        ]),
+    )
+    # The detector and the controller the fine positioning uses. Not in
+    # turn mode: nothing drives to a waypoint there, and no camera runs.
+    detection = include(
+        'object_depth.launch.py',
+        condition=IfCondition(PythonExpression([
+            '"', mode, '" != "turn" and """', align,
+            '""".strip() not in ("", "[]", "[\'\']")'
+        ])),
+        target=LaunchConfiguration('align_target'),
     )
     bridge = include(
         'so101_bridge.launch.py',
@@ -160,6 +180,12 @@ def generate_launch_description():
         DeclareLaunchArgument('llm', default_value=default_llm()),
         DeclareLaunchArgument('console_host', default_value='127.0.0.1'),
         DeclareLaunchArgument('map', default_value=''),
+        # Fine positioning on the object after Nav2; "['']": never.
+        DeclareLaunchArgument(
+            'align_waypoints', default_value="['box', 'table']"
+        ),
+        # The YOLO class the detector and the controller look for.
+        DeclareLaunchArgument('align_target', default_value='bottle'),
         # The right arm's servo board.
         DeclareLaunchArgument(
             'arm_port',
@@ -175,6 +201,7 @@ def generate_launch_description():
         stop,
         navigation,
         tasks,
+        detection,
         bridge,
         arm_tasks,
     ])

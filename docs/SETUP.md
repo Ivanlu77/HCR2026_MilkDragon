@@ -101,7 +101,9 @@ sudo rosdep init 2>/dev/null; rosdep update
 rosdep install --from-paths src --ignore-src --rosdistro jazzy -y
 colcon build --symlink-install \
   --base-paths src src/HCR2026_MilkDragon/xlerobot_interfaces \
-  --packages-select xlerobot_interfaces mlkdrg_control \
+    src/HCR2026_MilkDragon/identification \
+  --packages-select xlerobot_interfaces object_locator_interfaces \
+    object_locator mlkdrg_control \
   --cmake-args -DPython3_EXECUTABLE=/usr/bin/python3
 ```
 

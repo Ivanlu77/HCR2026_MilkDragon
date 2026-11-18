@@ -1,6 +1,7 @@
 """Tests for object_approach: tracking, hysteresis, control, reference."""
 
 from mlkdrg_control.object_approach import (
+    ApproachGoal,
     Axis,
     control,
     load_reference,
@@ -126,3 +127,43 @@ def test_reads_first_capture_format(tmp_path):
     path.write_text('label: bottle\ndepth_m: 0.4265  # c\n'
                     'bearing_rad: 0.00976\nbox_px: [1, 2, 3, 4]\n')
     assert load_reference(path) == ('bottle', pytest.approx(0.4265))
+
+
+# --- ApproachGoal ----------------------------------------------------------
+
+def goal():
+    return ApproachGoal(100.0, timeout_s=60.0, settle_s=1.0, lost_fail_s=5.0)
+
+
+def test_goal_is_done_after_staying_at_the_target():
+    g = goal()
+    assert g.update(100.1, 'centring', 0.0) == ''
+    assert g.update(103.0, 'at target', 0.0) == ''
+    assert g.update(103.9, 'at target', 0.0) == ''
+    assert g.update(104.0, 'at target', 0.0) == 'DONE'
+
+
+def test_goal_settle_time_restarts_when_the_base_moves_again():
+    g = goal()
+    g.update(103.0, 'at target', 0.0)
+    assert g.update(103.5, 'depth', 0.0) == ''
+    assert g.update(104.2, 'at target', 0.0) == ''
+    assert g.update(105.2, 'at target', 0.0) == 'DONE'
+
+
+def test_goal_fails_when_the_object_stays_unseen():
+    g = goal()
+    # Never seen at all: the time counts from the start of the goal.
+    assert g.update(104.9, None, float('inf')) == ''
+    assert g.update(105.0, None, float('inf')) == 'OBJECT_LOST'
+    # Seen, then lost.
+    g = goal()
+    assert g.update(110.0, 'depth', 0.1) == ''
+    assert g.update(113.0, None, 3.0) == ''
+    assert g.update(115.1, None, 5.1) == 'OBJECT_LOST'
+
+
+def test_goal_times_out():
+    g = goal()
+    assert g.update(159.9, 'depth', 0.0) == ''
+    assert g.update(160.0, 'depth', 0.0) == 'TIMEOUT'

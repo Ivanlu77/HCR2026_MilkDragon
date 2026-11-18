@@ -14,6 +14,7 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "srv/Wake.srv"
   "action/MoveTo.action"
   "action/ArmTask.action"
+  "action/ApproachObject.action"
   DEPENDENCIES std_msgs action_msgs
 )
 

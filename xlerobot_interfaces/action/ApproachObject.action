@@ -1,0 +1,16 @@
+# Fine-position the base on a detected object (/object_approach/align).
+# The base strafes until the object is centred in the camera image, then
+# drives to the saved reference depth. Sent right after a MoveTo goal.
+string task_id
+string command_id
+string waypoint        # where the base stands; for the log only
+float32 timeout_s      # 0 means the server's default
+---
+bool success
+string error           # NO_REFERENCE / OBJECT_LOST / TIMEOUT / DISABLED / CANCELED
+float32 depth_m        # last forward distance to the object; 0 if never seen
+float32 lateral_m      # last sideways offset, + = left; 0 if never seen
+---
+string phase           # waiting / centring / depth / at target
+float32 depth_error_m  # depth minus the reference depth
+float32 lateral_m

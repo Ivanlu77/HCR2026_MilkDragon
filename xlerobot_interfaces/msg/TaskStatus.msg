@@ -2,8 +2,8 @@
 std_msgs/Header header
 string task_id
 string task_type
-# IDLE / WAIT_WAKE / TURNING_TO_USER / LISTENING / NAVIGATING / MANIPULATING / WAIT_LOAD / WAIT_TAKE /
-# RETURNING / PAUSED / COMPLETED / FAILED / CANCELED
+# IDLE / WAIT_WAKE / TURNING_TO_USER / LISTENING / NAVIGATING / ALIGNING / MANIPULATING / WAIT_LOAD /
+# WAIT_TAKE / RETURNING / PAUSED / COMPLETED / FAILED / CANCELED
 string state
 string step                # name of the step running; in PAUSED, the step just finished
 string active_command_id

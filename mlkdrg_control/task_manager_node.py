@@ -13,7 +13,8 @@ Interfaces (see the interface spec in ``docs/``):
   breakpoint, or ``RESET`` after a failure.
 * ``/task/status`` (``TaskStatus.msg``): published on every change, and
   kept for late subscribers.
-* ``/navigation/move_to`` (``MoveTo.action``) and
+* ``/navigation/move_to`` (``MoveTo.action``),
+  ``/object_approach/align`` (``ApproachObject.action``) and
   ``/manipulation/execute`` (``ArmTask.action``): the modules it drives.
 * ``/robot/state`` (``RobotState.msg``): tray and safety observations.
 
@@ -31,13 +32,18 @@ from mlkdrg_control.task_fsm import FsmConfig, TaskFsm
 from rcl_interfaces.msg import SetParametersResult
 import rclpy
 from rclpy.action import ActionClient
+from rclpy.exceptions import ParameterUninitializedException
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.parameter import Parameter
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
-from xlerobot_interfaces.action import ArmTask, MoveTo
+from xlerobot_interfaces.action import ApproachObject, ArmTask, MoveTo
 from xlerobot_interfaces.msg import RobotState, TaskStatus
 from xlerobot_interfaces.srv import SubmitTask, TaskControl, Wake
+
+# Tuple settings: ROS has no type for an empty list, so these are
+# declared without a default, and [''] clears one from the command line.
+LIST_SETTINGS = ('debug_pause_after', 'align_waypoints')
 
 ROBOT_STATE_FIELDS = (
     'tray_state', 'empty_stable_seconds',
@@ -56,12 +62,15 @@ class TaskManager(Node):
         super().__init__('task_manager')
         config = self.config = FsmConfig()
         for name, default in vars(config).items():
-            if name == 'debug_pause_after':
-                # An empty list has no type of its own in ROS.
+            if name in LIST_SETTINGS:
                 self.declare_parameter(name, Parameter.Type.STRING_ARRAY)
+                try:
+                    value = self.get_parameter(name).value
+                except ParameterUninitializedException:
+                    value = default     # not given: the node run by hand
             else:
-                self.declare_parameter(name, default)
-            self._apply(name, self.get_parameter(name).value)
+                value = self.declare_parameter(name, default).value
+            self._apply(name, value)
         # Breakpoints and timeouts may be changed while running:
         #   ros2 param set /task_manager debug_pause_after "['pick']"
         self.add_on_set_parameters_callback(self._on_parameters)
@@ -89,6 +98,9 @@ class TaskManager(Node):
         self.arm_client = ActionClient(
             self, ArmTask, '/manipulation/execute'
         )
+        self.align_client = ActionClient(
+            self, ApproachObject, '/object_approach/align'
+        )
         self.create_subscription(
             RobotState, '/robot/state', self._on_robot_state, 10
         )
@@ -104,12 +116,16 @@ class TaskManager(Node):
                 'require_robot_state is false: the base and arm are '
                 'started without checking /robot/state'
             )
+        if config.align_waypoints:
+            self.get_logger().info(
+                'Fine positioning on the object after arriving at: '
+                + ', '.join(config.align_waypoints)
+            )
         self.get_logger().info(f'Task manager ready; log: {self.log_path}')
 
     def _apply(self, name, value):
-        if name == 'debug_pause_after':
-            # Unset, or [''] to clear it from the command line.
-            value = tuple(str(step) for step in value or () if step)
+        if name in LIST_SETTINGS:
+            value = tuple(str(item) for item in value or () if item)
         setattr(self.config, name, value)
 
     def _on_parameters(self, parameters):
@@ -131,6 +147,10 @@ class TaskManager(Node):
     def arm_ready(self):
         """Return whether the ArmTask server is up."""
         return self.arm_client.server_is_ready()
+
+    def align_ready(self):
+        """Return whether the object approach server is up."""
+        return self.align_client.server_is_ready()
 
     def robot_state(self):
         """Return the latest robot state as a dict, or None."""
@@ -201,6 +221,15 @@ class TaskManager(Node):
         goal.timeout_s = float(timeout_s)
         self._send(self.arm_client, goal, command_id)
 
+    def start_align(self, command_id, waypoint, timeout_s):
+        """Send an ApproachObject goal."""
+        goal = ApproachObject.Goal()
+        goal.task_id = self._task_id()
+        goal.command_id = command_id
+        goal.waypoint = waypoint
+        goal.timeout_s = float(timeout_s)
+        self._send(self.align_client, goal, command_id)
+
     def _task_id(self):
         # The turn after a wake word belongs to no task.
         return self.fsm.task['id'] if self.fsm.task else ''
@@ -251,6 +280,9 @@ class TaskManager(Node):
         info = {}
         if hasattr(result, 'turned_degrees'):
             info['turned_degrees'] = round(result.turned_degrees, 1)
+        if hasattr(result, 'depth_m'):
+            info['depth_m'] = round(result.depth_m, 3)
+            info['lateral_m'] = round(result.lateral_m, 3)
         if hasattr(result, 'arms_stowed'):
             info['arms_stowed'] = result.arms_stowed
             if result.success and not result.arms_stowed:

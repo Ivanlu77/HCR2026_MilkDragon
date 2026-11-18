@@ -26,6 +26,16 @@ the recent ones and the controller acts on their median:
 Each axis stops inside a tight band and only restarts beyond a wider one
 (hysteresis), so the base settles instead of hunting around the target.
 
+The Task Manager runs it as an action, ``/object_approach/align``
+(``xlerobot_interfaces/ApproachObject``), right after Nav2 has arrived:
+the goal switches the controller on, succeeds once the base has stayed
+at the target for ``settle_s``, and switches it off again whatever the
+outcome, so that Nav2 can drive afterwards (while on, this node's
+commands, zero ones included, outrank Nav2's in twist_mux). It fails
+with ``OBJECT_LOST`` when the object is not seen for ``lost_fail_s``,
+``TIMEOUT``, ``NO_REFERENCE``, or ``DISABLED`` when somebody switched the
+controller off meanwhile.
+
 The reference depth is read from ``~/.ros/mlkdrg_object_reference.yaml``
 (written by ``~/capture_reference``). It is switched on and off with
 ``/object_approach/enable`` (``std_msgs/Bool``); the keyboard teleop sends
@@ -155,6 +165,41 @@ def control(depth, lateral, ref_depth, strafe, drive, p):
     return vx, vy, 'depth'
 
 
+class ApproachGoal:
+    """Decides when one ``/object_approach/align`` goal has ended."""
+
+    def __init__(self, now, timeout_s, settle_s, lost_fail_s):
+        self.start = now
+        self.deadline = now + timeout_s
+        self.settle = settle_s
+        self.lost_fail = lost_fail_s
+        self.at_target_since = None
+
+    def update(self, now, phase, unseen_s):
+        """
+        Return '' while running, else 'DONE', 'OBJECT_LOST' or 'TIMEOUT'.
+
+        ``phase`` is the controller's phase, or None while it has no
+        estimate of the object. ``unseen_s`` is the time since the last
+        accepted detection (inf if there never was one); a detection
+        from before the goal does not shorten the time allowed to find
+        the object.
+        """
+        if phase == 'at target':
+            if self.at_target_since is None:
+                self.at_target_since = now
+            if now - self.at_target_since >= self.settle:
+                return 'DONE'
+        else:
+            self.at_target_since = None
+        if phase is None and (
+                min(unseen_s, now - self.start) >= self.lost_fail):
+            return 'OBJECT_LOST'
+        if now >= self.deadline:
+            return 'TIMEOUT'
+        return ''
+
+
 def load_reference(path):
     """Read label and depth_m from a reference file."""
     values = {}
@@ -181,11 +226,15 @@ def save_reference(path, label, depth, lateral, box, samples):
 
 def main(args=None):
     from geometry_msgs.msg import Twist
+    from mlkdrg_control.async_util import sleep
     from object_locator_interfaces.msg import DetectedObjectArray
     import rclpy
+    from rclpy.action import ActionServer, CancelResponse, GoalResponse
+    from rclpy.callback_groups import ReentrantCallbackGroup
     from rclpy.node import Node
     from std_msgs.msg import Bool
     from std_srvs.srv import Trigger
+    from xlerobot_interfaces.action import ApproachObject
 
     class ObjectApproach(Node):
         """Strafe to centre the object, then hold the saved depth."""
@@ -215,6 +264,10 @@ def main(args=None):
                 'gate_depth_m': 0.15,       # reject jumps bigger than this
                 'gate_lateral_m': 0.10,
                 'lost_warn_s': 3.0,
+                # Action goals (/object_approach/align).
+                'settle_s': 1.0,            # at the target this long: done
+                'lost_fail_s': 5.0,         # object unseen this long: fail
+                'goal_timeout_s': 60.0,     # for goals that give none
             }
             for name, value in settings.items():
                 self.declare_parameter(name, value)
@@ -247,6 +300,9 @@ def main(args=None):
             self.enabled = False
             self.lost_reported = False
             self.last_log = 0.0
+            self.busy = False       # an action goal is running
+            self.phase = None       # control phase; None: no estimate
+            self.estimate = None    # last (depth, lateral) acted on
             self.cmd = self.create_publisher(
                 Twist, self.get_parameter('cmd_topic').value, 10)
             self.create_subscription(
@@ -259,6 +315,15 @@ def main(args=None):
                                 self.on_capture)
             self.create_timer(
                 1.0 / float(self.get_parameter('rate_hz').value), self.tick)
+            # Reentrant: the goal's coroutine waits while the timer and
+            # the detections keep running.
+            self.group = ReentrantCallbackGroup()
+            self.server = ActionServer(
+                self, ApproachObject, '/object_approach/align',
+                execute_callback=self.execute,
+                goal_callback=self.on_goal,
+                cancel_callback=lambda _goal: CancelResponse.ACCEPT,
+                callback_group=self.group)
             ref = ('none' if self.ref_depth is None
                    else f'{self.ref_depth:.3f} m')
             self.get_logger().info(
@@ -291,20 +356,96 @@ def main(args=None):
                 self.get_logger().info('Object moved: re-locked onto it.')
 
         def on_enable(self, msg):
-            if msg.data == self.enabled:
+            self.set_enabled(bool(msg.data))
+
+        def set_enabled(self, on):
+            if on == self.enabled:
                 return
-            if msg.data and self.ref_depth is None:
+            if on and self.ref_depth is None:
                 self.get_logger().warn('No reference saved; not enabling.')
                 return
-            self.enabled = bool(msg.data)
+            self.enabled = on
             self.strafe.reset()
             self.drive.reset()
             self.counts.clear()
+            self.phase = None
             if not self.enabled:
                 self.cmd.publish(Twist())
             self.get_logger().info(
                 'Controller ENABLED' if self.enabled
                 else 'Controller disabled')
+
+        def on_goal(self, _request):
+            if self.busy:
+                self.get_logger().warn('Rejecting a goal: one is running')
+                return GoalResponse.REJECT
+            self.busy = True
+            return GoalResponse.ACCEPT
+
+        async def execute(self, handle):
+            """Run one goal: centre the object and hold the depth."""
+            goal = handle.request
+            result = ApproachObject.Result()
+            label = f"approach at '{goal.waypoint}' [{goal.command_id}]"
+            timeout = (goal.timeout_s if goal.timeout_s > 0
+                       else self.p['goal_timeout_s'])
+            error = ''
+            try:
+                if self.ref_depth is None:
+                    error = 'NO_REFERENCE'
+                else:
+                    # From a clean start, also if a key had it on already.
+                    self.set_enabled(False)
+                    self.set_enabled(True)
+                    self.estimate = None
+                    watch = ApproachGoal(
+                        time.monotonic(), timeout, self.p['settle_s'],
+                        self.p['lost_fail_s'])
+                    self.get_logger().info(f'{label} started')
+                while not error:
+                    await sleep(self, 0.1, self.group)
+                    if handle.is_cancel_requested:
+                        error = 'CANCELED'
+                    elif not self.enabled:
+                        error = 'DISABLED'   # keyboard 'v' meanwhile
+                    else:
+                        now = time.monotonic()
+                        outcome = watch.update(
+                            now, self.phase, self.tracker.age(now))
+                        feedback = ApproachObject.Feedback()
+                        feedback.phase = self.phase or 'waiting'
+                        if self.phase is not None:
+                            depth, lateral = self.estimate
+                            feedback.depth_error_m = depth - self.ref_depth
+                            feedback.lateral_m = lateral
+                        handle.publish_feedback(feedback)
+                        if outcome == 'DONE':
+                            break
+                        error = outcome
+            except Exception as failure:  # noqa: B902
+                self.get_logger().error(f'{label} crashed: {failure!r}')
+                error = 'INTERNAL_ERROR'
+            finally:
+                # Always off afterwards, or Nav2 could not drive.
+                self.set_enabled(False)
+                self.busy = False
+
+            if self.estimate is not None:
+                result.depth_m, result.lateral_m = self.estimate
+            result.success = not error
+            result.error = error
+            if result.success:
+                self.get_logger().info(
+                    f'{label} succeeded: depth {result.depth_m:.3f} m, '
+                    f'offset {result.lateral_m * 100:+.1f} cm')
+                handle.succeed()
+            elif error == 'CANCELED':
+                self.get_logger().warn(f'{label} canceled')
+                handle.canceled()
+            else:
+                self.get_logger().error(f'{label} failed: {error}')
+                handle.abort()
+            return result
 
         def on_capture(self, _request, response):
             if len(self.recent_boxes) < 3:
@@ -331,6 +472,7 @@ def main(args=None):
             msg = Twist()
             estimate = self.tracker.estimate(now)
             if estimate is None:
+                self.phase = None
                 age = self.tracker.age(now)
                 status = (f"waiting for '{self.label}': "
                           f'{self.tracker.recent_count(now)} recent '
@@ -347,6 +489,7 @@ def main(args=None):
                 vx, vy, phase = control(depth, lateral, self.ref_depth,
                                         self.strafe, self.drive, self.p)
                 msg.linear.x, msg.linear.y = vx, vy
+                self.phase, self.estimate = phase, (depth, lateral)
                 status = (
                     f'[{phase}] offset {lateral * 100:+.1f} cm (target 0), '
                     f'depth {depth:.3f} m (target {self.ref_depth:.3f}, '

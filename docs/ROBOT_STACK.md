@@ -142,6 +142,28 @@ ros2 launch mlkdrg_control object_depth.launch.py target:=bottle
 | `/object_approach/enable` | `std_msgs/Bool`; the keyboard window sends it on `c` (on) / `v` (off) |
 | `/object_approach/capture_reference` | `std_srvs/Trigger`: save the object's current depth as the target |
 
+| `/object_approach/align` | `xlerobot_interfaces/ApproachObject` action: switch the controller on, succeed once the base has stayed at the target for 1 s, switch it off |
+
+### After Nav2, in a task
+
+`robot.launch.py` starts both nodes itself (`align_target:=bottle`) and
+tells the Task Manager to position the base on the object as soon as Nav2
+has arrived at `box` or `table` (`align_waypoints`), before the arm
+starts. The state is `ALIGNING` meanwhile. Switch it off with
+`align_waypoints:="['']"`.
+
+Save the reference once per pick-up pose: drive the base to where the arm
+picks well, with the object in view, then
+
+```bash
+ros2 service call /object_approach/capture_reference std_srvs/srv/Trigger
+```
+
+The task fails at that step with `NO_REFERENCE` (none saved),
+`OBJECT_LOST` (not seen for 5 s), `TIMEOUT` (60 s) or
+`ALIGN_SERVER_UNAVAILABLE` (`object_approach` not running). The heading
+is not changed: only the sideways offset and the depth are corrected.
+
 The target depth lives in `~/.ros/mlkdrg_object_reference.yaml`. The
 controller acts on the median of recent detections, rejects outliers,
 holds still when the object is not seen, moves at most 4 cm/s, never
