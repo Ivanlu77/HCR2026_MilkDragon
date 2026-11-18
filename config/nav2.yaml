@@ -20,8 +20,8 @@
 # MEASURE BEFORE DRIVING: the footprint and the velocity limits below are
 # starting points. The footprint must cover the widest part of the chassis
 # including the arm. The velocity limits must stay under what omni_drive
-# can actually deliver, which with wheel_radius 0.05 and max_raw_speed
-# 2500 is about 0.22 m/s forward. Commanding more makes the drive scale
+# can actually deliver, which with wheel_radius 0.0483 and max_raw_speed
+# 3000 (the 12 V STS3215's top speed) is about 0.26 m/s forward. Commanding more makes the drive scale
 # all three wheels down, so the robot moves slower than Nav2 believes.
 
 bt_navigator:
@@ -34,6 +34,8 @@ bt_navigator:
     wait_for_service_timeout: 1000
     action_server_result_timeout: 900.0
     navigators: ["navigate_to_pose", "navigate_through_poses"]
+    # The stock tree without the Spin and BackUp recoveries (see the file).
+    default_nav_to_pose_bt_xml: "$(find-pkg-share mlkdrg_control)/config/navigate_no_spin.xml"
     navigate_to_pose:
       plugin: "nav2_bt_navigator::NavigateToPoseNavigator"
     navigate_through_poses:
@@ -44,6 +46,11 @@ bt_navigator:
 
 controller_server:
   ros__parameters:
+    # The robot's speed for the controller. Unset it is "odom", which
+    # nothing publishes here: the controller then took the robot as
+    # standing still every cycle and only added one cycle's acceleration
+    # (MPPI crawled at 0.01-0.04 m/s, Pure Pursuit turned at 0.08 rad/s).
+    odom_topic: /odometry/filtered
     controller_frequency: 20.0
     costmap_update_timeout: 0.30
     min_x_velocity_threshold: 0.001
@@ -67,33 +74,88 @@ controller_server:
       stateful: True
       plugin: "nav2_controller::SimpleGoalChecker"
       xy_goal_tolerance: 0.15
-      yaw_goal_tolerance: 0.20
+      # Nav2 only has to get the position right. Turning to the waypoint's
+      # heading at the end made MPPI spin hard over the last 0.4 m; the
+      # MoveTo server now does it after Nav2, as a measured turn in place
+      # (0.6 rad/s at most, within 2 degrees; final_heading_tolerance_deg).
+      yaw_goal_tolerance: 3.15
 
+    # Regulated Pure Pursuit: follows the path at desired_linear_vel and
+    # slows only for tight curves and at the goal. It replaced MPPI, which
+    # on this base sent 0.01-0.04 m/s in open space (measured on
+    # /cmd_vel_nav: the smoother, the collision monitor and the mux passed
+    # it on unchanged), so drives crawled and Nav2 gave up with "Failed to
+    # make progress". It drives like a differential base: it turns in
+    # place towards the path when it points more than 35 degrees away
+    # (rotate_to_heading), then drives forward, so the camera always looks
+    # where the robot goes. MPPI's settings are kept below as
+    # FollowPathMPPI; to go back, rename the two blocks.
     FollowPath:
+      plugin: "nav2_regulated_pure_pursuit_controller::RegulatedPurePursuitController"
+      # 0.5 m/s as asked. The 12 V STS3215 wheels top out near 0.26 m/s;
+      # omni_drive then scales all three wheels together, so the robot
+      # keeps the path's curvature and just drives at its real top speed.
+      desired_linear_vel: 0.5
+      lookahead_dist: 0.6
+      min_lookahead_dist: 0.3
+      max_lookahead_dist: 1.0
+      lookahead_time: 1.5
+      use_velocity_scaled_lookahead_dist: true
+      transform_tolerance: 0.2
+      # Slow down over the last 0.5 m, to no less than 0.05 m/s.
+      approach_velocity_scaling_dist: 0.5
+      min_approach_linear_velocity: 0.05
+      # Stop if the path ahead (up to the lookahead point) would hit an
+      # obstacle within 1 s; the collision monitor still guards as well.
+      use_collision_detection: true
+      max_allowed_time_to_collision_up_to_carrot: 1.0
+      # Slower on tight curves only; not near obstacles (that slowed it
+      # everywhere in this cluttered room).
+      use_regulated_linear_velocity_scaling: true
+      regulated_linear_scaling_min_radius: 0.6
+      regulated_linear_scaling_min_speed: 0.15
+      use_cost_regulated_linear_velocity_scaling: false
+      # Turn in place towards the path at a calm 0.6 rad/s (the measured
+      # turns use the same rate; faster spins lose RTAB-Map's position).
+      use_rotate_to_heading: true
+      rotate_to_heading_min_angle: 0.6
+      rotate_to_heading_angular_vel: 0.6
+      max_angular_accel: 1.5
+      allow_reversing: false
+      max_robot_pose_search_dist: 10.0
+
+    FollowPathMPPI:
       plugin: "nav2_mppi_controller::MPPIController"
       time_steps: 40
       model_dt: 0.05
       batch_size: 2000
       # Acceleration limits for a light indoor base.
-      ax_max: 0.8
-      ax_min: -0.8
-      ay_max: 0.8
-      ay_min: -0.8
-      az_max: 2.0
-      vx_std: 0.1
-      vy_std: 0.1
+      ax_max: 1.0
+      ax_min: -1.0
+      ay_max: 1.0
+      ay_min: -1.0
+      # Gentler turning: with 1.6 rad/s and 2.5 rad/s^2 the base swung
+      # round abruptly when the path bent or the goal came near.
+      az_max: 1.5
+      # Sampling spread. 0.1 m/s made MPPI creep: its samples rarely tried
+      # anything near the top speed, so it took seconds to speed up.
+      vx_std: 0.2
+      vy_std: 0.2
       wz_std: 0.3
-      # Just under the drive's ceiling: omni_drive caps max_raw_speed at
-      # 2500, about 0.21 m/s forward, 0.18 m/s sideways and 1.45 rad/s.
+      # Set to 0.5 m/s on request, above what the 12 V STS3215 wheels can
+      # do (max_raw_speed 3000: about 0.26 m/s forward, 0.22 m/s sideways,
+      # 1.7 rad/s). omni_drive scales all three wheels down together, so
+      # the robot keeps its course but drives slower than Nav2 believes.
+      # Matches the faster ST3215-HS servos (106 rpm).
       # The collision monitor's PolygonSlow halves speed near obstacles,
       # so full speed is only used in open space.
-      vx_max: 0.21
+      vx_max: 0.5
       vx_min: -0.05
       # Strafing is allowed but deliberately slower than driving forward:
       # the camera only looks forward, so sideways motion is near-blind.
       # Holonomic: strafing allowed, a little slower than forward.
-      vy_max: 0.16
-      wz_max: 1.2
+      vy_max: 0.4
+      wz_max: 1.0
       iteration_count: 1
       prune_distance: 1.2
       transform_tolerance: 0.2
@@ -120,7 +182,10 @@ controller_server:
         cost_weight: 5.0
         threshold_to_consider: 0.8
       GoalAngleCritic:
-        enabled: true
+        # Off: the final heading is the MoveTo server's measured turn after
+        # Nav2 (see yaw_goal_tolerance). On, it fought PreferForwardCritic
+        # (which stops at 0.4 m from the goal) and the base spun round there.
+        enabled: false
         cost_power: 1
         cost_weight: 3.0
         threshold_to_consider: 0.4
@@ -294,7 +359,10 @@ planner_server:
       max_iterations: 1000000
       max_on_approach_iterations: 1000
       terminal_checking_interval: 5000
-      cost_travel_multiplier: 2.0
+      # 1.0 (stock 2.0): a straighter path. 2.0 pulls the path well away
+      # from every obstacle and it wanders down the middle of the room; the
+      # inflation layer and MPPI's CostCritic still keep it off obstacles.
+      cost_travel_multiplier: 1.0
       use_final_approach_orientation: false
       smoother:
         max_iterations: 1000
@@ -361,10 +429,10 @@ velocity_smoother:
     # is holonomic; the stock config zeroes them for a differential drive.
     # Holonomic: y (strafe) matches the MPPI vy_max above.
     # Must not be below the controller's limits, or it is what caps them.
-    max_velocity: [0.21, 0.16, 1.2]
-    min_velocity: [-0.05, -0.16, -1.2]
-    max_accel: [0.8, 0.8, 2.0]
-    max_decel: [-0.8, -0.8, -2.0]
+    max_velocity: [0.5, 0.4, 1.0]
+    min_velocity: [-0.05, -0.4, -1.0]
+    max_accel: [1.0, 1.0, 1.5]
+    max_decel: [-1.0, -1.0, -1.5]
     odom_topic: "/odometry/filtered"
     odom_duration: 0.1
     deadband_velocity: [0.0, 0.0, 0.0]
@@ -379,7 +447,10 @@ collision_monitor:
     cmd_vel_out_topic: "/cmd_vel_nav_safe"
     state_topic: "collision_monitor_state"
     transform_tolerance: 0.3
-    source_timeout: 1.0
+    # The obstacle cloud comes at 3-5 Hz from a busy CPU, with gaps of up to
+    # 1.5 s. At 1.0 every gap stopped the base ("invalid source") and Nav2
+    # gave up with "Failed to make progress".
+    source_timeout: 2.0
     base_shift_correction: True
     stop_pub_timeout: 2.0
     # FootprintApproach projects the actual commanded twist forward, so it
@@ -398,11 +469,12 @@ collision_monitor:
       enabled: True
     PolygonSlow:
       type: "polygon"
-      # Halves the commanded speed while obstacles are within ~40 cm ahead
-      # of the front edge (or just beside it): full speed only in open space.
-      points: "[[0.55, 0.30], [0.55, -0.30], [0.0, -0.30], [0.0, 0.30]]"
+      # Slows to 70 % while obstacles are within ~20 cm ahead of the front
+      # edge (x = 0.15) or just beside it. A larger zone kept the robot at
+      # half speed almost everywhere indoors.
+      points: "[[0.35, 0.25], [0.35, -0.25], [0.0, -0.25], [0.0, 0.25]]"
       action_type: "slowdown"
-      slowdown_ratio: 0.5
+      slowdown_ratio: 0.7
       min_points: 4
       visualize: True
       polygon_pub_topic: "polygon_slowdown"
@@ -411,7 +483,10 @@ collision_monitor:
       type: "polygon"
       action_type: "approach"
       footprint_topic: "/local_costmap/published_footprint"
-      time_before_collision: 1.5
+      # Slow down only when a collision is under 0.8 s away. 1.5 s capped
+      # the speed far from anything: a table edge 0.4 m ahead allowed
+      # 0.27 m/s, and floor noise in the cloud slowed it down too.
+      time_before_collision: 0.8
       simulation_time_step: 0.1
       min_points: 6
       visualize: False

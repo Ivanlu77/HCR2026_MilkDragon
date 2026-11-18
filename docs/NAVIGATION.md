@@ -72,11 +72,15 @@ three launch files; edit the YAML files for the rest.
 | Mouse scale / mount | 587.9 CPI, -1.21°, (0.0034, 0.0017) m | `config/odometry_sensors.yaml` |
 | Compass mount offset, declination | 0°, 0° | `config/odometry_sensors.yaml` |
 | Nav2 robot radius / inflation | 0.09 / 0.14 m (see [Known limits](#9-known-limits)) | `config/nav2.yaml` |
-| Nav2 speed limits (x, y, yaw) | 0.18 m/s, 0.14 m/s, 0.9 rad/s | `config/nav2.yaml` (MPPI and `velocity_smoother`) |
+| Nav2 speed limits (x, y, yaw) | 0.5 m/s, 0.4 m/s, 1.0 rad/s (above what the present servos reach, see below); Nav2 ends on the position only and the MoveTo server then turns to the waypoint heading | `config/nav2.yaml` (MPPI and `velocity_smoother`) |
 | Mapping display radius / inflation | 0.20 / 0.30 m | `config/mapping_costmap.yaml` |
 
-The drive saturates at `max_raw_speed` 2500, about 0.22 m/s forward. Above
-that all three wheels are scaled down together, without an error.
+The drive saturates at `max_raw_speed`, 3000 (about 0.26 m/s forward) when
+started by the navigation or base launch: the 12 V STS3215 wheel servos
+turn at most 45 rpm (3072 steps/s), so `omni_drive` accepts no more. Above
+it all three wheels are scaled down together, without an error. A faster
+robot needs faster servos (the ST3215-HS turns at 106 rpm) or larger
+wheels.
 
 **Wheel check** (new robot, or after changing wheels or wiring). Put the
 robot on blocks:

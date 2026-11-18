@@ -26,6 +26,7 @@ setup(
         (join('share', package_name, 'config'), glob('config/*.rviz')),
         (join('share', package_name, 'config'), glob('config/*.rules')),
         (join('share', package_name, 'config'), glob('config/*.json')),
+        (join('share', package_name, 'config'), glob('config/*.xml')),
         # Models for config/align_slots.yaml that are kept in the repository.
         (join('share', package_name, 'models'),
             glob('identification/models/*.pt')),

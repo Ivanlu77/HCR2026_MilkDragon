@@ -251,7 +251,7 @@ def generate_launch_description():
         DeclareLaunchArgument('base_radius', default_value='0.12781'),
         DeclareLaunchArgument('base_height', default_value='0.05'),
         DeclareLaunchArgument('cam_pos_z', default_value='1.0'),
-        DeclareLaunchArgument('max_raw_speed', default_value='2500'),
+        DeclareLaunchArgument('max_raw_speed', default_value='3000'),
         DeclareLaunchArgument('control_rate_hz', default_value='50.0'),
         DeclareLaunchArgument('odom_source', default_value='encoder'),
         # false: skip robot_localization and let omni_drive publish
