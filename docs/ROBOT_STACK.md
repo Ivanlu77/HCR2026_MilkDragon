@@ -145,6 +145,21 @@ has arrived at `box` or `table` (`align_waypoints`), before the arm
 starts. The state is `ALIGNING` meanwhile. Switch it off with
 `align_waypoints:="['']"`.
 
+To look for the team's pill bottle instead of the stock `bottle` class,
+give the detector the trained YOLOv8 model (the `pill_bottle_best.pt` that
+the training notebook downloads):
+
+```bash
+~/HCR_ws/start.sh align_target:=pill_bottle \
+    align_model:=$HOME/HCR_ws/models/pill_bottle_best.pt
+```
+
+`identification/models/pill_bottle_oak.tar.xz` is the same detector
+compiled for the OAK-D's own chip (a `.blob`). It only runs on the camera,
+through `object_locator`, which needs the camera to itself; while
+navigating, the camera belongs to the DepthAI ROS driver, so the `.pt`
+is the one to use here.
+
 Save the reference once per pick-up pose: drive the base to where the arm
 picks well, with the object in view, then
 

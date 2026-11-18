@@ -30,8 +30,11 @@ Options:
     Waypoints at which, as soon as Nav2 has arrived, the base is
     positioned on the detected object. With any, ``object_depth`` and
     ``object_approach`` are started too, looking for ``align_target``
-    (default ``bottle``). Off by default; ``start.sh`` turns it on for
-    ``box`` and ``table`` in ``full`` mode.
+    (default ``bottle``) with the YOLO ``.pt`` model ``align_model``
+    (default ``~/HCR_ws/models/yolov8n.pt``, the stock 80 classes). Off
+    by default; ``start.sh`` turns it on for ``box`` and ``table`` in
+    ``full`` mode. A custom model:
+    ``align_target:=pill_bottle align_model:=<path>/pill_bottle_best.pt``
 
 ``console:=false``
     Do not start the browser debug console (http://127.0.0.1:8090).
@@ -145,6 +148,7 @@ def generate_launch_description():
         ])),
         launch_arguments={
             'target': LaunchConfiguration('align_target'),
+            'model': LaunchConfiguration('align_model'),
         }.items(),
     )
 
@@ -216,6 +220,11 @@ def generate_launch_description():
         DeclareLaunchArgument('align_waypoints', default_value="['']"),
         # The YOLO class the detector and the controller look for.
         DeclareLaunchArgument('align_target', default_value='bottle'),
+        # A YOLO .pt model that has that class; runs on this PC.
+        DeclareLaunchArgument(
+            'align_model',
+            default_value=str(prefix.parent.parent / 'models' / 'yolov8n.pt'),
+        ),
         DeclareLaunchArgument('start_at', default_value=''),
         DeclareLaunchArgument('console', default_value='true'),
         # true: a wake word starts nothing until Start is pressed in the

@@ -116,6 +116,7 @@ def generate_launch_description():
             '"""', align, '""" if "', mode, '" != "turn" else "[\'\']"'
         ]),
         align_target=LaunchConfiguration('align_target'),
+        align_model=LaunchConfiguration('align_model'),
     )
     bridge = include(
         'so101_bridge.launch.py',
@@ -180,6 +181,13 @@ def generate_launch_description():
         ),
         # The YOLO class the detector and the controller look for.
         DeclareLaunchArgument('align_target', default_value='bottle'),
+        # A YOLO .pt model that has that class.
+        DeclareLaunchArgument(
+            'align_model',
+            default_value=str(
+                launch_dir.parents[4] / 'models' / 'yolov8n.pt'
+            ),
+        ),
         # The right arm's servo board.
         DeclareLaunchArgument(
             'arm_port',
