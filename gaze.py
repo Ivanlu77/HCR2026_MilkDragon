@@ -23,9 +23,9 @@ import numpy as np
 from mediapipe.tasks.python import vision
 
 import views
-from field import DEFAULT_PATH as FIELD_PATH, Field, RaySelector, TargetTracker
+from field import DEFAULT_PATH as FIELD_PATH, Field, PersonTracker, RaySelector, TargetTracker
 from eyes import EYES, IRIS_RADIUS, EyeModel, GazeSmoother, IrisFusion, eye_crop_rect, refine_iris
-from head_pose import HeadPoseEstimator, PoseSmoother, facing_angles
+from head_pose import HeadPoseEstimator, PoseSmoother, facing_angles, locate_in_depth
 
 HERE = Path(__file__).parent
 CANONICAL = HERE / "models" / "canonical_face_model.obj"
@@ -428,7 +428,9 @@ def main():
     fld = Field.load(args.field)
     targets = TargetTracker(fld)
     selector = RaySelector(fld.classifier)
-    face_count, subject_at = 0, None
+    face_count = 0
+    persons = PersonTracker(fld)
+    head_box = head_z = None
 
     with dai.Pipeline() as p:
         queue, depth_queue, crop_queue, control_queue, imu_queue = build_pipeline(p, args.fps)
@@ -490,20 +492,19 @@ def main():
                 hub.record_request = None
             gaze = sample = None
             eyes_info = {}
-            # Eye gaze follows the person nearest the person's spot in field.json, and only within
-            # person.max_offset_cm of it. Others in view, such as whoever runs the test, are ignored: when the
-            # person's own face is lost (turned toward a side table) that counts as lost, not as someone else.
-            off_spot = lambda pose: float(np.linalg.norm(fld.point_to_field(pose.position)[:2] - fld.person_pos))
-            candidates = [i for i, pose in enumerate(raw) if pose is not None and off_spot(pose) <= fld.max_offset
+            # The person is found and followed by their stereo-measured position (PersonTracker): first near the
+            # spot in field.json, then wherever they stand. Others in view, such as whoever runs the test, are
+            # ignored: when the person's own face is lost (turned toward a side table) that counts as lost.
+            now = time.monotonic()
+            at = lambda pose: fld.point_to_field(pose.position)
+            candidates = [i for i, pose in enumerate(raw) if pose is not None and persons.accepts(at(pose), now)
                           and len(faces[i]) > max(e["iris"] for e in EYES.values())]
-            eye_face = min(candidates, key=lambda i: off_spot(raw[i]), default=None)
+            eye_face = min(candidates, key=lambda i: persons.distance(at(raw[i]), now), default=None)
             if eye_face is not None:
-                # A jump in position means a different person: drop everything learned from the previous one.
-                here = fld.point_to_field(raw[eye_face].position)
-                if subject_at is not None and np.linalg.norm(here[:2] - subject_at[:2]) > 0.3:
+                # Far from where the person last was means someone else: drop what was learned from them.
+                if persons.is_new(at(raw[eye_face])):
                     eye_tracker.new_person()
                     selector.eyes_on = False
-                subject_at = here
                 gaze, gray, overlay, refined, sample = eye_tracker.update(faces[eye_face], raw[eye_face], rgb_msg.getTransformation(), eye_msg)
                 eye_panel = views.eyes_view(gray, overlay, args.mirror)
                 eyes_info = {"refined": refined, "crop": list(eye_tracker.crop or [])}
@@ -512,8 +513,26 @@ def main():
             # Which table: eye gaze, or where the head points when the eyes can't be trusted (RaySelector).
             # Calibration removes a few degrees of bias but isn't required: the tables are tens of degrees apart.
             head_face = eye_face if eye_face is not None else min(
-                (i for i, pose in enumerate(poses) if pose is not None and off_spot(pose) <= fld.max_offset),
-                key=lambda i: off_spot(poses[i]), default=None)
+                (i for i, pose in enumerate(poses) if pose is not None and persons.accepts(at(pose), now)),
+                key=lambda i: persons.distance(at(poses[i]), now), default=None)
+            # Where the person stands. With a face: stereo depth at the face. Without one: depth around where the
+            # head last was, which still finds a head turned away toward a side table, or finds nobody there.
+            present = None
+            if head_face is not None:
+                persons.update(now, at(poses[head_face]), "face" if poses[head_face].depth_source == "stereo" else "face-size")
+                x0, y0 = faces[head_face].min(0)
+                x1, y1 = faces[head_face].max(0)
+                head_box, head_z = np.array([x0, y0, x1, y1]), float(poses[head_face].position[2])
+            elif head_box is not None and depth is not None and persons.following(now):
+                c, half = (head_box[:2] + head_box[2:]) / 2, (head_box[2:] - head_box[:2]) * 0.65
+                found, known = locate_in_depth(depth, (*(c - half), *(c + half)), head_z, K)
+                present = True if found is not None else (False if known else None)
+                if present:
+                    persons.update(now, fld.point_to_field(found), "depth")
+                    shift = np.array([*(K @ found)[:2] / found[2]]) - c  # follow the head in the image
+                    head_box, head_z = head_box + np.r_[shift, shift], float(found[2])
+            if not persons.following(now):
+                head_box = None
             eyes_on = selector.update(raw[eye_face].angles[0] if gaze is not None else 0.0, gaze.eyes if gaze is not None else None)
             person = ray = eye_point = None
             rays = {}
@@ -529,8 +548,9 @@ def main():
                     rays["gaze"] = fld.dir_to_field(gaze.direction)
                 ray_trail.append(ray)
             else:
-                target = targets.update(time.monotonic())
+                target = targets.update(time.monotonic(), present=present)
                 ray_trail.clear()
+                person = persons.pos if persons.following(now) else None
             exposure.update(time.monotonic(), None if head_face is None else
                             face_sensor_rect(faces[head_face], rgb_msg.getTransformation(), eye_msg.getTransformation()))
             if sample is not None:
@@ -549,7 +569,7 @@ def main():
             hub.publish({
                 "camera": views.camera_view(bgr, faces, poses, K, dist, args.mirror, gaze),
                 "eyes": eye_panel,
-                "wall": views.angle_view(fld, target, eye_point, rays, ray_trail),
+                "wall": views.angle_view(fld, target, eye_point if eye_point is not None else persons.eye(), rays, ray_trail),
                 "top": views.top_view(poses, K, w, args.mirror, gaze),
                 "field": views.field_view(fld, target, person, ray),
             }, {
@@ -563,6 +583,7 @@ def main():
                                 "face_above_center": None if head_face is None else round(float(np.degrees(np.arctan2(
                                     -poses[head_face].position[1], poses[head_face].position[2]))), 1)},
                 "person_field_cm": None if person is None else [round(float(v) * 100, 1) for v in person],
+                "person": persons.report(now),
                 "jitter_deg": eye_tracker.jitter(),
                 "calibrated": eye_tracker.calibrated,
                 "calibrating": None if eye_tracker.calibration is None else round(len(eye_tracker.calibration) / CALIBRATION_FRAMES, 2),

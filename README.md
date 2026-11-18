@@ -162,9 +162,16 @@ an angle chart from the person's eyes.
 - **The robot.** It stands between the person and the middle table. A ray that crosses the robot first still
   reports the table behind it, flagged `via_robot`: looking at the robot and looking past it at the middle table
   can't be told apart. Set `robot_blocks` to report nothing instead.
+- **Where the person stands.** Measured by stereo depth, not taken from `field.json`: `person.position` is only
+  where to look first. The first face within `person.max_offset_cm` of it is the person; after that their
+  measured position is followed wherever they stand, and anyone else in view (the operator) is ignored. The page
+  shows how far the person is from the robot, its camera and each table, and how far from the spot in
+  `field.json`: check it against a tape measure once.
 - **Lost face.** Looking at a side table often means turning the head more than 60 degrees, where the face is lost.
-  A brief dropout keeps the current answer; a loss while turned toward a side keeps that side's table until the
-  face returns.
+  A brief dropout keeps the current answer; a loss while turned toward a side keeps that side's table. Meanwhile
+  depth around where the head was still finds a head turned away: when it shows nobody there any more, the
+  answer is cleared. Where depth has no data (dark hair often gives stereo nothing to match), it is not taken as
+  absence.
 
 Field frame, in cm: origin at the centre of the free area, +x toward 3 o'clock, +y toward 12 o'clock, z up from the
 floor. Angles from the camera are positive toward the person's left (9 o'clock), as elsewhere in this project.
@@ -177,7 +184,8 @@ Before use, fill in what `field.json` lists under `_unmeasured`. Tilt the camera
 middle of the image: at the bottom edge it is seen from below, gets cut off for shorter people, and the eyes are
 hard to read. Then check on site:
 
-1. Stand on a marked spot, for example `person.position`. The page shows where it sees the person in the field.
+1. Stand on a marked spot and measure its distance to the robot. The page shows the measured distance and where it
+   sees the person in the field.
 2. Wrong sideways position: the robot's heading is off. A person on the centre line shown at x cm, d cm from the
    camera, means `camera.facing_deg` should grow by about atan(x / d) (10 cm at 57 cm is 10 degrees).
 3. Wrong distance or head height: fix `camera.position` or `camera.pitch_deg`.

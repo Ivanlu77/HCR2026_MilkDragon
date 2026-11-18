@@ -71,7 +71,8 @@
     <section class="card">
       <h2>Which table is being looked at <span>· field from above, 12 o’clock at the top, white line = the ray used to decide (head direction when there is no eye gaze)</span></h2>
       <div class="info"><span id="target" class="none">—</span> <span class="sub" id="target-detail"></span>
-        <p class="sub" id="aim"></p></div>
+        <p class="sub" id="aim"></p>
+        <p class="sub" id="person-info"></p></div>
       <img src="/stream/field" alt="Field from above">
       <p class="sub info" id="target-angles"></p>
     </section>
@@ -117,17 +118,17 @@
   const eyeText = a => a ? `left/right ${fmt(a[0])}°, up/down ${fmt(a[1])}°` : "—";
 
   const SOURCE = { gaze: "eye gaze", head: "head direction (head turned too far, or the two eyes disagree)", lost: "face lost, keeping the direction the head turned" };
+  const PRESENT = { true: ", depth shows the person is still there", false: ", depth shows the person has left" };
   const turnText = y => Math.abs(y) < 1 ? "facing the camera" : `turned ${Math.abs(y).toFixed(0)}° to the ${y > 0 ? "left (9 o’clock)" : "right (3 o’clock)"}`;
   function renderTarget(t, person, calibrated, tilt) {
     const el = document.getElementById("target"), detail = document.getElementById("target-detail");
     el.textContent = t && t.name ? t.name : (t && t.robot ? "Robot" : t && t.source ? "Not at any table" : "Nobody");
     el.classList.toggle("none", !(t && t.name));
     let d = t && t.source ? SOURCE[t.source] : "";
-    if (t && t.source === "lost") d += ` (${t.lost_s} s)`;
+    if (t && t.source === "lost") d += ` (${t.lost_s} s${PRESENT[t.present] || ""})`;
     if (t && t.via_robot) d += " · the ray crosses the robot first; the person may be looking at the robot";
     if (!calibrated && t && t.source === "gaze") d += " · eyes not calibrated, may be a few degrees off";
     if (tilt) d += ` · camera tilted ${tilt.pitch >= 0 ? "up" : "down"} ${Math.abs(tilt.pitch).toFixed(0)}°, roll ${tilt.roll.toFixed(0)}° (${tilt.source === "imu" ? "measured by IMU" : "field.json"})`;
-    if (person) d += ` · person at (${person[0].toFixed(0)}, ${person[1].toFixed(0)}) cm in the field, head height ${person[2].toFixed(0)} cm`;
     detail.textContent = d;
     const aim = document.getElementById("aim"), off = tilt ? tilt.face_above_center : null;
     const known = off !== null && off !== undefined;
@@ -140,8 +141,20 @@
         + `; ${turnText(t.yaw_from_camera)}` : "";
   }
 
+  const PERSON_SOURCE = { face: "face measured by stereo depth", "face-size": "estimated from average face size, no depth, inaccurate", depth: "face not seen, head found by depth" };
+  function renderPerson(p) {
+    const el = document.getElementById("person-info");
+    if (!p) { el.textContent = "Person’s position not measured yet"; return; }
+    const t = p.to_tables_cm;
+    el.textContent = `Person at (${p.position_cm[0].toFixed(0)}, ${p.position_cm[1].toFixed(0)}) cm, head height ${p.position_cm[2].toFixed(0)} cm`
+      + ` · ${p.to_camera_cm.toFixed(0)} cm from the robot’s front (camera), ${p.to_robot_center_cm.toFixed(0)} cm from its centre`
+      + ` · to tables: left ${t.left.toFixed(0)}, middle ${t.middle.toFixed(0)}, right ${t.right.toFixed(0)} cm`
+      + ` · ${p.from_spot_cm.toFixed(0)} cm from the spot set in field.json (${PERSON_SOURCE[p.source] || p.source}${p.age_s > 0.3 ? `, ${p.age_s} s ago` : ""})`;
+  }
+
   function render(data) {
     renderTarget(data.target, data.person_field_cm, data.calibrated, data.camera_tilt);
+    renderPerson(data.person);
     document.getElementById("status").textContent = `${data.fps} fps`;
     const note = document.getElementById("calib-note"), btn = document.getElementById("calib");
     if (data.calibrating !== null) {
