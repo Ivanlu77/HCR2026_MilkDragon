@@ -187,9 +187,12 @@ rate while the robot stands still. Stop with Ctrl+C, then survey:
 ros2 launch mlkdrg_control mapping.launch.py map:=2      # omit map:= for the active set
 ```
 
-1. A new name starts an empty map; an existing one is extended. The map
-   origin is where the robot stands when a new map starts: that becomes
-   the `home` waypoint.
+1. Every survey starts an empty map, whose origin is where the robot
+   stands at that moment: that becomes the `home` waypoint. A map the set
+   already had is moved to `~/HCR_ws/map_sets/.old/<name>_<date>_<time>/`
+   together with its waypoints, which mean nothing in the new map; delete
+   those folders when they are no longer wanted. `fresh:=false` extends
+   the set's map instead.
 2. Drive with the keyboard window (`W/S`, `A/D`, `Q/E`; 0.12 m/s,
    0.6 rad/s) or the debug console's keyboard drive
    (`http://127.0.0.1:8090`). Move slowly, keep textured surfaces in view,

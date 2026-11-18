@@ -16,8 +16,13 @@ Use ``navigation.launch.py`` afterwards to localize in the saved map and
 drive to a goal.
 
 ``map:=<name>`` chooses the map set the survey is saved as (see
-``config/map_sets.yaml``): a new name starts a new, empty map, an
-existing one is extended. Without it the active set is used.
+``config/map_sets.yaml``). Without it the active set is used.
+
+Every survey starts from nothing: a map the set already has is moved to
+``~/HCR_ws/map_sets/.old/<name>_<date>_<time>/`` with its waypoints, and
+the map's origin is where the robot stands now. ``fresh:=false`` extends
+the set's map instead. The map is saved when the launch is stopped with
+Ctrl+C.
 """
 
 from pathlib import Path
@@ -150,6 +155,9 @@ def generate_launch_description():
         DeclareLaunchArgument('cam_pitch', default_value='0.5323'),
         # Which map set to save the survey as; empty: the active one.
         DeclareLaunchArgument('map', default_value=''),
+        # true: set the map this set already has aside and start an empty
+        # one. false: extend it.
+        DeclareLaunchArgument('fresh', default_value='true'),
         # Empty: the set's map.db. A path here overrides the set's.
         DeclareLaunchArgument('database_path', default_value=''),
         DeclareLaunchArgument('teleop', default_value='true'),

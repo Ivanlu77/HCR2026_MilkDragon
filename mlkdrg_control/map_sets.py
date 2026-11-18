@@ -14,6 +14,7 @@ argument into the ``database_path`` and ``waypoint_file`` of that set;
 nodes started on their own use the active set (:func:`resolve`).
 """
 
+from datetime import datetime
 import os
 from pathlib import Path
 import re
@@ -124,20 +125,53 @@ def prepare(name='', config=None, packaged_waypoints=None):
     return chosen
 
 
+def set_aside(name='', config=None, stamp=None):
+    """
+    Move a set's map and waypoints out of the way; return where, or None.
+
+    For a survey that starts from nothing. The old files are kept, in
+    ``<root>/.old/<name>_<date>_<time>/``: a waypoint only means something
+    in the map it was placed in, so the two go together. Returns None
+    when the set has no map yet.
+    """
+    chosen = resolve(name, config)
+    database = Path(chosen['database'])
+    if not database.exists():
+        return None
+    stamp = stamp or datetime.now().strftime('%Y-%m-%d_%H%M%S')
+    kept = database.parent.parent / '.old' / f'{chosen["name"]}_{stamp}'
+    kept.mkdir(parents=True)
+    for path in (database, Path(chosen['waypoints'])):
+        if path.exists():
+            shutil.move(str(path), str(kept / path.name))
+    return kept
+
+
 def launch_actions(context):
     """
     Set ``database_path`` and ``waypoint_file`` from the ``map`` argument.
 
     For an ``OpaqueFunction`` placed before the actions that use them. A
-    ``database_path`` given on the command line is kept.
+    ``database_path`` given on the command line is kept. With the launch's
+    ``fresh`` argument true, the set's map is set aside first, so that the
+    survey starts from nothing (see :func:`set_aside`).
     """
     from launch.actions import LogInfo, SetLaunchConfiguration
 
     settings = context.launch_configurations
-    chosen = prepare(settings.get('map', ''))
+    name = settings.get('map', '')
+    notes = []
+    fresh = settings.get('fresh', 'false').lower() in ('true', '1')
+    if fresh and not settings.get('database_path'):
+        kept = set_aside(name)
+        if kept is not None:
+            notes.append(LogInfo(
+                msg='New survey: the previous map and waypoints of this '
+                    f'set were moved to {kept}'))
+    chosen = prepare(name)
     database = settings.get('database_path') or chosen['database']
     state = 'existing map' if Path(database).exists() else 'no map yet'
-    return [
+    return notes + [
         SetLaunchConfiguration('database_path', database),
         SetLaunchConfiguration('waypoint_file', chosen['waypoints']),
         LogInfo(msg=f'Map set {chosen["name"]!r}: {database} ({state}), '

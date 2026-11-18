@@ -203,6 +203,11 @@ def generate_launch_description():
         # true: keep building the map while navigating (no saved map
         # needed); false: localize in the saved database_path map.
         DeclareLaunchArgument('mapping', default_value='false'),
+        # With mapping:=true, start an empty map: the set's old one is
+        # moved aside. fresh:=false extends it. No effect when localizing.
+        DeclareLaunchArgument(
+            'fresh', default_value=LaunchConfiguration('mapping')
+        ),
         # Keyboard window; keys override Nav2 while pressed.
         DeclareLaunchArgument('teleop', default_value='false'),
         # Odometry sources for the EKF: mice, mouse_compass, mouse_wheel,
