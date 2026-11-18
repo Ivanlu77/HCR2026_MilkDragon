@@ -15,11 +15,15 @@ import pytest
 CONFIG = Path(__file__).parent.parent / 'config' / 'align_slots.yaml'
 
 
-def test_shipped_file_has_four_empty_slots_on_one_model():
+def test_shipped_file_has_one_class_per_task_on_one_model():
     slots = load_slots(CONFIG)
-    assert list(slots) == ['box', 'table', 'light_switch', 'rubbish_bin']
-    assert all(slot == {'model': 'task_objects.pt', 'target': ''}
-               for slot in slots.values())
+    assert {name: slot['target'] for name, slot in slots.items()} == {
+        'box': 'cardboard_box',
+        'table': 'pill_bottle',
+        'light_switch': 'dragon_drawing',
+        'rubbish_bin': 'trash_bin',
+    }
+    assert {slot['model'] for slot in slots.values()} == {'task_objects.pt'}
 
 
 def test_slots_share_the_model_unless_they_name_their_own(tmp_path):

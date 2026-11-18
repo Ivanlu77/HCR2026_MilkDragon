@@ -23,10 +23,10 @@
 model: task_objects.pt
 slots:
   box:                    # FETCH_BOX: pick from the box
-    target: ''
+    target: cardboard_box
   table:                  # FETCH_TABLE: pick from the table
-    target: ''
+    target: pill_bottle
   light_switch:           # TURN_OFF_LIGHT: press the switch
-    target: ''
+    target: dragon_drawing
   rubbish_bin:            # THROW_TRASH: drop into the bin
-    target: ''
+    target: trash_bin

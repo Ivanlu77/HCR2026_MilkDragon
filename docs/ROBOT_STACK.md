@@ -151,13 +151,14 @@ position on there:
 
 | Slot (waypoint) | Task | `target` |
 | --- | --- | --- |
-| `box` | `FETCH_BOX` | empty |
-| `table` | `FETCH_TABLE` | empty |
-| `light_switch` | `TURN_OFF_LIGHT` | empty |
-| `rubbish_bin` | `THROW_TRASH` | empty |
+| `box` | `FETCH_BOX` | `cardboard_box` |
+| `table` | `FETCH_TABLE` | `pill_bottle` |
+| `light_switch` | `TURN_OFF_LIGHT` | `dragon_drawing` |
+| `rubbish_bin` | `THROW_TRASH` | `trash_bin` |
 
-A slot is empty while it has no target or the model file is missing; the
-arm then starts straight after the drive, as before. To fill them:
+Until the model file is there, every slot is empty and the arm starts
+straight after the drive, as before. The same goes for a slot whose
+`target` is `''`. To fill them:
 
 1. Put the trained YOLOv8 `.pt` (the `<name>_best.pt` the training
    notebook downloads) at `~/HCR_ws/models/task_objects.pt`, or commit it
