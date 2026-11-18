@@ -200,7 +200,7 @@ GPU). The trained model knows **only** the objects it was trained on; to
 add another object later, train again with every object's photos.
 
 1. **Collect 100-500 photos per object**, one folder per object named like
-   the object, e.g. `~/photos/pill_bottle` and `~/photos/tv_remote`:
+   the object, e.g. `~/photos/pill_bottle` and `~/photos/cardboard_box`:
 
    ~~~bash
    ros2 run object_locator take_photo ~/photos/pill_bottle -p pill_bottle -n 100 -i 2
@@ -214,7 +214,7 @@ add another object later, train again with every object's photos.
    cd ~/HCR_ws/label_venv
    ./bin/python ../src/hcr_identification/identification/object_locator/training/preview_labels.py ~/photos \
      --object pill_bottle="white plastic bottle" \
-     --object tv_remote="black tv remote"
+     --object cardboard_box="cardboard box"
    eog ~/photos/label_preview/
    ~~~
 
@@ -224,7 +224,7 @@ add another object later, train again with every object's photos.
 3. **Zip the photo folders** (without the previews):
 
    ~~~bash
-   cd ~/photos && zip -r photos.zip pill_bottle tv_remote -x '*/label_preview/*'
+   cd ~/photos && zip -r photos.zip pill_bottle cardboard_box -x '*/label_preview/*'
    ~~~
 
 4. **Open the notebook in Colab:** go to
@@ -238,7 +238,7 @@ add another object later, train again with every object's photos.
    ~~~python
    OBJECTS = {
        'pill_bottle': 'white plastic bottle',
-       'tv_remote': 'black tv remote',
+       'cardboard_box': 'cardboard box',
    }
    ~~~
 
@@ -251,7 +251,7 @@ add another object later, train again with every object's photos.
 7. **Install it on the VM** and restart the node:
 
 ~~~bash
-ros2 run object_locator install_model ~/Downloads/pill_bottle-tv_remote_oak.tar.xz
+ros2 run object_locator install_model ~/Downloads/pill_bottle-cardboard_box_oak.tar.xz
 ros2 launch object_locator object_locator.launch.py
 ros2 run object_locator locate_object pill_bottle
 ~~~
@@ -262,14 +262,16 @@ Manage installed models with:
 
 ~~~bash
 ros2 run object_locator install_model --list
-ros2 run object_locator install_model --use pill_bottle_oak.tar.xz
+ros2 run object_locator install_model --use pill_bottle-cardboard_box_oak.tar.xz
 ros2 run object_locator install_model --default    # back to the 80 classes
 ~~~
 
 Models are stored in this repository's [`identification/models/`](../models/)
-folder, next to this package, and committed with the code. The trained pill
-bottle model is [`../models/pill_bottle_oak.tar.xz`](../models/pill_bottle_oak.tar.xz);
-`models/current` (a symlink) names the one the node loads. This needs a
+folder, next to this package, and committed with the code. The default is
+[`../models/pill_bottle-cardboard_box_oak.tar.xz`](../models/pill_bottle-cardboard_box_oak.tar.xz)
+(`pill_bottle` and `cardboard_box`); see the trained-models table in
+[../README.md](../README.md). `models/current` (a symlink) names the one
+the node loads. This needs a
 `colcon build --symlink-install` (the build command above). Set
 `OBJECT_LOCATOR_MODELS_DIR` to use another folder; if neither exists, the
 node falls back to `~/.local/share/object_locator/models/`.
