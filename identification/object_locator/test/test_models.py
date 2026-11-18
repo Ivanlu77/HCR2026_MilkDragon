@@ -144,3 +144,16 @@ def test_zip_with_nothing_usable(tmp_path):
         z.writestr('notes.txt', 'hello')
     with pytest.raises(ValueError, match='tools.luxonis.com'):
         models.install(bundle, tmp_path / 'store')
+
+
+def test_models_dir_env_override(tmp_path, monkeypatch):
+    monkeypatch.setenv('OBJECT_LOCATOR_MODELS_DIR', str(tmp_path))
+    assert models.default_models_dir() == tmp_path
+
+
+def test_models_dir_prefers_repo_folder(tmp_path, monkeypatch):
+    monkeypatch.delenv('OBJECT_LOCATOR_MODELS_DIR', raising=False)
+    monkeypatch.setattr(models, 'REPO_MODELS_DIR', tmp_path)
+    assert models.default_models_dir() == tmp_path
+    monkeypatch.setattr(models, 'REPO_MODELS_DIR', tmp_path / 'missing')
+    assert models.default_models_dir() == models.FALLBACK_MODELS_DIR

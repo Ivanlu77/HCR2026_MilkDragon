@@ -262,11 +262,17 @@ Manage installed models with:
 
 ~~~bash
 ros2 run object_locator install_model --list
-ros2 run object_locator install_model --use cup_oak.tar.xz
+ros2 run object_locator install_model --use pill_bottle_oak.tar.xz
 ros2 run object_locator install_model --default    # back to the 80 classes
 ~~~
 
-Models are stored in `~/.local/share/object_locator/models/`.
+Models are stored in this repository's [`identification/models/`](../models/)
+folder, next to this package, and committed with the code. The trained pill
+bottle model is [`../models/pill_bottle_oak.tar.xz`](../models/pill_bottle_oak.tar.xz);
+`models/current` (a symlink) names the one the node loads. This needs a
+`colcon build --symlink-install` (the build command above). Set
+`OBJECT_LOCATOR_MODELS_DIR` to use another folder; if neither exists, the
+node falls back to `~/.local/share/object_locator/models/`.
 
 ## Tests
 
