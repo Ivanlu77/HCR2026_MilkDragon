@@ -268,6 +268,11 @@ The trained pill bottle model is already there:
 `models/current` points at it, so a fresh checkout finds pill bottles with
 no install step.
 
+Each model's PyTorch weights from training are kept next to it, e.g.
+[`models/pill_bottle_best.pt`](models/pill_bottle_best.pt). The camera does
+not use them, but they can be converted again at tools.luxonis.com or used
+as a starting point for further training.
+
 A custom model knows **only** the objects it was trained on. To add an
 object later, train again with all objects' photo folders in the zip.
 Switch models with:
