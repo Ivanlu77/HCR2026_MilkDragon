@@ -256,6 +256,18 @@ ros2 launch object_locator object_locator.launch.py
 ros2 run object_locator locate_object pill_bottle
 ~~~
 
+`install_model` copies the model into [`models/`](models/) in this folder
+and makes it current. Commit it there so everyone gets it with the code:
+
+~~~bash
+git add models/ && git commit -m "Add <name> model" && git push
+~~~
+
+The trained pill bottle model is already there:
+[`models/pill_bottle_oak.tar.xz`](models/pill_bottle_oak.tar.xz), and
+`models/current` points at it, so a fresh checkout finds pill bottles with
+no install step.
+
 A custom model knows **only** the objects it was trained on. To add an
 object later, train again with all objects' photo folders in the zip.
 Switch models with:

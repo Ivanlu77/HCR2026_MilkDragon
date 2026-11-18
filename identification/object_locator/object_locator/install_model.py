@@ -5,8 +5,10 @@
     ros2 run object_locator install_model --use mug_oak.tar.xz
     ros2 run object_locator install_model --default
 
-The installed model is used the next time object_locator starts with its
-default model setting (auto). Restart the node after installing.
+Models are copied into the repository's identification/models/ folder;
+commit them there to share them. The installed model is used the next time
+object_locator starts with its default model setting (auto). Restart the
+node after installing.
 """
 
 import argparse

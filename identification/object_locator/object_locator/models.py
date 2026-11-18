@@ -2,19 +2,41 @@
 
 Custom models are Luxonis NN Archives (the file the training notebook
 downloads, e.g. ``mug_oak.tar.xz``). A tools.luxonis.com ``result.zip``
-(an RVC2 .blob plus its DepthAI v2 .json) is wrapped into one on install. Installed ones live in MODELS_DIR, and
-the ``current`` symlink there names the one the node loads when its
-``model`` parameter is ``auto``.
+(an RVC2 .blob plus its DepthAI v2 .json) is wrapped into one on install.
+Installed ones live in MODELS_DIR, and the ``current`` symlink there names
+the one the node loads when its ``model`` parameter is ``auto``.
+
+MODELS_DIR is the repository's ``identification/models/`` folder, so trained
+models are committed with the code. It is found next to this package's
+source, which works with ``colcon build --symlink-install``. Set
+``OBJECT_LOCATOR_MODELS_DIR`` to use another folder. Without either,
+``~/.local/share/object_locator/models`` is used.
 """
 
 import io
 import json
+import os
 from pathlib import Path
 import shutil
 import tarfile
 import zipfile
 
-MODELS_DIR = Path.home() / '.local' / 'share' / 'object_locator' / 'models'
+REPO_MODELS_DIR = Path(__file__).resolve().parents[2] / 'models'
+FALLBACK_MODELS_DIR = (
+    Path.home() / '.local' / 'share' / 'object_locator' / 'models')
+
+
+def default_models_dir():
+    """Return the folder models are installed into and loaded from."""
+    override = os.environ.get('OBJECT_LOCATOR_MODELS_DIR', '').strip()
+    if override:
+        return Path(override).expanduser()
+    if REPO_MODELS_DIR.is_dir():
+        return REPO_MODELS_DIR
+    return FALLBACK_MODELS_DIR
+
+
+MODELS_DIR = default_models_dir()
 DEFAULT_ZOO_MODEL = 'yolov6-nano'
 ARCHIVE_SUFFIXES = ('.tar.xz', '.tar.gz', '.tgz', '.tar')
 
