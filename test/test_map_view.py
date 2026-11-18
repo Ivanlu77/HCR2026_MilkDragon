@@ -236,3 +236,28 @@ def test_go_is_refused_while_a_task_runs_or_without_the_server(tmp_path):
     absent = go_console(tmp_path, move_to=False)
     assert absent.go({'name': 'box'})['error'] == 'MOVE_TO_UNAVAILABLE'
     assert not busy.sent and not absent.sent
+
+
+def test_new_survey_sets_the_old_map_and_waypoints_aside(tmp_path):
+    """A fresh survey keeps the old files, out of the set's folder."""
+    config = tmp_path / 'sets.yaml'
+    config.write_text(f'active: "1"\nroot: {tmp_path / "maps"}\n')
+    packaged = tmp_path / 'packaged.yaml'
+    packaged.write_text('waypoints:\n  home: {x: 0, y: 0, yaw_degrees: 0}\n')
+    chosen = map_sets.prepare('1', config, packaged)
+    # Nothing surveyed yet: nothing to set aside.
+    assert map_sets.set_aside('1', config) is None
+    database = tmp_path / 'maps' / '1' / 'map.db'
+    database.write_bytes(b'old map')
+    map_view.save_waypoint(chosen['waypoints'], 'box', (1, 2, 3))
+
+    kept = map_sets.set_aside('1', config, stamp='2026-11-18_150000')
+    assert kept == tmp_path / 'maps' / '.old' / '1_2026-11-18_150000'
+    assert (kept / 'map.db').read_bytes() == b'old map'
+    assert 'box' in map_view.load_waypoints(kept / 'waypoints.yaml')
+    assert not database.exists()
+    # The kept files are not offered as a map set.
+    assert map_sets.names(config) == ['1']
+    # The set starts again with only the packaged waypoints.
+    map_sets.prepare('1', config, packaged)
+    assert sorted(map_view.load_waypoints(chosen['waypoints'])) == ['home']
