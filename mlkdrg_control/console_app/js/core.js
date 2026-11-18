@@ -1,0 +1,227 @@
+// What every workspace shares: the latest reply from the backend, the
+// user's choices, the two languages, and small helpers.
+
+export const $ = id => document.getElementById(id);
+export const esc = s => String(s).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+
+// ---- language ----
+// T(en, zh) is for the page's own words. S(text) is for what the backend
+// says in developer English: it is looked up in console_skin/words.js.
+const LANG_KEY = 'mlkdrg-lang';
+let lang = 'en';
+try { lang = localStorage.getItem(LANG_KEY) || (navigator.language.startsWith('zh') ? 'zh' : 'en'); } catch (e) { /* private mode */ }
+export const language = () => lang;
+export const T = (en, zh) => lang === 'zh' ? zh : en;
+const WORDS = window.MLKDRG_TEXT || {};
+export const S = text => { const entry = WORDS[String(text).trim()]; return entry ? entry[lang === 'zh' ? 1 : 0] : String(text); };
+export function setLanguage(next) {
+  lang = next === 'zh' ? 'zh' : 'en';
+  try { localStorage.setItem(LANG_KEY, lang); } catch (e) { /* private mode */ }
+}
+
+// ---- what the backend calls things ----
+export const TASK_NAMES = {FETCH_BOX: 'Fetch from box', FETCH_TABLE: 'Fetch from table', TURN_OFF_LIGHT: 'Turn off light', THROW_TRASH: 'Throw trash'};
+export const taskName = type => S(TASK_NAMES[type] || type);
+export const STEP_TEXT = {
+  turn_to_user: 'Wake word, then turn to the voice', listen: 'Listen for the command',
+  go_to_source: 'Drive to the pick-up point', pick: 'Arm picks onto the tray', go_to_user: 'Drive to the user',
+  present_tray: 'Turn 180° so the tray faces the user', wait_take: 'Wait for the user to take the item', wait_load: 'Wait for the user to load the trash',
+  go_to_bin: 'Drive to the bin', drop: 'Arm drops the trash', go_to_switch: 'Drive to the light switch',
+  switch_off: 'Arm turns off the light', return_home: 'Return home',
+};
+export const ERROR_TEXT = {
+  TASK_MANAGER_UNAVAILABLE: 'The Task Manager does not answer: start task_manager.launch.py first',
+  BUSY: 'The Task Manager is busy (not idle)', FAILED_NEEDS_RESET: 'The last task failed: click Reset first',
+  WAYPOINT_NOT_SET: 'This pose is not set yet', MOVE_TO_UNAVAILABLE: 'The MoveTo server is not running: start task_manager.launch.py',
+  ALREADY_GOING: 'The robot is already driving to a pose: stop that first', UNKNOWN_MAP_SET: 'No such map set',
+  MAP_SET_HAS_NO_MAP: 'This map set has no map yet: survey it first (mapping.launch.py map:=<name>)',
+  RTABMAP_DID_NOT_ANSWER: 'RTAB-Map did not finish loading the map in time; check its terminal',
+  UNKNOWN_WAYPOINT: 'No such waypoint', BAD_WAYPOINT_VALUE: 'The pose is not a number',
+  UNKNOWN_START_STEP: 'The start step is not part of this task', NOT_PAUSED: 'Not at a breakpoint',
+  NOT_OWNED: 'Started by the launch file; cannot be switched off here', UNKNOWN_SWITCH: 'No such switch',
+  VOICE_NODE_UNAVAILABLE: 'The voice node is not running: it hears the wake word and submits the task. Start with --voice (voice:=true)',
+  INVALID_TASK: 'Choose one of the four tasks first', NOT_STARTED: 'No run was started',
+  UNKNOWN_OPERATION: ['The arm has no such operation', '机械臂没有这个动作'], UNKNOWN_TEACH_COMMAND: ['Unknown teaching command', '未知的示教指令'],
+  NO_JOINT_STATES: ['The arm reports no joint angles: is the arm bridge running?', '读不到机械臂关节角：机械臂桥在运行吗？'],
+  ARM_SERVER_UNAVAILABLE: ['The arm server is not running (start with arm:=real or arm:=sim)', '机械臂服务没有运行（启动时加 arm:=real 或 arm:=sim）'],
+  ARM_BUSY: ['The arm is already doing an operation', '机械臂正在执行别的动作'], ALIGN_SERVER_UNAVAILABLE: ['Object alignment is not running (object_depth.launch.py)', '物体对准没有运行（object_depth.launch.py）'],
+  TOOL_RUNNING: ['Another tool is running: stop it first', '有别的工具在运行，请先停掉'], UNKNOWN_TOOL: ['No such tool', '没有这个工具'], NO_RECORD_SCRIPT: ['No recording script is configured', '没有配置录制脚本'],
+  NOT_WAITING: 'Not waiting for a user confirmation', NOT_FAILED: 'Not in the failed state', NO_ACTIVE_TASK: 'No task is running',
+};
+// Why a task stopped, for the errors of docs/INTERFACE_SPEC.md and
+// docs/ROBOT_STACK.md: [what happened, what to do].
+const FAILURES = {
+  NAV_SERVER_UNAVAILABLE: [['The navigation module did not answer', '导航模块没有应答'], ['Check that move_to_server is running (System).', '到“系统”里确认 move_to_server 在运行。']],
+  ARM_SERVER_UNAVAILABLE: [['The arm module did not answer', '机械臂模块没有应答'], ['Start the robot with an arm (arm:=real or arm:=sim).', '启动时带上机械臂（arm:=real 或 arm:=sim）。']],
+  NO_MOTION_TAUGHT: [['The arm has not been taught this motion', '机械臂还没学过这个动作'], ['Teach it: ros2 run mlkdrg_control arm_teach add <OPERATION>.', '先示教：ros2 run mlkdrg_control arm_teach add <动作名>。']],
+  ARMS_NOT_STOWED: [['The arm finished without folding away', '机械臂做完后没有收起'], ['The base will not move with the arm out. Stow the arm, then reset.', '手臂伸着时底盘不会动。把手臂收好再复位。']],
+  NOT_LOCALIZED: [['The robot could not find itself on the map', '机器人没能在地图里找到自己'], ['Turn it towards a part of the room it has seen, or check the map set.', '让它朝向建图时看过的地方，或检查地图集是否选对。']],
+  NAV_UNAVAILABLE: [['Navigation (Nav2) is not running', '导航（Nav2）没有运行'], ['Start the robot in task mode.', '用任务模式启动。']],
+  UNKNOWN_WAYPOINT: [['A place this task drives to is not marked', '任务要去的路点还没标'], ['Mark it on the map.', '到“地图”里标出来。']],
+  ABORTED: [['Navigation could not reach the place', '导航没能到达目的地'], ['Look for something in the way, then reset.', '看看路上有没有挡住的东西，然后复位。']],
+  REJECTED: [['The module refused the command', '模块拒绝了这条指令'], ['It may still be busy with the previous one. Reset and try again.', '可能还在忙上一条。复位后再试。']],
+  TIMEOUT: [['The step took too long', '这一步超时了'], ['Reset, then start again from this step.', '复位后可以从这一步重新开始。']],
+  NO_ODOMETRY: [['The base reports no movement data', '底盘没有里程计数据'], ['Check the wheel servo connection (System).', '到“系统”里检查轮子舵机的连接。']],
+  STOP_NOT_CONFIRMED: [['A module did not confirm that it stopped', '有模块没有确认已停下'], ['Check the robot by eye before resetting.', '复位前先亲眼确认机器人停稳了。']],
+  WAIT_LOAD_TIMEOUT: [['Nobody confirmed that the tray was loaded', '没有人确认垃圾已放上托盘'], ['Reset and start again.', '复位后重新开始。']],
+  WAIT_TAKE_TIMEOUT: [['Nobody confirmed that the item was taken', '没有人确认物品已取走'], ['Take the item, then reset.', '取走物品，然后复位。']],
+  NO_REFERENCE: [['No target distance is saved for this place', '这个作业点还没存对准距离'], ['Save one: see docs/ROBOT_STACK.md, "After Nav2, in a task".', '先保存一个，见 docs/ROBOT_STACK.md。']],
+  OBJECT_LOST: [['The camera lost sight of the object', '相机看不到目标物体了'], ['Put the object back in view, then reset.', '把物体放回视野里，然后复位。']],
+  NO_MODEL: [['The detector does not know this object', '识别模型不认识这个物体'], ['Train a model that includes it (config/align_slots.yaml).', '训练包含它的模型（config/align_slots.yaml）。']],
+  ALIGN_SERVER_UNAVAILABLE: [['Object alignment is not running', '物体对准没有运行'], ['Start object_depth.launch.py next to the robot launch.', '在整机启动之外再启动 object_depth.launch.py。']],
+  SAFETY_NOT_OK: [['A stop is in force', '有停止指令在生效'], ['Release the stop, then reset.', '解除停止后再复位。']],
+  CANCELED: [['The step was cancelled', '这一步被取消了'], ['Reset to start again.', '复位后可以重新开始。']],
+  STEP_FAILED: [['The step failed without saying why', '这一步失败了，没有给出原因'], ['Look at the log (System).', '到“系统”里看日志。']],
+};
+export function failure(code) {
+  const entry = FAILURES[code];
+  const i = lang === 'zh' ? 1 : 0;
+  return entry ? {what: entry[0][i], fix: entry[1][i]} : {what: code || T('Unknown error', '未知错误'), fix: T('Look at the log (System), clear the area, then reset.', '到“系统”里看日志，清理现场后复位。')};
+}
+// The state, for a person: [title, what it means / what to do].
+const STATES = {
+  '': [['Offline', '离线'], ['The Task Manager is not running. Start it: ros2 launch mlkdrg_control task_manager.launch.py', '任务管理没有运行。启动它：ros2 launch mlkdrg_control task_manager.launch.py']],
+  IDLE: [['Ready', '待机'], ['Press Start, then say the wake word.', '按“开始”，然后说唤醒词。']],
+  WAIT_WAKE: [['Say the wake word', '请说唤醒词'], ['The robot is listening for "MilkDragon". It will turn to you and beep; then say the command in English.', '它在等“MilkDragon”。听到后会转向你并响一声，然后请用英语说指令。']],
+  TURNING_TO_USER: [['Turning to you', '正在转向你'], ['Wait for the beep before speaking.', '听到提示音后再说话。']],
+  LISTENING: [['Listening', '正在听'], ['Say the command now, in English.', '现在请用英语说指令。']],
+  NAVIGATING: [['Driving', '行驶中'], ['Keep the way clear.', '请保持路线畅通。']],
+  ALIGNING: [['Lining up with the object', '正在对准物体'], ['The base is moving slowly to face the object. Keep the object in view.', '底盘在慢慢挪到物体正前方，请不要挡住物体。']],
+  MANIPULATING: [['Arm working', '机械臂作业中'], ['Keep your hands away from the arm.', '请不要把手伸到机械臂附近。']],
+  WAIT_LOAD: [['Put the trash on the tray', '请把垃圾放到托盘上'], ['The tray is facing you. Confirm here when it is loaded, or say "done".', '托盘已经朝向你。放好后在这里确认，或者说 “done”。']],
+  WAIT_TAKE: [['Take the item', '请取走物品'], ['The tray is facing you. Confirm here when you have it, or say "done".', '托盘已经朝向你。取走后在这里确认，或者说 “done”。']],
+  RETURNING: [['Returning home', '正在回原点'], ['Keep the way clear.', '请保持路线畅通。']],
+  PAUSED: [['Paused at a breakpoint', '已在暂停点停下'], ['Nothing moves. Continue when you are ready.', '现在什么都不会动。准备好后点“继续”。']],
+  COMPLETED: [['Done', '已完成'], ['', '']],
+  CANCELED: [['Cancelled', '已取消'], ['', '']],
+  FAILED: [['Stopped: something went wrong', '已停下：出了问题'], ['', '']],
+};
+// Short forms, for the chip in the top bar.
+const SHORT = {WAIT_WAKE: ['Waiting for wake word', '等唤醒词'], WAIT_LOAD: ['Waiting for you', '等你放好'], WAIT_TAKE: ['Waiting for you', '等你取走'],
+  ALIGNING: ['Lining up', '对准中'], PAUSED: ['Paused', '已暂停'], FAILED: ['Failed', '失败'], TURNING_TO_USER: ['Turning', '转向中']};
+export function stateWords(state) {
+  const entry = STATES[state] || [[state, state], ['', '']];
+  const i = lang === 'zh' ? 1 : 0;
+  return {title: entry[0][i], hint: entry[1][i], short: (SHORT[state] || entry[0])[i]};
+}
+// "FETCH_TABLE pill bottle", as the voice node logs it, for a person.
+export const understood = text => String(text).replace(/^(FETCH_BOX|FETCH_TABLE|TURN_OFF_LIGHT|THROW_TRASH)\b/, type => taskName(type) + ' ·').replace(/ ·$/, '');
+// ok / warn / error / off / busy, for the colour of a state.
+export const stateTone = s => !s ? 'off' : s === 'FAILED' ? 'error' : s === 'PAUSED' || s.startsWith('WAIT') ? 'warn' : s === 'IDLE' || s === 'CANCELED' ? 'idle' : s === 'COMPLETED' ? 'ok' : 'busy';
+
+// ---- the user's choices; kept across reloads (same key as the classic page) ----
+export const choice = {understand: 'manual', task: 'FETCH_BOX', bp: [], all: false, startAt: '', object: '', linear: 0.15, angular: 0.8, costmap: true};
+try { Object.assign(choice, JSON.parse(localStorage.getItem('mlkdrg-debug') || '{}')); } catch (e) { /* private mode */ }
+export const save = () => { try { localStorage.setItem('mlkdrg-debug', JSON.stringify(choice)); } catch (e) { /* private mode */ } };
+
+// ---- the backend's latest reply ----
+export const store = {flows: null, snap: null, sawInteraction: false, connected: false};
+export const active = () => !!(store.snap && store.snap.task.state && store.snap.task.state !== 'IDLE');
+export const manual = () => choice.understand !== 'llm';
+export const pauseList = () => choice.all ? ['all'] : choice.bp;
+export const startAt = () => manual() ? choice.startAt : '';
+export function checkIndex() {
+  const index = {};
+  if (store.snap) for (const g of ['hardware', 'software']) for (const c of store.snap.checks[g]) index[c.id] = c;
+  return index;
+}
+
+// Write a part of the page only when it changed, so that a click or a
+// selection in it is not lost to the next poll.
+const drawn = {};
+export function draw(id, html) { if (drawn[id] !== html) { drawn[id] = html; $(id).innerHTML = html; } }
+export function redrawAll() { for (const id of Object.keys(drawn)) delete drawn[id]; }
+export function forget(id) { delete drawn[id]; }
+
+export async function post(path, body) {
+  try {
+    const r = await fetch(path, {method: 'POST', headers: {'Content-Type': 'application/json', 'X-Debug-Console': '1'}, body: JSON.stringify(body || {})});
+    return await r.json();
+  } catch (e) { return {ok: false, error: 'The console backend does not answer'}; }
+}
+
+// One line under the top bar for what an action answered.
+let noticeTimer = 0;
+export function notice(text, error) {
+  const n = $('notice');
+  n.textContent = text || ''; n.className = 'notice' + (error ? ' error' : ''); n.hidden = !text;
+  clearTimeout(noticeTimer);
+  if (text && !error) noticeTimer = setTimeout(() => { n.hidden = true; }, 6000);
+}
+export function explain(reply) {
+  if (reply.ok) notice('');
+  else {
+    const known = ERROR_TEXT[reply.error];
+    notice(Array.isArray(known) ? T(...known) : S(known || reply.error || 'Operation failed'), true);
+  }
+  return reply.ok;
+}
+export const pushBreakpoints = () => post('/api/breakpoints', {pause_after: pauseList(), start_at: startAt()});
+
+// Start a run with the choices of the Tasks workspace.
+export async function startRun() {
+  const snap = store.snap;
+  if (snap && snap.hardware_enabled && !confirm(T(
+    'Motors are live. The robot will move after the wake word.\nMake sure the area is clear and someone is watching.',
+    '电机已上电，唤醒后机器人会真的移动。\n请确认周围没有障碍，并且有人看着它。'))) return;
+  notice('');
+  explain(await post('/api/start', {understand: choice.understand, task_type: choice.task, object_name: choice.object, pause_after: pauseList(), start_at: startAt()}));
+}
+export const control = async operation => explain(await post('/api/control', {operation}));
+
+// The steps of the run as the page shows them, each with its state.
+// Returns {rows, task, missing}: missing = modules a run would lack.
+export function stepRows() {
+  const {flows, snap} = store;
+  const running = active(), index = checkIndex();
+  const t = snap ? snap.task : {state: '', step: ''};
+  const known = running && !!t.task_type;
+  const task = known ? t.task_type : manual() ? choice.task : '';
+  const interaction = flows.interaction, steps = task ? flows.tasks[task] || [] : [];
+  const names = interaction.concat(steps).map(s => s.name);
+  if (manual() && !steps.some(s => s.name === choice.startAt)) choice.startAt = '';
+  const startIndex = startAt() ? steps.findIndex(s => s.name === startAt()) : 0;
+  const at = running ? names.indexOf(t.step) : -1;
+  const missing = new Set();
+  const rows = interaction.concat(steps).map((s, i) => {
+    const isTask = i >= interaction.length;
+    const skipped = !running && isTask && i - interaction.length < startIndex;
+    let status = '';
+    if (running && at >= 0) {
+      if (i === at && s.name === 'listen') status = t.state === 'LISTENING' ? 'now' : 'done';
+      else if (i === at) status = t.state === 'PAUSED' ? 'paused' : t.state === 'FAILED' ? 'failed' : t.state === 'COMPLETED' ? 'done' : 'now';
+      // A task submitted directly never went through the interaction.
+      else if (i < at && (isTask || store.sawInteraction)) status = 'done';
+    }
+    const lacks = skipped ? [] : s.needs.filter(n => index[n] && index[n].status !== 'ok').map(n => index[n].name);
+    if (!running) lacks.forEach(n => missing.add(n));
+    return {step: s, isTask, skipped, status, lacks, last: isTask && i === names.length - 1, first: isTask && i === interaction.length};
+  });
+  return {rows, task, known, running, missing: [...missing], at, interactionCount: interaction.length};
+}
+
+// What a task still lacks before it can run through: modules that are
+// not ready and places it drives to that are not marked on the map.
+export function taskReadiness(task) {
+  const {flows, snap} = store, index = checkIndex();
+  const modules = new Set(), places = new Set();
+  for (const s of flows.interaction.concat(flows.tasks[task] || [])) {
+    for (const n of s.needs) if (index[n] && index[n].status !== 'ok') modules.add(index[n].name);
+    if (s.kind === 'NAVIGATE' && s.target && !snap.map.waypoints[s.target]) places.add(s.target);
+  }
+  // Beyond modules and places: what the arm was taught and what the
+  // fine positioning has saved (console_prereq.task_gaps).
+  const gaps = ((snap.prereq && snap.prereq.gaps[task]) || []).map(([kind, name]) => ({kind, name}));
+  return {modules: [...modules], places: [...places], gaps, ready: !modules.size && !places.size && !gaps.length};
+}
+export const OPERATION_NAMES = {PICK_TO_TRAY: ['Pick onto the tray', '抓到托盘'], TURN_OFF_LIGHT: ['Press the light switch', '按灯开关'], DROP_TRASH: ['Drop the trash', '倒垃圾']};
+export const operationName = op => OPERATION_NAMES[op] ? T(...OPERATION_NAMES[op]) : op;
+// Every reason a task cannot run through yet, as short phrases.
+export function lacks(r) {
+  return r.places.map(p => T(`place "${placeLabel(p)}" not marked`, `路点“${placeLabel(p)}”没标`))
+    .concat(r.gaps.map(g => g.kind === 'stow' ? T('arm stow pose not taught', '机械臂收起姿态没教')
+      : g.kind === 'motion' ? T(`arm motion "${operationName(g.name)}" not taught`, `机械臂动作“${operationName(g.name)}”没教`)
+      : T(`no alignment distance saved at "${placeLabel(g.name)}"`, `“${placeLabel(g.name)}”处没存对准距离`)))
+    .concat(r.modules.map(m => T(`${S(m)} not ready`, `${S(m)}未就绪`)));
+}
+export const placeLabel = id => { const wp = store.flows.waypoints.find(w => w.id === id); return wp ? S(wp.label) : id; };

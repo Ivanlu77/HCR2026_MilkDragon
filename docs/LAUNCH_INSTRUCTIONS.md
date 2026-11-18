@@ -84,7 +84,7 @@ steps fail with `ARM_SERVER_UNAVAILABLE`. To test real navigation alone, add
 
 ## 2. Run a task
 
-The console's **Task planning** panel lists a run from top to bottom:
+The console's **Tasks** workspace lists a run from top to bottom:
 
 | Step | What happens |
 |---|---|
@@ -146,18 +146,23 @@ ros2 run mlkdrg_control direction_calibrate
 
 ## 3. The console
 
-Opens at <http://127.0.0.1:8090>. On a window of at least 1100 × 600 pixels
-everything fits one screen.
+Opens at <http://127.0.0.1:8090>. The page has six workspaces, chosen in
+the rail on the left; it is in English or Chinese, light or dark with the
+system.
 
 | Area | Content |
 |---|---|
-| Header | **Connections** button, console link, motor state (dry run or **motors enabled**), Task Manager state |
-| Connections drawer | Opens from the left; closes with Esc or a click outside. Module switches, hardware (serial ports, mouse, OAK-D, microphone) and software modules with live topic rates. Green: fine. Yellow: present but with a problem. Red: missing or stalled. Grey: not started |
-| Chassis control | Keyboard drive |
-| Navigation | Map set, map, waypoints |
-| Task planning | Section 2; breakpoints in section 4 |
-| Status | State, task, step, error, what the voice node last heard and understood |
-| Log | Task Manager, MoveTo server and voice node output |
+| Top bar (always there) | Modules ready, motor state (**motors live** or dry run), Task Manager state, and the two stop buttons: **Stop** (`/stop`) and **E-stop** (`/estop`, held until released on the page). See [ROBOT_STACK.md](ROBOT_STACK.md), "Stopping" |
+| **Run** | For the person next to the robot: what is happening, what to do now, and the one button for it (Start, Continue, the hand-over confirmation, Reset). The run's steps, what the voice node heard and understood, the camera picture with the detections, which of the four tasks can run, the safety observations, the latest log lines |
+| **Tasks** | Section 2; breakpoints in section 4. What each task still lacks: modules, waypoints, taught arm motions, saved alignment distances |
+| **Map** | Map set, map, costmap, waypoints, Go; **Drive to a point** sends a pose placed on the map |
+| **Manual** | Keyboard drive (its switch goes off when the workspace is left); a measured turn of 90° or 180°; the fine positioning on a detected object, by hand, and saving a place's target distance; teaching the arm (what `arm_teach` does) and trying an operation |
+| **Policy** | The arm's policy link of [ARM_INFERENCE.md](ARM_INFERENCE.md): bridge, cameras, inference server, chunk rate, and the two pictures the policy gets. Recording demonstrations, where `record_script:=<path>` names the DataCollection branch's `commands/record.sh` |
+| **System** | Problems first, each with its hint; hardware (serial ports, mouse, OAK-D, microphone) and software modules with live topic rates; module switches; the settings of the robot service (`~/HCR_ws/robot.env`), with a restart where `sudo -n systemctl restart mlkdrg-robot` is allowed; the calibration tools (`direction_calibrate`, `mouse_distance_test`, `mouse_rotation_calibrate`) started from the page with their output; the log, with a problems-only filter and a search. Green: fine. Yellow: present but with a problem. Red: missing or stalled. Grey: not started |
+
+The page before this one is still at <http://127.0.0.1:8090/classic>
+(`app:=false` makes it the main page again). The page's files are in
+`mlkdrg_control/console_app/`; there is no build step.
 
 **From another computer.** Start with `--lan` (or `console_host:=0.0.0.0`)
 and open the `http://<robot IP>:8090` address the terminal prints. Several
@@ -211,9 +216,9 @@ that step: the robot stands still and no timeout runs.
 
 In the console:
 
-- Click the dot left of a step to toggle its breakpoint. The dot on the
-  `understand` row pauses once the task is known, before its first step
-  (breakpoint name `listen`). Breakpoints can change during a run.
+- In **Tasks**, click the dot left of a step to toggle its breakpoint. The
+  dot on the `listen` row pauses once the task is known, before its first
+  step. Breakpoints can change during a run.
 - In LLM mode the task's steps are not shown before the run. To set
   breakpoints on them, put one on `understand`, then set the others while
   paused; or use Single step. Breakpoints set in Choose here mode stay.

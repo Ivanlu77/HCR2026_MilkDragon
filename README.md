@@ -80,8 +80,12 @@ and opens the console at <http://127.0.0.1:8090>. See
 - **`move_to_server`** turns the base in place and drives to named waypoints
   through Nav2. Localization is RTAB-Map on the OAK-D; odometry fuses the
   wheels, a floor-facing optical mouse, the OAK-D IMU and a phone compass.
-- **`debug_console`** is the browser page: connections, manual drive, map and
-  waypoints, task flow with breakpoints, status and log.
+- **`debug_console`** is the browser page, in six workspaces: Run (one task
+  from start to finish), Tasks (the flow with breakpoints), Map (map sets
+  and waypoints), Manual (drive by hand, line up with an object, teach the
+  arm), Policy (the arm's inference link, recording) and System
+  (connections, launch settings, calibration tools, log). Its top bar has
+  the two stop buttons.
 
 ## Repository layout
 

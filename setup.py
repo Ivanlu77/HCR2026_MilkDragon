@@ -11,6 +11,7 @@ setup(
     packages=find_packages(exclude=['test']),
     package_data={
         package_name: ['*.html'],
+        package_name + '.console_app': ['*.html', '*.css', 'js/*.js'],
         package_name + '.console_skin': [
             '*.css', '*.js', '*.bin', 'fonts/*.woff2',
         ],

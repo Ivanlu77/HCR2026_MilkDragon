@@ -1,8 +1,15 @@
 """
-Browser console for debugging the task flows one stage at a time.
+Browser console: run a task, debug its flow one stage at a time.
 
     ros2 run mlkdrg_control debug_console
     # then open http://127.0.0.1:8090
+
+This node is the page's backend. The page itself is ``console_app``
+(six workspaces: Run, Tasks, Map, Manual, Policy, System); the page
+before it, ``debug_console.html`` with ``console_skin``, is served at
+``/classic``.
+The top bar's Stop and E-stop buttons publish ``/stop`` and ``/estop``
+for ``safety_stop``.
 
 The page shows, live, which devices are plugged in and which modules are
 running, lets the user pick a task, set breakpoints on its steps and the
@@ -72,7 +79,18 @@ from ament_index_python.packages import (
     get_package_share_directory,
 )
 from geometry_msgs.msg import Twist
-from mlkdrg_control import console_skin, map_sets, map_view
+from mlkdrg_control import (
+    align_slots,
+    arm_motions,
+    console_app,
+    console_camera,
+    console_prereq,
+    console_skin,
+    console_tools,
+    map_sets,
+    map_view,
+    robot_env,
+)
 from mlkdrg_control.nav_goal import RTABMAP_INFO
 from mlkdrg_control.task_fsm import INTERACTION_STEPS, TASK_FLOWS
 from nav2_msgs.action import NavigateToPose
@@ -90,14 +108,25 @@ from rclpy.qos import (
     ReliabilityPolicy,
 )
 from rtabmap_msgs.srv import LoadDatabase
-from sensor_msgs.msg import CameraInfo, Imu, JointState
-from std_msgs.msg import String
+from sensor_msgs.msg import CameraInfo, CompressedImage, Image, Imu, JointState
+from std_msgs.msg import Bool, Empty, String
+from std_srvs.srv import Trigger
 from tf2_ros import Buffer, TransformException, TransformListener
+from trajectory_msgs.msg import JointTrajectory
 from xlerobot_interfaces.action import ArmTask, MoveTo
 from xlerobot_interfaces.msg import RobotState, TaskStatus
 from xlerobot_interfaces.srv import SubmitTask, TaskControl
 
+try:    # the identification packages are built separately
+    from object_locator_interfaces.msg import DetectedObjectArray
+except ImportError:
+    DetectedObjectArray = None
+
 PAGE = Path(__file__).with_suffix('.html')
+CAMERA_KEEP_S = 3.0             # a camera nobody asks for is unsubscribed
+PREREQ_KEEP_S = 3.0             # how long the files read for it are trusted
+DETECTION_STALE_S = 1.5
+MAX_TURN_DEG = 360.0
 
 OAK_USB = ('03e7', None)        # Luxonis, any product: it changes on boot
 MIC_USB = ('2886', '001a')      # reSpeaker XVF3800
@@ -301,7 +330,10 @@ class DebugConsole(Node):
         declare = self.declare_parameter
         declare('host', '127.0.0.1')
         declare('port', 8090)
-        # The new look (mlkdrg_control/console_skin); false: the plain page.
+        # The page with the five workspaces (mlkdrg_control/console_app).
+        # false: the page before it, which is otherwise at /classic.
+        declare('app', True)
+        # The classic page's look (mlkdrg_control/console_skin).
         declare('skin', True)
         declare(
             'wheel_port',
@@ -331,6 +363,8 @@ class DebugConsole(Node):
         self.addresses = []
         self.driving = None     # (when it ends, (vx, vy, wz)) from the page
         self.going = None       # the drive to a waypoint asked from the page
+        self.stop_active = False    # safety_stop is holding the base
+        self.estop = False          # the last /estop anyone published
         self.go_count = 0
         # The latest /map and global costmap, as the page needs them.
         self.grids = {'map': None, 'costmap': None}
@@ -362,7 +396,8 @@ class DebugConsole(Node):
         self._watch('/mouse/odom', Odometry)
         self._watch('/phone/imu', Imu)
         self._watch('/oak/rgb/camera_info', CameraInfo)
-        self._watch('/so101/joint_states', JointState)
+        self._watch('/so101/joint_states', JointState, self._on_joints)
+        self._watch('/so101/policy_trajectory', JointTrajectory)
         self._watch('/robot/state', RobotState, self._on_robot_state)
         self.create_subscription(
             TaskStatus, '/task/status', self._on_status,
@@ -376,6 +411,46 @@ class DebugConsole(Node):
         self.create_subscription(
             String, '/phone/compass_status', self._on_compass_status, 1
         )
+        # The safety stop (see safety_stop): the page's two stop buttons.
+        self.create_subscription(
+            Bool, '/safety/stop_active', self._on_stop_active, latched
+        )
+        self.create_subscription(Bool, '/estop', self._on_estop, 5)
+        self.stop_pub = self.create_publisher(Empty, '/stop', 5)
+        self.estop_pub = self.create_publisher(Bool, '/estop', 5)
+
+        # ---- what the arm, the detector and the tools need ----
+        declare('motions_file', str(arm_motions.DEFAULT_PATH))
+        declare('reference_dir', str(Path.home() / '.ros'))
+        declare('slots_file', '')       # empty: config/align_slots.yaml
+        declare('robot_env_file', str(robot_env.DEFAULT_PATH))
+        declare('service_name', 'mlkdrg-robot')
+        # A recording script (the DataCollection branch's
+        # commands/record.sh); empty: recording is not offered.
+        declare('record_script', '')
+        self.joints = None          # the arm's measured joints
+        self.arm_job = None         # an arm operation asked from the page
+        self.arm_count = 0
+        self.detections = None      # (arrival time, [objects])
+        self.approach_on = False    # the last /object_approach/enable
+        self.prereq = (0.0, None)   # (when read, what was read)
+        self.camera = {'source': '', 'wanted': '', 'until': 0.0,
+                       'subscription': None, 'message': None, 'jpeg': None}
+        self.tools = console_tools.ToolRunner(self._tool_command)
+        if DetectedObjectArray is not None:
+            self.create_subscription(
+                DetectedObjectArray, '/object_depth/detections',
+                self._on_detections, qos_profile_sensor_data,
+            )
+        self.create_subscription(
+            Bool, '/object_approach/enable', self._on_approach, 5)
+        self.approach_pub = self.create_publisher(
+            Bool, '/object_approach/enable', 5)
+        self.select_pub = self.create_publisher(
+            String, '/object_depth/select', 5)
+        self.capture_client = self.create_client(
+            Trigger, '/object_approach/capture_reference')
+        self.create_timer(0.5, self._camera_tick)
 
         self.move_to = ActionClient(self, MoveTo, '/navigation/move_to')
         self.arm = ActionClient(self, ArmTask, '/manipulation/execute')
@@ -438,6 +513,29 @@ class DebugConsole(Node):
 
     def _on_robot_state(self, message):
         self.robot_state = message
+
+    def _on_joints(self, message):
+        self.joints = list(message.position)
+
+    def _on_detections(self, message):
+        self.detections = (time.monotonic(), [
+            {
+                'label': o.label,
+                'confidence': round(float(o.confidence), 2),
+                'depth_m': round(float(o.position.x), 3),
+                'lateral_m': round(float(o.position.y), 3),
+            }
+            for o in message.objects
+        ])
+
+    def _on_approach(self, message):
+        self.approach_on = bool(message.data)
+
+    def _on_stop_active(self, message):
+        self.stop_active = bool(message.data)
+
+    def _on_estop(self, message):
+        self.estop = bool(message.data)
 
     def _on_status(self, message):
         with self.lock:
@@ -898,7 +996,13 @@ class DebugConsole(Node):
             return self.going is not None and not self.going['done']
 
     def go(self, body):
-        """Drive to a waypoint, or stop that drive. Returns a reply."""
+        """
+        Drive to a waypoint, or stop that drive. Returns a reply.
+
+        ``name``: a waypoint. ``turn``: degrees to turn in place,
+        counter-clockwise positive. ``x``, ``y``, ``yaw_degrees``: a pose
+        in the map frame. ``stop``: end the drive this started.
+        """
         if body.get('stop'):
             with self.lock:
                 going = self.going
@@ -910,10 +1014,30 @@ class DebugConsole(Node):
             self._note('INFO', f'Stopping the drive to {going["name"]}')
             return {'ok': True}
 
-        name = str(body.get('name', ''))
-        written, _ = self._waypoint_files()
-        if name not in map_view.load_waypoints(written):
-            return {'ok': False, 'error': 'WAYPOINT_NOT_SET'}
+        target = {'target_type': 'WAYPOINT'}
+        try:
+            if 'turn' in body:
+                degrees = float(body['turn'])
+                if not 0 < abs(degrees) <= MAX_TURN_DEG:
+                    raise ValueError
+                name = f'turn {degrees:+.0f}°'
+                target = {'target_type': 'TURN', 'yaw_degrees': degrees}
+            elif 'x' in body:
+                target = {'target_type': 'POSE', 'x': float(body['x']),
+                          'y': float(body['y']),
+                          'yaw_degrees': float(body.get('yaw_degrees', 0))}
+                if not all(math.isfinite(target[k])
+                           for k in ('x', 'y', 'yaw_degrees')):
+                    raise ValueError
+                name = f'({target["x"]:.2f}, {target["y"]:.2f})'
+            else:
+                name = str(body.get('name', ''))
+                written, _ = self._waypoint_files()
+                if name not in map_view.load_waypoints(written):
+                    return {'ok': False, 'error': 'WAYPOINT_NOT_SET'}
+                target['waypoint'] = name
+        except (TypeError, ValueError, KeyError):
+            return {'ok': False, 'error': 'BAD_WAYPOINT_VALUE'}
         if self._task_running():
             return {'ok': False, 'error': 'BUSY'}
         if not self.move_to.server_is_ready():
@@ -929,8 +1053,7 @@ class DebugConsole(Node):
             }
         goal = MoveTo.Goal(
             task_id='debug_console',
-            command_id=f'console_{self.go_count:03d}',
-            target_type='WAYPOINT', waypoint=name,
+            command_id=f'console_{self.go_count:03d}', **target,
         )
 
         def finish(error):
@@ -1072,6 +1195,433 @@ class DebugConsole(Node):
         if driving is not None:
             self._drive_output()[0].publish(Twist())
 
+    # ---- camera pictures ----------------------------------------------
+
+    def _camera_tick(self):
+        """Subscribe to the camera the page asks for; drop it when idle."""
+        camera = self.camera
+        wanted = (camera['wanted']
+                  if time.monotonic() < camera['until'] else '')
+        if wanted == camera['source']:
+            return
+        if camera['subscription'] is not None:
+            self.destroy_subscription(camera['subscription'])
+        camera.update(source=wanted, subscription=None, message=None,
+                      jpeg=None)
+        if wanted:
+            topic, kind, _ = console_camera.SOURCES[wanted]
+            camera['subscription'] = self.create_subscription(
+                CompressedImage if kind == 'compressed' else Image, topic,
+                lambda message: camera.update(message=message, jpeg=None),
+                qos_profile_sensor_data,
+            )
+
+    def camera_jpeg(self, source):
+        """
+        Return the latest picture of a camera as JPEG bytes, or None.
+
+        Asking keeps the camera subscribed for ``CAMERA_KEEP_S`` more
+        seconds; the first answers are None until a picture has arrived.
+        """
+        if source not in console_camera.SOURCES:
+            return None
+        camera = self.camera
+        camera['wanted'] = source
+        camera['until'] = time.monotonic() + CAMERA_KEEP_S
+        message = camera['message']
+        if camera['source'] != source or message is None:
+            return None
+        if camera['jpeg'] is None:
+            if console_camera.SOURCES[source][1] == 'compressed':
+                camera['jpeg'] = bytes(message.data)
+            else:
+                camera['jpeg'] = console_camera.to_jpeg(
+                    message.width, message.height, message.encoding,
+                    message.step, message.data,
+                )
+        return camera['jpeg']
+
+    def camera_sources(self):
+        """Return the cameras the page can show: id, name, publishing."""
+        return [
+            {'id': key, 'name': name,
+             'live': self.count_publishers(topic) > 0}
+            for key, (topic, _kind, name) in console_camera.SOURCES.items()
+        ]
+
+    # ---- the arm, the detector, the tools ----------------------------
+
+    def _slots_file(self):
+        configured = str(self.get_parameter('slots_file').value)
+        if configured:
+            return configured
+        return str(Path(get_package_share_directory('mlkdrg_control'))
+                   / 'config' / 'align_slots.yaml')
+
+    def prerequisites(self):
+        """
+        Return what the tasks need beyond running modules.
+
+        Read from the files the arm server and the alignment use, at most
+        every ``PREREQ_KEEP_S`` seconds.
+        """
+        read_at, value = self.prereq
+        now = time.monotonic()
+        if value is not None and now - read_at < PREREQ_KEEP_S:
+            return value
+        arm = console_prereq.arm_state(
+            str(self.get_parameter('motions_file').value))
+        folders = align_slots.model_folders(
+            get_package_share_directory('mlkdrg_control'),
+            Path(get_package_prefix('mlkdrg_control')).parent.parent,
+        )
+        slots = console_prereq.align_state(
+            self._slots_file(), folders,
+            str(self.get_parameter('reference_dir').value),
+        )
+        value = {
+            'arm': arm,
+            'slots': slots,
+            'gaps': {
+                task: console_prereq.task_gaps(steps, arm, slots)
+                for task, steps in TASK_FLOWS.items()
+            },
+        }
+        self.prereq = (now, value)
+        return value
+
+    def arm_state(self):
+        """Return the arm's joints and the operation run from the page."""
+        status, _ = self._topic('/so101/joint_states', time.monotonic())
+        joints = self.joints if status == 'ok' else None
+        count = len(arm_motions.JOINTS)
+        with self.lock:
+            job = self.arm_job and {
+                key: self.arm_job[key]
+                for key in ('operation', 'stage', 'done', 'error')
+            }
+        return {
+            'names': list(arm_motions.JOINTS),
+            'joints': ([round(float(v), 1) for v in joints[:count]]
+                       if joints and len(joints) >= count else None),
+            'server': self.arm.server_is_ready(),
+            'job': job,
+        }
+
+    def arm_teach(self, body):
+        """
+        Save the arm's measured pose, as ``arm_teach`` does.
+
+        ``what``: ``stow``, ``add``, ``undo`` or ``clear``; the last three
+        with an ``operation``.
+        """
+        what = str(body.get('what', ''))
+        operation = str(body.get('operation', ''))
+        if what not in ('stow', 'add', 'undo', 'clear'):
+            return {'ok': False, 'error': 'UNKNOWN_TEACH_COMMAND'}
+        if what != 'stow' and operation not in arm_motions.OPERATIONS:
+            return {'ok': False, 'error': 'UNKNOWN_OPERATION'}
+        path = str(self.get_parameter('motions_file').value)
+        try:
+            motions = arm_motions.load(path)
+        except (ValueError, OSError) as error:
+            return {'ok': False, 'error': f'MOTIONS_FILE: {error}'}
+        poses = motions['operations'].setdefault(operation, []) \
+            if operation else None
+        if what in ('stow', 'add'):
+            pose = self.arm_state()['joints']
+            if pose is None:
+                return {'ok': False, 'error': 'NO_JOINT_STATES'}
+            if what == 'stow':
+                motions['stow'] = pose
+            else:
+                poses.append(pose)
+        elif what == 'undo' and poses:
+            poses.pop()
+        elif what == 'clear':
+            poses.clear()
+        try:
+            arm_motions.save(motions, path)
+        except OSError as error:
+            return {'ok': False, 'error': f'MOTIONS_FILE: {error}'}
+        self.prereq = (0.0, None)
+        self._note('INFO', f'Arm teaching: {what} {operation}'.rstrip())
+        return {'ok': True}
+
+    def arm_run(self, body):
+        """Run one taught arm operation, or stop it. Returns a reply."""
+        if body.get('stop'):
+            with self.lock:
+                job = self.arm_job
+            if job is not None and not job['done']:
+                job['stopping'] = True
+                if job['handle'] is not None:
+                    job['handle'].cancel_goal_async()
+            return {'ok': True}
+        operation = str(body.get('operation', ''))
+        if operation not in arm_motions.OPERATIONS:
+            return {'ok': False, 'error': 'UNKNOWN_OPERATION'}
+        if self._task_running():
+            return {'ok': False, 'error': 'BUSY'}
+        if not self.arm.server_is_ready():
+            return {'ok': False, 'error': 'ARM_SERVER_UNAVAILABLE'}
+        with self.lock:
+            if self.arm_job is not None and not self.arm_job['done']:
+                return {'ok': False, 'error': 'ARM_BUSY'}
+            self.arm_count += 1
+            job = self.arm_job = {
+                'operation': operation, 'stage': 'SENDING', 'done': False,
+                'error': '', 'handle': None, 'stopping': False,
+            }
+        goal = ArmTask.Goal(
+            task_id='debug_console',
+            command_id=f'console_arm_{self.arm_count:03d}',
+            operation=operation, target_id='console',
+        )
+
+        def finish(error):
+            with self.lock:
+                job['done'], job['error'] = True, error
+            self._note('WARN' if error else 'INFO',
+                       f'Arm {operation}: ' + (error or 'done'))
+
+        def on_feedback(message):
+            job['stage'] = message.feedback.stage
+
+        def on_result(done):
+            result = done.result().result
+            if result.success and not result.arms_stowed:
+                finish('ARMS_NOT_STOWED')
+            else:
+                finish('' if result.success else (
+                    'stopped' if job['stopping']
+                    else result.error or 'FAILED'))
+
+        def on_accepted(done):
+            handle = done.result()
+            if not handle.accepted:
+                finish('the arm server refused the goal')
+                return
+            job['handle'] = handle
+            if job['stopping']:
+                handle.cancel_goal_async()
+            handle.get_result_async().add_done_callback(on_result)
+
+        self.arm.send_goal_async(
+            goal, feedback_callback=on_feedback
+        ).add_done_callback(on_accepted)
+        self._note('INFO', f'Arm {operation}: started from the console')
+        return {'ok': True}
+
+    def align_state(self):
+        """Return the detector's latest objects and the alignment switch."""
+        seen = self.detections
+        fresh = (seen is not None
+                 and time.monotonic() - seen[0] < DETECTION_STALE_S)
+        return {
+            'available': 'object_approach' in self.nodes,
+            'detector': 'object_depth' in self.nodes,
+            'on': self.approach_on,
+            'objects': seen[1] if fresh else None,
+        }
+
+    def align(self, body):
+        """
+        Drive the fine positioning by hand.
+
+        ``slot``: make that slot's object the one detected. ``on``:
+        switch the approach on or off. ``capture``: save the object's
+        present depth as the slot's target.
+        """
+        if 'slot' in body:
+            self.select_pub.publish(String(data=str(body['slot'])))
+        if 'on' in body:
+            on = bool(body['on'])
+            if on and self._task_running():
+                return {'ok': False, 'error': 'BUSY'}
+            self.approach_pub.publish(Bool(data=on))
+        if body.get('capture'):
+            response = self._call(self.capture_client, Trigger.Request())
+            if response is None:
+                return {'ok': False, 'error': 'ALIGN_SERVER_UNAVAILABLE'}
+            self.prereq = (0.0, None)
+            self._note('INFO' if response.success else 'WARN',
+                       f'Reference depth: {response.message}')
+            return {'ok': bool(response.success),
+                    'error': '' if response.success else response.message}
+        return {'ok': True}
+
+    def _tool_command(self, executable):
+        if executable == '@record':
+            return [str(self.get_parameter('record_script').value)]
+        return [str(Path(get_package_prefix('mlkdrg_control')) / 'lib'
+                    / 'mlkdrg_control' / executable)]
+
+    def tools_state(self):
+        """Return the tools the page can run and the running one's output."""
+        script = str(self.get_parameter('record_script').value)
+        state = self.tools.state()
+        state['tools'] = [
+            {'id': key, 'name': tool['name'], 'what': tool['what'],
+             'needs': tool['needs'],
+             'params': {name: list(limits)
+                        for name, limits in tool['params'].items()},
+             'texts': list(tool.get('texts', {})),
+             'available': key != 'record' or os.path.isfile(script)}
+            for key, tool in console_tools.TOOLS.items()
+        ]
+        return state
+
+    def tool(self, body):
+        """Start a tool, or stop the running one. Returns a reply dict."""
+        if body.get('stop'):
+            threading.Thread(target=self.tools.stop, daemon=True).start()
+            return {'ok': True}
+        key = str(body.get('id', ''))
+        if self._task_running():
+            return {'ok': False, 'error': 'BUSY'}
+        if (key == 'record' and not os.path.isfile(
+                str(self.get_parameter('record_script').value))):
+            return {'ok': False, 'error': 'NO_RECORD_SCRIPT'}
+        try:
+            error = self.tools.start(
+                key, body.get('params'), body.get('texts'))
+        except ValueError as problem:
+            return {'ok': False, 'error': f'BAD_TOOL_VALUE: {problem}'}
+        if not error:
+            self._note('INFO', f'Tool started: {key}')
+        return {'ok': not error, 'error': error}
+
+    def config_state(self):
+        """Return the robot service's settings and whether it runs."""
+        path = str(self.get_parameter('robot_env_file').value)
+        return {
+            'file': path,
+            'exists': os.path.isfile(path),
+            'settings': robot_env.read(path),
+            'choices': {key: list(values)
+                        for key, values in robot_env.CHOICES.items()},
+        }
+
+    def config(self, body):
+        """
+        Save the robot service's settings; with ``restart``, restart it.
+
+        The restart is ``systemctl restart`` through ``sudo -n``: it works
+        only where that is allowed without a password, and ends this
+        console too when the service is what started it.
+        """
+        path = str(self.get_parameter('robot_env_file').value)
+        if 'settings' in body:
+            if not isinstance(body['settings'], dict):
+                return {'ok': False, 'error': 'BAD_REQUEST'}
+            try:
+                robot_env.write(body['settings'], path)
+            except ValueError as problem:
+                return {'ok': False, 'error': f'BAD_SETTING: {problem}'}
+            except OSError as problem:
+                return {'ok': False, 'error': f'ROBOT_ENV_FILE: {problem}'}
+            self._note('INFO', f'Launch settings saved in {path}')
+        if body.get('restart'):
+            if self._task_running():
+                return {'ok': False, 'error': 'BUSY'}
+            service = str(self.get_parameter('service_name').value)
+            try:
+                done = subprocess.run(
+                    ['sudo', '-n', 'systemctl', 'restart', '--no-block',
+                     service],
+                    capture_output=True, text=True, timeout=10,
+                )
+            except (OSError, subprocess.TimeoutExpired) as problem:
+                return {'ok': False, 'error': f'RESTART_FAILED: {problem}'}
+            if done.returncode != 0:
+                return {'ok': False, 'error': 'RESTART_FAILED: ' + (
+                    done.stderr.strip() or f'exit code {done.returncode}')}
+            self._note('WARN', f'Restarting {service} from the console')
+        return {'ok': True}
+
+    def policy_state(self):
+        """Return the state of the arm's policy link (ARM_INFERENCE.md)."""
+        now = time.monotonic()
+        arrivals = self.arrivals['/so101/policy_trajectory']
+        age = arrivals.age(now)
+        return {
+            'bridge': 'so101_bridge' in self.nodes,
+            'joints': self._topic('/so101/joint_states', now)[1],
+            'head': self.count_publishers(
+                '/so101/head/image/compressed') > 0,
+            'wrist': self.count_publishers(
+                '/so101/wrist/image/compressed') > 0,
+            'server': self.count_publishers('/so101/policy_trajectory') > 0,
+            'chunk_age_s': None if age is None else round(age, 1),
+            'chunk_rate_hz': round(arrivals.rate(now), 1),
+        }
+
+    def safety_state(self):
+        """Return what the page shows about the safety stop."""
+        return {
+            # False: nothing would act on /stop and /estop.
+            'available': 'safety_stop' in self.nodes,
+            'stop_active': self.stop_active,
+            'estop': self.estop,
+        }
+
+    def robot_observations(self):
+        """Return /robot/state for the page, or None if it is silent."""
+        message = self.robot_state
+        status, _ = self._topic('/robot/state', time.monotonic())
+        if message is None or status != 'ok':
+            return None
+
+        def seen(name):
+            return (bool(getattr(message, name))
+                    if getattr(message, name + '_valid') else None)
+
+        return {
+            'tray': message.tray_state,
+            'base_stopped': seen('base_stopped'),
+            'arms_stowed': seen('arms_stowed'),
+            'safety_ok': seen('safety_ok'),
+        }
+
+    def stop(self, _body):
+        """Soft stop: everything stops and can be used again after."""
+        self.stop_pub.publish(Empty())
+        self._stop_own_motion()
+        self._note('WARN', 'Stop pressed on the console')
+        return {'ok': True, 'handled_by_safety_stop':
+                'safety_stop' in self.nodes}
+
+    def emergency_stop(self, body):
+        """Latch the emergency stop (on) or release it (off)."""
+        on = bool(body.get('on', True))
+        self.estop_pub.publish(Bool(data=on))
+        if on:
+            self._stop_own_motion()
+        self._note('WARN', 'EMERGENCY STOP pressed on the console' if on
+                   else 'Emergency stop released on the console')
+        return {'ok': True, 'handled_by_safety_stop':
+                'safety_stop' in self.nodes}
+
+    def _stop_own_motion(self):
+        """
+        Stop what this node itself is moving, and the task.
+
+        ``safety_stop`` cancels the task and holds the base. Without it
+        (a launch that does not start it) the task is cancelled from here
+        so that the buttons still stop the robot.
+        """
+        self.stop_driving()
+        self.go({'stop': True})
+        self.arm_run({'stop': True})
+        self.approach_pub.publish(Bool(data=False))
+        threading.Thread(target=self.tools.stop, daemon=True).start()
+        if ('safety_stop' not in self.nodes and self._task_running()
+                and self.control_client.service_is_ready()):
+            self.control_client.call_async(
+                TaskControl.Request(operation='CANCEL')
+            )
+
     def snapshot(self, after=0):
         """Return everything the page shows, as JSON-ready data."""
         checks = self.checks()
@@ -1122,6 +1672,18 @@ class DebugConsole(Node):
                 ) or '',
             },
             'map': self.map_state(),
+            'safety': self.safety_state(),
+            'robot': self.robot_observations(),
+            'simulated_navigation': bool(
+                self.remote.get(('move_to_server', 'simulate_navigation'))
+            ),
+            'prereq': self.prerequisites(),
+            'arm': self.arm_state(),
+            'align': self.align_state(),
+            'cameras': self.camera_sources(),
+            'tools': self.tools_state(),
+            'config': self.config_state(),
+            'policy': self.policy_state(),
             'events': events,
         }
 
@@ -1273,6 +1835,13 @@ def make_handler(console):
         '/api/waypoint': console.waypoint,
         '/api/go': console.go,
         '/api/mapset': console.map_set,
+        '/api/stop': console.stop,
+        '/api/estop': console.emergency_stop,
+        '/api/arm/teach': console.arm_teach,
+        '/api/arm/run': console.arm_run,
+        '/api/align': console.align,
+        '/api/tool': console.tool,
+        '/api/config': console.config,
     }
 
     class Handler(BaseHTTPRequestHandler):
@@ -1294,14 +1863,19 @@ def make_handler(console):
 
         def do_GET(self):  # noqa: N802
             path, _, query = self.path.partition('?')
-            if path == '/':
+            modern = bool(console.get_parameter('app').value)
+            if path == '/' and modern:
+                self._send(200, console_app.page().encode('utf-8'),
+                           'text/html; charset=utf-8')
+            elif path in ('/', '/classic'):
                 page = PAGE.read_text(encoding='utf-8')
                 if bool(console.get_parameter('skin').value):
                     page = console_skin.apply(page)
                 self._send(200, page.encode('utf-8'),
                            'text/html; charset=utf-8')
-            elif path.startswith('/skin/'):
-                found = console_skin.asset(path)
+            elif path.startswith(('/skin/', '/app/')):
+                found = (console_skin.asset(path)
+                         or console_app.asset(path))
                 if found is None:
                     self._json({'error': 'not found'}, 404)
                 else:
@@ -1314,6 +1888,12 @@ def make_handler(console):
                     self._json({'error': 'NO_MAP'}, 404)
                 else:
                     self._send(200, picture, 'image/png')
+            elif path == '/api/camera.jpg':
+                picture = console.camera_jpeg(query.partition('&')[0])
+                if picture is None:
+                    self._json({'error': 'NO_PICTURE'}, 404)
+                else:
+                    self._send(200, picture, 'image/jpeg')
             elif path == '/api/state':
                 after = 0
                 if query.startswith('after='):
@@ -1384,6 +1964,7 @@ def main(args=None):
         if rclpy.ok():
             console.stop_driving()
         console.stop_children()
+        console.tools.stop()
         console.destroy_node()
         if rclpy.ok():
             rclpy.shutdown()

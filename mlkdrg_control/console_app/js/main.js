@@ -1,0 +1,149 @@
+// The frame of the page: polls the backend, shows the top bar, switches
+// between the workspaces and owns the two stop buttons.
+import {$, S, T, active, choice, explain, language, notice, post, redrawAll, setLanguage, stateTone, stateWords, store} from './core.js';
+import * as run from './run.js';
+import * as tasks from './tasks.js';
+import * as map from './map.js';
+import * as manual from './manual.js';
+import * as policy from './policy.js';
+import * as system from './system.js';
+import * as camera from './camera.js';
+import * as tools from './tools.js';
+import {ICONS} from './icons.js';
+
+const VIEWS = {run, tasks, map, manual, policy, system};
+const TAB_NAMES = {
+  run: ['Run', '运行'], tasks: ['Tasks', '任务调试'], map: ['Map', '地图'], manual: ['Manual', '手动与示教'], policy: ['Policy', '策略与数据'], system: ['System', '系统'],
+};
+// What each workspace is for, under its title.
+const TAB_SUBS = {
+  run: ['One task, from the wake word to home', '一次任务，从唤醒词到回原点'], tasks: ['Choose the task, set breakpoints, start part-way', '指定任务、设暂停点、从中间开始'],
+  map: ['Map sets, places, driving there', '地图集、路点、开过去'], manual: ['Drive by hand, line up with an object, teach the arm', '手动开底盘、对准物体、示教机械臂'],
+  policy: ['The arm\'s learned policy and its training data', '机械臂的学习策略和训练数据'], system: ['What is running, launch settings, calibration, log', '运行状态、启动配置、校准、日志'],
+};
+let current = '', lastEvent = 0, adopted = false;
+
+function show(name) {
+  if (!VIEWS[name]) name = 'run';
+  if (name === current) return;
+  if (current && VIEWS[current].leave) VIEWS[current].leave();
+  current = name;
+  for (const key of Object.keys(VIEWS)) $('view-' + key).hidden = key !== name;
+  for (const a of $('tabs').children) a.setAttribute('aria-current', a.dataset.view === name ? 'page' : 'false');
+  if (VIEWS[name].enter) VIEWS[name].enter();
+  titles();
+  render();
+}
+
+function titles() {
+  if (!current) return;
+  $('view-title').textContent = T(...TAB_NAMES[current]);
+  $('view-sub').textContent = T(...TAB_SUBS[current]);
+}
+
+function words() {
+  document.documentElement.lang = language() === 'zh' ? 'zh-CN' : 'en';
+  for (const b of $('lang').children) b.classList.toggle('on', b.dataset.lang === language());
+  for (const a of $('tabs').children) a.innerHTML = ICONS[a.dataset.view] + `<span>${T(...TAB_NAMES[a.dataset.view])}</span>`;
+  titles(); tools.reset();
+  $('stop').textContent = T('Stop', '停止');
+  $('stop').title = T('Stop everything now. The robot can be used again straight after.', '立刻全部停下。之后可以马上继续使用。');
+  $('estop').textContent = T('E-stop', '急停');
+  $('estop').title = T('Emergency stop: stays stopped until released here, and the arm driver must be restarted.', '急停：一直保持停止，直到在这里解除；机械臂驱动需要重启。');
+  $('estop-release').textContent = T('Release', '解除急停');
+  for (const view of Object.values(VIEWS)) view.build();
+  redrawAll();
+}
+
+function header() {
+  const snap = store.snap, link = $('chip-link');
+  if (!store.connected || !snap) {
+    link.firstElementChild.className = 'dot error';
+    link.lastElementChild.textContent = T('Console backend not answering', '控制台后端没有应答');
+    return;
+  }
+  const all = snap.checks.hardware.concat(snap.checks.software);
+  const count = status => all.filter(c => c.status === status).length;
+  link.firstElementChild.className = 'dot ' + (count('error') ? 'error' : count('warn') ? 'warn' : 'ok');
+  link.lastElementChild.textContent = T(`Modules ${count('ok')}/${all.length} ready`, `模块 ${count('ok')}/${all.length} 就绪`)
+    + (count('error') ? T(` · ${count('error')} failed`, ` · ${count('error')} 项故障`) : '');
+  const motors = $('chip-motors'), base = all.find(c => c.id === 'base');
+  if (!base || base.status !== 'ok') { motors.textContent = S('Base not running'); motors.className = 'chip'; }
+  else if (snap.hardware_enabled) { motors.textContent = T('Motors live', '电机已上电'); motors.className = 'chip armed'; }
+  else { motors.textContent = T('Dry run: motors off', '演练：电机不动'); motors.className = 'chip'; }
+  const state = snap.task.state, pill = $('chip-state');
+  pill.firstElementChild.className = 'dot ' + ({error: 'error', warn: 'warn', ok: 'ok', busy: 'ok', idle: 'ok'}[stateTone(state)] || '');
+  pill.lastElementChild.textContent = stateWords(state).short;
+  // The emergency stop is shown for as long as it is latched.
+  const safety = snap.safety || {};
+  $('estop-banner').hidden = !safety.estop;
+  $('estop-banner').firstElementChild.textContent = T(
+    'EMERGENCY STOP is on. Nothing will move until it is released. The arm driver must be restarted afterwards.',
+    '急停已锁定。解除之前什么都不会动；解除后机械臂驱动需要重启。');
+  $('estop').disabled = !!safety.estop;
+  document.body.classList.toggle('stopped', !!safety.stop_active);
+  document.body.dataset.tone = stateTone(state);
+}
+
+function render() {
+  if (!store.flows || !store.snap) return;
+  header();
+  if (current) VIEWS[current].update();
+  camera.update();
+}
+
+async function poll() {
+  try {
+    if (!store.flows) store.flows = await (await fetch('/api/flows')).json();
+    const next = await (await fetch('/api/state?after=' + lastEvent)).json();
+    const first = store.snap === null;
+    store.snap = next; store.connected = true;
+    for (const e of next.events) lastEvent = Math.max(lastEvent, e.id);
+    if (!active()) store.sawInteraction = false;
+    else if (!next.task.task_type || next.task.step === 'listen') store.sawInteraction = true;
+    // On first contact with a running task, show its breakpoints and how
+    // its command is understood, not the ones saved in the browser.
+    if (!adopted && next.task.state) {
+      adopted = true;
+      if (active()) {
+        const p = next.debug.pause_after;
+        choice.all = p.includes('all'); if (!choice.all) choice.bp = p;
+        choice.startAt = next.debug.start_at;
+        const u = next.understand;
+        if (u.mode) { choice.understand = u.mode === 'llm' ? 'llm' : 'manual'; if (u.task) { choice.task = u.task; choice.object = u.object; } }
+        tasks.syncInputs();
+      }
+    }
+    system.addEvents(next.events, first);
+    render();
+  } catch (e) {
+    store.connected = false; header();
+  }
+  setTimeout(poll, 500);
+}
+
+$('lang').addEventListener('click', e => { const b = e.target.closest('[data-lang]'); if (b) { setLanguage(b.dataset.lang); words(); render(); } });
+window.addEventListener('hashchange', () => show(location.hash.slice(1)));
+
+// ---- the two stop buttons: no confirmation, they act at once ----
+$('stop').addEventListener('click', async () => {
+  manual.release();
+  const reply = await post('/api/stop');
+  if (reply.ok) notice(reply.handled_by_safety_stop ? T('Stopped.', '已停止。')
+    : T('Stop sent, but the safety stop node is not running: only the task and the drives started from this page were stopped.', '已发送停止，但安全停止节点没有运行：只停下了任务和从本页发起的行驶。'), !reply.handled_by_safety_stop);
+  else explain(reply);
+});
+$('estop').addEventListener('click', async () => {
+  manual.release();
+  const reply = await post('/api/estop', {on: true});
+  if (reply.ok && !reply.handled_by_safety_stop) notice(T('Emergency stop sent, but the safety stop node is not running: cut the power if the robot is still moving.', '已发送急停，但安全停止节点没有运行：如果机器人还在动，请直接断电。'), true);
+  else explain(reply);
+});
+$('estop-release').addEventListener('click', async () => {
+  if (!confirm(T('Release the emergency stop?\nMake sure the robot and the area around it are safe.', '解除急停？\n请确认机器人和周围环境是安全的。'))) return;
+  explain(await post('/api/estop', {on: false}));
+});
+
+words();
+show(location.hash.slice(1) || 'run');
+poll();

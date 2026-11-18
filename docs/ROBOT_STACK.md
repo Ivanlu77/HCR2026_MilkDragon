@@ -37,6 +37,9 @@ the task flow.
 | `/estop` | `std_msgs/Bool` | `true`: the same, held until `false` arrives, and the arm bridge latches (restart it to move the arm again). |
 | `/safety/stop_active` | `std_msgs/Bool` | True while the base is held. |
 
+The console's **Stop** and **E-stop** buttons publish these two topics; the
+E-stop is released from the page too. From a terminal:
+
 ```bash
 ros2 topic pub --once /stop std_msgs/msg/Empty "{}"
 ros2 topic pub --once /estop std_msgs/msg/Bool "{data: true}"
@@ -63,6 +66,9 @@ ros2 run mlkdrg_control arm_teach stow              # this pose is "stowed"
 ros2 run mlkdrg_control arm_teach add PICK_TO_TRAY  # once per pose, in order
 ros2 run mlkdrg_control arm_teach show
 ```
+
+The console's **Manual** workspace does the same from the browser (record
+the stow pose, record, undo and clear an operation's poses, try it).
 
 Poses are kept in `~/.ros/mlkdrg_arm_motions.yaml`. With `arm:=real` the
 base does not move until a stow pose is taught and the arm is in it.

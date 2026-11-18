@@ -316,3 +316,127 @@ def test_drive_goes_through_twist_mux_when_it_runs():
     console._drive_tick()
     assert console.drive_mux.sent and not console.drive_direct.sent
     assert not console.drive({'x': 'fast'})['ok']
+
+
+def stop_console(state='NAVIGATING', safety_stop=True):
+    sent = []
+    console = SimpleNamespace(
+        nodes={'safety_stop'} if safety_stop else set(),
+        stop_pub=SimpleNamespace(publish=lambda m: sent.append(('stop', m))),
+        estop_pub=SimpleNamespace(
+            publish=lambda m: sent.append(('estop', m.data))),
+        control_client=SimpleNamespace(
+            service_is_ready=lambda: True,
+            call_async=lambda r: sent.append(('control', r.operation))),
+        stop_driving=lambda: sent.append(('stop_driving',)),
+        go=lambda body: sent.append(('go', body)),
+        arm_run=lambda body: sent.append(('arm_run', body)),
+        approach_pub=SimpleNamespace(
+            publish=lambda m: sent.append(('approach', m.data))),
+        tools=SimpleNamespace(stop=lambda: sent.append(('tools',))),
+        _task_running=lambda: state not in ('', 'IDLE'),
+        _note=lambda *_: None,
+        sent=sent,
+    )
+    console._stop_own_motion = (
+        lambda: DebugConsole._stop_own_motion(console))
+    return console
+
+
+def test_stop_goes_to_the_safety_stop_and_ends_the_page_s_own_drives():
+    console = stop_console()
+    reply = DebugConsole.stop(console, {})
+    assert reply == {'ok': True, 'handled_by_safety_stop': True}
+    time.sleep(0.05)     # the tool is stopped from its own thread
+    kinds = [entry[0] for entry in console.sent]
+    assert kinds == ['stop', 'stop_driving', 'go', 'arm_run', 'approach',
+                     'tools']
+    assert ('go', {'stop': True}) in console.sent
+    assert ('arm_run', {'stop': True}) in console.sent
+    # The fine positioning is switched off, never on.
+    assert ('approach', False) in console.sent
+    # safety_stop cancels the task itself: it is not cancelled twice.
+    assert 'control' not in kinds
+
+
+def test_stop_cancels_the_task_itself_when_no_safety_stop_runs():
+    console = stop_console(safety_stop=False)
+    reply = DebugConsole.stop(console, {})
+    assert reply == {'ok': True, 'handled_by_safety_stop': False}
+    assert ('control', 'CANCEL') in console.sent
+    idle = stop_console(state='IDLE', safety_stop=False)
+    DebugConsole.stop(idle, {})
+    assert ('control', 'CANCEL') not in idle.sent
+
+
+def test_emergency_stop_latches_and_releases():
+    console = stop_console()
+    DebugConsole.emergency_stop(console, {})
+    assert console.sent[0] == ('estop', True)
+    assert ('stop_driving',) in console.sent
+    released = stop_console()
+    DebugConsole.emergency_stop(released, {'on': False})
+    # Releasing sends nothing else: it must not look like a stop.
+    assert released.sent == [('estop', False)]
+
+
+def test_robot_observations_count_only_what_is_valid_and_fresh():
+    message = SimpleNamespace(
+        tray_state='LOADED',
+        base_stopped=True, base_stopped_valid=True,
+        arms_stowed=False, arms_stowed_valid=True,
+        safety_ok=True, safety_ok_valid=False,
+    )
+    console = SimpleNamespace(
+        robot_state=message, _topic=lambda topic, now: ('ok', '10 Hz'))
+    assert DebugConsole.robot_observations(console) == {
+        'tray': 'LOADED', 'base_stopped': True, 'arms_stowed': False,
+        'safety_ok': None,
+    }
+    console._topic = lambda topic, now: ('error', 'no data for 3 s')
+    assert DebugConsole.robot_observations(console) is None
+    console.robot_state = None
+    assert DebugConsole.robot_observations(console) is None
+
+
+def teach_console(tmp_path, joints=(1.0, 2.0, 3.0, 4.0, 5.0, 60.0)):
+    path = tmp_path / 'motions.yaml'
+    console = SimpleNamespace(
+        get_parameter=lambda name: SimpleNamespace(value=str(path)),
+        arm_state=lambda: {'joints': None if joints is None
+                           else list(joints)},
+        prereq=(1.0, 'old'), _note=lambda *_: None, path=path,
+    )
+    return console
+
+
+def test_teaching_saves_the_measured_pose_like_arm_teach(tmp_path):
+    from mlkdrg_control import arm_motions
+    console = teach_console(tmp_path)
+    assert DebugConsole.arm_teach(console, {'what': 'stow'})['ok']
+    for _ in range(2):
+        assert DebugConsole.arm_teach(
+            console, {'what': 'add', 'operation': 'PICK_TO_TRAY'})['ok']
+    assert DebugConsole.arm_teach(
+        console, {'what': 'undo', 'operation': 'PICK_TO_TRAY'})['ok']
+    motions = arm_motions.load(console.path)
+    assert motions['stow'] == [1.0, 2.0, 3.0, 4.0, 5.0, 60.0]
+    assert len(motions['operations']['PICK_TO_TRAY']) == 1
+    # What the page shows is read again after a change.
+    assert console.prereq == (0.0, None)
+    assert DebugConsole.arm_teach(
+        console, {'what': 'clear', 'operation': 'PICK_TO_TRAY'})['ok']
+    assert arm_motions.load(console.path)['operations']['PICK_TO_TRAY'] == []
+
+
+def test_teaching_refuses_what_it_cannot_save(tmp_path):
+    silent = teach_console(tmp_path, joints=None)
+    assert DebugConsole.arm_teach(silent, {'what': 'stow'}) == {
+        'ok': False, 'error': 'NO_JOINT_STATES'}
+    assert not silent.path.exists()
+    console = teach_console(tmp_path)
+    assert DebugConsole.arm_teach(
+        console, {'what': 'add', 'operation': 'DANCE'})['error'] == (
+        'UNKNOWN_OPERATION')
+    assert DebugConsole.arm_teach(
+        console, {'what': 'forget'})['error'] == 'UNKNOWN_TEACH_COMMAND'

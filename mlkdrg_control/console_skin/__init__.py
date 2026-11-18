@@ -4,7 +4,8 @@ the page is served.
 
 The page itself is not changed. :func:`apply` swaps its ``<style>`` block
 for ``skin.css``, shortens the heading, adds a language switch (English /
-中文, ``i18n.js``) and a panel with a line drawing of the robot
+中文, ``i18n.js`` with the table in ``words.js``) and a panel with a
+line drawing of the robot
 (``robot.js``, which draws ``model.bin`` with three.js). Everything the
 skinned page loads comes from this folder through :func:`asset`, so it
 needs no internet:
@@ -53,7 +54,7 @@ def apply(html):
     css = (FOLDER / 'skin.css').read_text(encoding='utf-8')
     scripts = ''.join(
         f'<script>\n{(FOLDER / name).read_text(encoding="utf-8")}</script>\n'
-        for name in ('i18n.js', 'robot.js')
+        for name in ('words.js', 'i18n.js', 'robot.js')
     )
     html = re.sub(
         r'<style>.*?</style>', lambda _: f'<style>\n{css}</style>', html,
