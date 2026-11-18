@@ -94,6 +94,7 @@ from mlkdrg_control import (
 from mlkdrg_control.nav_goal import RTABMAP_INFO
 from mlkdrg_control.task_fsm import INTERACTION_STEPS, TASK_FLOWS
 from nav2_msgs.action import NavigateToPose
+from nav2_msgs.msg import SpeedLimit
 from nav_msgs.msg import OccupancyGrid, Odometry
 from rcl_interfaces.msg import Log
 from rcl_interfaces.srv import GetParameters, SetParameters
@@ -107,13 +108,14 @@ from rclpy.qos import (
     QoSProfile,
     ReliabilityPolicy,
 )
+from rtabmap_msgs.msg import Info as RtabmapInfo
 from rtabmap_msgs.srv import LoadDatabase
 from sensor_msgs.msg import CameraInfo, CompressedImage, Image, Imu, JointState
 from std_msgs.msg import Bool, Empty, String
 from std_srvs.srv import Trigger
 from tf2_ros import Buffer, TransformException, TransformListener
 from trajectory_msgs.msg import JointTrajectory
-from xlerobot_interfaces.action import ArmTask, MoveTo
+from xlerobot_interfaces.action import ApproachObject, ArmTask, MoveTo
 from xlerobot_interfaces.msg import RobotState, TaskStatus
 from xlerobot_interfaces.srv import SubmitTask, TaskControl
 
@@ -124,6 +126,10 @@ except ImportError:
 
 PAGE = Path(__file__).with_suffix('.html')
 CAMERA_KEEP_S = 3.0             # a camera nobody asks for is unsubscribed
+# Training photos taken from the page: <root>/<object>/<time>.jpg.
+PHOTO_ROOT = '~/HCR_ws/photos'
+PHOTO_MAX_AGE_S = 1.0           # a newer camera picture than this, or none
+PHOTO_COUNT_S = 2.0             # how often the folders are counted again
 PREREQ_KEEP_S = 3.0             # how long the files read for it are trusted
 DETECTION_STALE_S = 1.5
 MAX_TURN_DEG = 360.0
@@ -152,6 +158,13 @@ DRIVE_HOLD_S = 0.4              # a command not repeated for this long ends
 DRIVE_RATE_HZ = 20.0
 DRIVE_TOPIC = '/cmd_vel'                # straight to omni_drive
 DRIVE_MUX_TOPIC = '/cmd_vel_teleop'     # twist_mux's keyboard input
+
+# Navigation speed chosen on the page, as a percentage of the controller's
+# top speed (config/nav2.yaml). Nav2's controller_server listens for it;
+# it is republished every second so that a restarted controller gets it.
+SPEED_LIMIT_TOPIC = '/speed_limit'
+NAV_SPEED_MIN_PERCENT = 10.0
+NAV_SPEED_MAX_PERCENT = 100.0
 
 # Modules the page can start and stop: id -> name on the page, the node
 # name that shows it is running, its executable in this package, and the
@@ -253,6 +266,23 @@ def drive_velocity(body):
     angular = number('angular', 0.8, 0.0, DRIVE_MAX_ANGULAR)
     scale = linear / max(1.0, math.hypot(x, y))
     return (x * scale, y * scale, turn * angular)
+
+
+def nav_speed_percent(body):
+    """
+    Return the navigation speed a request from the page asks for.
+
+    ``percent`` of the controller's top speed, kept between
+    NAV_SPEED_MIN_PERCENT and NAV_SPEED_MAX_PERCENT. Raises ValueError for
+    anything that is not a finite number.
+    """
+    value = body.get('percent')
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError('percent')
+    if not math.isfinite(value):
+        raise ValueError('percent')
+    return min(max(float(value), NAV_SPEED_MIN_PERCENT),
+               NAV_SPEED_MAX_PERCENT)
 
 
 def flows():
@@ -392,6 +422,14 @@ class DebugConsole(Node):
                 self._on_grid('costmap', topic, message),
                 latched,
             )
+        # Localized: RTAB-Map has matched the camera against the saved map
+        # at least once since it (or this map set) started, the same test
+        # the MoveTo server waits on before driving.
+        self.localized_at = None    # monotonic time of the last match
+        self.create_subscription(
+            RtabmapInfo, RTABMAP_INFO, self._on_rtabmap_info,
+            qos_profile_sensor_data,
+        )
         self._watch('/wheel/odom', Odometry)
         self._watch('/mouse/odom', Odometry)
         self._watch('/phone/imu', Imu)
@@ -435,7 +473,9 @@ class DebugConsole(Node):
         self.approach_on = False    # the last /object_approach/enable
         self.prereq = (0.0, None)   # (when read, what was read)
         self.camera = {'source': '', 'wanted': '', 'until': 0.0,
-                       'subscription': None, 'message': None, 'jpeg': None}
+                       'subscription': None, 'message': None, 'jpeg': None,
+                       'at': 0.0}
+        self.photo_counts = (0.0, {})   # (when counted, {object: photos})
         self.tools = console_tools.ToolRunner(self._tool_command)
         if DetectedObjectArray is not None:
             self.create_subscription(
@@ -453,6 +493,8 @@ class DebugConsole(Node):
         self.create_timer(0.5, self._camera_tick)
 
         self.move_to = ActionClient(self, MoveTo, '/navigation/move_to')
+        self.approach = ActionClient(
+            self, ApproachObject, '/object_approach/align')
         self.arm = ActionClient(self, ArmTask, '/manipulation/execute')
         self.nav2 = ActionClient(self, NavigateToPose, 'navigate_to_pose')
         self.submit_client = self.create_client(SubmitTask, '/task/submit')
@@ -476,7 +518,7 @@ class DebugConsole(Node):
                 GetParameters, f'/{node}/get_parameters'
             )
             for node in ('task_manager', 'omni_drive', 'move_to_server',
-                         'voice_node')
+                         'voice_node', 'controller_server')
         }
         self.wanted = {
             'task_manager': ['debug_pause_after', 'debug_start_at',
@@ -484,7 +526,18 @@ class DebugConsole(Node):
             'voice_node': ['understand', 'manual_task', 'manual_object'],
             'omni_drive': ['enable_hardware'],
             'move_to_server': ['simulate_navigation'],
+            # Regulated Pure Pursuit: forward speed and the in-place turn.
+            'controller_server': ['FollowPath.desired_linear_vel',
+                                  'FollowPath.rotate_to_heading_angular_vel'],
         }
+        self.nav_speed = NAV_SPEED_MAX_PERCENT
+        self.speed_limit_pub = self.create_publisher(
+            SpeedLimit, SPEED_LIMIT_TOPIC, QoSProfile(
+                depth=1, reliability=ReliabilityPolicy.RELIABLE,
+                durability=DurabilityPolicy.TRANSIENT_LOCAL,
+            ),
+        )
+        self.create_timer(1.0, self._publish_speed_limit)
         self.drive_direct = self.create_publisher(Twist, DRIVE_TOPIC, 10)
         self.drive_mux = self.create_publisher(Twist, DRIVE_MUX_TOPIC, 10)
         self.create_timer(1.0 / DRIVE_RATE_HZ, self._drive_tick)
@@ -671,7 +724,7 @@ class DebugConsole(Node):
         add(software, 'camera', 'OAK-D image /oak/rgb',
             *self._topic('/oak/rgb/camera_info', now))
         add(software, 'localization', 'RTAB-Map localization',
-            *running(self.count_publishers(RTABMAP_INFO) > 0))
+            *self.localization_check(now))
 
         simulated = self.remote.get(('move_to_server', 'simulate_navigation'))
         if simulated:
@@ -1002,6 +1055,12 @@ class DebugConsole(Node):
         ``name``: a waypoint. ``turn``: degrees to turn in place,
         counter-clockwise positive. ``x``, ``y``, ``yaw_degrees``: a pose
         in the map frame. ``stop``: end the drive this started.
+
+        A waypoint whose place has an object the detector knows and a
+        saved distance is followed by the fine positioning there
+        (``/object_approach/align``), as a task does: the base strafes
+        and drives to the saved distance without turning, so it keeps the
+        waypoint's heading. ``align: false`` skips it.
         """
         if body.get('stop'):
             with self.lock:
@@ -1015,6 +1074,7 @@ class DebugConsole(Node):
             return {'ok': True}
 
         target = {'target_type': 'WAYPOINT'}
+        align_at = None
         try:
             if 'turn' in body:
                 degrees = float(body['turn'])
@@ -1036,6 +1096,8 @@ class DebugConsole(Node):
                 if name not in map_view.load_waypoints(written):
                     return {'ok': False, 'error': 'WAYPOINT_NOT_SET'}
                 target['waypoint'] = name
+                if body.get('align', True):
+                    align_at = self._align_slot(name)
         except (TypeError, ValueError, KeyError):
             return {'ok': False, 'error': 'BAD_WAYPOINT_VALUE'}
         if self._task_running():
@@ -1049,7 +1111,7 @@ class DebugConsole(Node):
             going = self.going = {
                 'name': name, 'stage': 'SENDING', 'distance_m': None,
                 'done': False, 'error': '', 'handle': None,
-                'stopping': False,
+                'stopping': False, 'align': align_at is not None,
             }
         goal = MoveTo.Goal(
             task_id='debug_console',
@@ -1072,12 +1134,40 @@ class DebugConsole(Node):
                 if feedback.stage == 'MOVING' else None
             )
 
-        def on_result(done):
-            result = done.result().result
-            finish('' if result.success else (
+        def ended(result):
+            return '' if result.success else (
                 'stopped' if going['stopping']
                 else result.error or 'FAILED'
-            ))
+            )
+
+        def on_align_result(done):
+            error = ended(done.result().result)
+            finish(error and f'fine positioning: {error}')
+
+        def on_align_accepted(done):
+            handle = done.result()
+            if not handle.accepted:
+                finish('fine positioning: the server is busy')
+                return
+            going['handle'] = handle
+            if going['stopping']:
+                handle.cancel_goal_async()
+            handle.get_result_async().add_done_callback(on_align_result)
+
+        def on_result(done):
+            error = ended(done.result().result)
+            if error or align_at is None:
+                finish(error)
+                return
+            if not self.approach.server_is_ready():
+                finish('fine positioning: the server is not running')
+                return
+            going['stage'], going['distance_m'] = 'ALIGNING', None
+            self._note('INFO', f'At {name}: fine positioning on the object')
+            self.approach.send_goal_async(ApproachObject.Goal(
+                task_id='debug_console', command_id=goal.command_id,
+                waypoint=align_at,
+            )).add_done_callback(on_align_accepted)
 
         def on_accepted(done):
             handle = done.result()
@@ -1116,6 +1206,7 @@ class DebugConsole(Node):
             with self.lock:
                 previous = self.grids
                 self.grids = {'map': None, 'costmap': None}
+                self.localized_at = None   # a new map: find it again
             response = self._call(
                 self.load_database,
                 LoadDatabase.Request(
@@ -1147,6 +1238,45 @@ class DebugConsole(Node):
                  'next launch'
         ))
         return {'ok': True, 'live': live}
+
+    # ---- navigation speed ----------------------------------------------
+
+    def _publish_speed_limit(self):
+        message = SpeedLimit()
+        message.header.stamp = self.get_clock().now().to_msg()
+        message.percentage = True
+        with self.lock:
+            message.speed_limit = self.nav_speed
+        self.speed_limit_pub.publish(message)
+
+    def set_nav_speed(self, body):
+        """Set the navigation speed, in percent. Returns a reply."""
+        try:
+            percent = nav_speed_percent(body)
+        except ValueError as error:
+            return {'ok': False, 'error': f'BAD_NAV_SPEED: {error}'}
+        with self.lock:
+            self.nav_speed = percent
+        self._publish_speed_limit()
+        self._note('INFO', f'Navigation speed set to {percent:.0f} %')
+        return {'ok': True, 'percent': percent}
+
+    def nav_speed_state(self):
+        """Return the chosen speed and the controller's top speeds."""
+        top = {
+            axis: self.remote.get(('controller_server', f'FollowPath.{name}'))
+            for axis, name in (('linear', 'desired_linear_vel'),
+                               ('angular', 'rotate_to_heading_angular_vel'))
+        }
+        top['lateral'] = 0.0    # the path follower does not strafe
+        with self.lock:
+            percent = self.nav_speed
+        return {
+            'percent': percent,
+            'min_percent': NAV_SPEED_MIN_PERCENT,
+            'listening': self.speed_limit_pub.get_subscription_count() > 0,
+            'top': top,
+        }
 
     # ---- driving from the page ---------------------------------------
 
@@ -1212,7 +1342,8 @@ class DebugConsole(Node):
             topic, kind, _ = console_camera.SOURCES[wanted]
             camera['subscription'] = self.create_subscription(
                 CompressedImage if kind == 'compressed' else Image, topic,
-                lambda message: camera.update(message=message, jpeg=None),
+                lambda message: camera.update(
+                    message=message, jpeg=None, at=time.monotonic()),
                 qos_profile_sensor_data,
             )
 
@@ -1241,6 +1372,37 @@ class DebugConsole(Node):
                 )
         return camera['jpeg']
 
+    def take_photo(self, body):
+        """Save the camera's latest picture for training. Returns a reply."""
+        try:
+            name = console_camera.photo_object(body.get('object'))
+        except ValueError as error:
+            return {'ok': False, 'error': f'BAD_PHOTO_NAME: {error}'}
+        camera = self.camera
+        message = camera['message']
+        if camera['source'] != 'rgb' or message is None:
+            return {'ok': False, 'error': 'NO_CAMERA_PICTURE: show the '
+                    'Camera view (not Detections) and wait for a picture'}
+        if time.monotonic() - camera['at'] > PHOTO_MAX_AGE_S:
+            return {'ok': False, 'error': 'CAMERA_PICTURE_OLD: the camera '
+                    'has not sent a new picture'}
+        path = console_camera.save_photo(
+            PHOTO_ROOT, name, message.width, message.height,
+            message.encoding, message.step, message.data,
+        )
+        if path is None:
+            return {'ok': False, 'error': 'PHOTO_NOT_SAVED'}
+        self.photo_counts = (0.0, {})       # count again at the next poll
+        return {'ok': True, 'path': str(path), 'object': name}
+
+    def photo_state(self):
+        """Return where photos are saved and how many each object has."""
+        when, counts = self.photo_counts
+        if time.monotonic() - when > PHOTO_COUNT_S:
+            counts = console_camera.photo_counts(PHOTO_ROOT)
+            self.photo_counts = (time.monotonic(), counts)
+        return {'root': str(Path(PHOTO_ROOT).expanduser()), 'counts': counts}
+
     def camera_sources(self):
         """Return the cameras the page can show: id, name, publishing."""
         return [
@@ -1268,7 +1430,7 @@ class DebugConsole(Node):
         read_at, value = self.prereq
         now = time.monotonic()
         if value is not None and now - read_at < PREREQ_KEEP_S:
-            return value
+            return self._without_arm_gaps(value)
         arm = console_prereq.arm_state(
             str(self.get_parameter('motions_file').value))
         folders = align_slots.model_folders(
@@ -1288,7 +1450,21 @@ class DebugConsole(Node):
             },
         }
         self.prereq = (now, value)
-        return value
+        return self._without_arm_gaps(value)
+
+    def _without_arm_gaps(self, value):
+        """
+        Drop the arm's gaps while the simulated arm stands in for it.
+
+        ``sim_robot`` runs every operation without taught poses, so an
+        untaught stow pose or motion does not stop a task then.
+        """
+        if 'sim_robot' not in self.nodes:
+            return value
+        gaps = {task: [gap for gap in found
+                       if gap[0] not in ('stow', 'motion')]
+                for task, found in value['gaps'].items()}
+        return {**value, 'gaps': gaps}
 
     def arm_state(self):
         """Return the arm's joints and the operation run from the page."""
@@ -1412,6 +1588,19 @@ class DebugConsole(Node):
         ).add_done_callback(on_accepted)
         self._note('INFO', f'Arm {operation}: started from the console')
         return {'ok': True}
+
+    def _align_slot(self, waypoint):
+        """
+        Return the slot to fine-position at after this waypoint, or None.
+
+        Only a slot the detector can serve and with a saved distance:
+        anything else would just fail there.
+        """
+        for slot in self.prerequisites()['slots']:
+            if (slot['slot'] == waypoint and slot['ready']
+                    and slot['depth_m'] is not None):
+                return waypoint
+        return None
 
     def align_state(self):
         """Return the detector's latest objects and the alignment switch."""
@@ -1672,6 +1861,9 @@ class DebugConsole(Node):
                 ) or '',
             },
             'map': self.map_state(),
+            'nav_speed': self.nav_speed_state(),
+            'localized': self.localized_at is not None,
+            'photos': self.photo_state(),
             'safety': self.safety_state(),
             'robot': self.robot_observations(),
             'simulated_navigation': bool(
@@ -1752,6 +1944,20 @@ class DebugConsole(Node):
             self.remote['voice_node', name] = value
         return ''
 
+    def _on_rtabmap_info(self, message):
+        if message.loop_closure_id or message.proximity_detection_id:
+            self.localized_at = time.monotonic()
+
+    def localization_check(self, now):
+        """Return (status, detail) for the localization row."""
+        if self.count_publishers(RTABMAP_INFO) == 0:
+            return 'off', 'not running'
+        if self.localized_at is None:
+            return 'warn', ('not localized yet: point the camera at a part '
+                            'of the room it has mapped and turn slowly')
+        ago = time.monotonic() - self.localized_at
+        return 'ok', f'localized (last map match {ago:.0f} s ago)'
+
     def start(self, body):
         """
         Set up a run and wait for the wake word. Returns a reply dict.
@@ -1778,6 +1984,13 @@ class DebugConsole(Node):
         if 'voice_node' not in self.nodes:
             # Nothing would hear the wake word or submit the task.
             return {'ok': False, 'error': 'VOICE_NODE_UNAVAILABLE'}
+        # Localize first, then call: otherwise the robot answers the wake
+        # word, turns and listens, and only then waits on the map at the
+        # first drive (and fails with NOT_LOCALIZED after a minute).
+        if (self.localized_at is None and not body.get('force')
+                and not self.remote.get(
+                    ('move_to_server', 'simulate_navigation'))):
+            return {'ok': False, 'error': 'NOT_LOCALIZED_YET'}
         manual = mode == 'manual'
         error = self.set_debug(
             body.get('pause_after', []),
@@ -1834,6 +2047,8 @@ def make_handler(console):
         '/api/drive': console.drive,
         '/api/waypoint': console.waypoint,
         '/api/go': console.go,
+        '/api/nav_speed': console.set_nav_speed,
+        '/api/photo': console.take_photo,
         '/api/mapset': console.map_set,
         '/api/stop': console.stop,
         '/api/estop': console.emergency_stop,

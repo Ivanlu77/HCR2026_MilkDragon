@@ -12,8 +12,9 @@ browser gets at the next reload.
 * ``js/main.js``: polls ``/api/state`` and hands each reply to the
   workspaces; ``js/run.js``, ``tasks.js``, ``map.js``, ``manual.js``,
   ``policy.js`` and ``system.js`` are the workspaces. ``camera.js`` (a
-  camera picture) and ``tools.js`` (a command-line tool run from the
-  page) are used by several of them.
+  camera picture), ``drive.js`` (driving by hand, shown in Map and
+  Manual) and ``tools.js`` (a command-line tool run from the page) are
+  used by several of them.
 
 The fonts and the translations of the backend's own messages come from
 ``console_skin`` (``/skin/``). The page before this one is still served

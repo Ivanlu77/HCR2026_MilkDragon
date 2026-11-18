@@ -1,6 +1,16 @@
-// Map: the occupancy grid, the robot and the places the tasks drive to.
+// Map: the occupancy grid, the robot and the places the tasks drive to,
+// with the hand drive (drive.js) beside it to steer while watching the map.
 // World coordinates are the map frame's: x right, y up, metres.
 import {$, S, T, active, checkIndex, choice, draw, esc, explain, forget, notice, placeLabel, post, save, store, taskName} from './core.js';
+import * as drive from './drive.js';
+
+// What a drive is doing, beyond the distance left.
+const STAGES = {
+  LOCALIZING: ['finding where it is on the map', '正在确认在地图上的位置'],
+  TURNING: ['turning to the place\'s heading', '正在转到点位的朝向'],
+  ALIGNING: ['fine positioning on the object', '正在对准物体微调'],
+};
+const stageText = stage => STAGES[stage] ? T(...STAGES[stage]) : String(stage || '').toLowerCase();
 
 const WP_COLORS = ['#2f6fde', '#c2410c', '#0f8a6a', '#9333ea', '#b45309', '#be185d', '#0e7490', '#4d7c0f'];
 const view = {x: 0, y: 0, scale: 50, fitted: false};
@@ -40,6 +50,15 @@ export function build() {
       </div>
     </div>
     <div class="col">
+      <div id="map-drive"></div>
+      <div class="card">
+        <div class="card-head"><h2>${T('Navigation speed', '导航速度')}</h2><b id="m-speed-val"></b></div>
+        <input type="range" class="speed-range" id="m-speed" min="10" max="100" step="5" aria-label="${T('Navigation speed', '导航速度')}">
+        <div class="btn-row" id="m-speed-presets">
+          <button class="btn small" data-speed="30">30%</button><button class="btn small" data-speed="50">50%</button><button class="btn small" data-speed="75">75%</button><button class="btn small" data-speed="100">100%</button>
+        </div>
+        <p class="fine" id="m-speed-note"></p>
+      </div>
       <div class="card">
         <h2>${T('Robot', '机器人')}</h2>
         <div id="m-pose"></div>
@@ -98,11 +117,29 @@ export function build() {
   $('m-point').addEventListener('click', () => { placing = placing === POINT ? '' : POINT; if (store.snap) update(); });
   $('m-fit').addEventListener('click', () => { fitMap(); drawMap(); });
   $('m-robot').addEventListener('click', () => { const r = store.snap && store.snap.map.robot; if (r) { view.x = r.x; view.y = r.y; drawMap(); } });
+  // Navigation speed: the label follows the slider while it moves; the
+  // speed is sent when it is let go (or a preset is pressed).
+  const slider = $('m-speed');
+  slider.addEventListener('pointerdown', () => { speedHeld = true; });
+  slider.addEventListener('input', () => speedLabel(Number(slider.value)));
+  slider.addEventListener('change', () => { speedHeld = false; setSpeed(Number(slider.value)); });
+  $('m-speed-presets').addEventListener('click', e => { const b = e.target.closest('[data-speed]'); if (b) setSpeed(Number(b.dataset.speed)); });
+}
+let speedHeld = false;
+
+function speedLabel(percent) {
+  const n = store.snap && store.snap.nav_speed, top = n && n.top && n.top.linear;
+  $('m-speed-val').textContent = `${Math.round(percent)}%` + (top ? ` · ${(top * percent / 100).toFixed(2)} m/s` : '');
+}
+async function setSpeed(percent) {
+  const reply = await post('/api/nav_speed', {percent});
+  explain(reply);
+  if (reply.ok && store.snap) { store.snap.nav_speed.percent = reply.percent; update(); }
 }
 window.addEventListener('keydown', e => { if (e.key === 'Escape' && placing) { placing = ''; dragging = null; if (store.snap) update(); } });
 
-export function enter() { if (canvas && store.snap) { if (!view.fitted) fitMap(); drawMap(); } }
-export function leave() { placing = ''; dragging = null; }
+export function enter() { drive.attach('map-drive'); if (canvas && store.snap) { if (!view.fitted) fitMap(); drawMap(); } }
+export function leave() { placing = ''; dragging = null; drive.detach(); }
 
 const pointerAt = e => { const b = canvas.getBoundingClientRect(); return [e.clientX - b.left, e.clientY - b.top]; };
 
@@ -158,6 +195,7 @@ function drawMap() {
 }
 
 export function update() {
+  drive.update();
   const {flows, snap} = store, m = snap.map, g = m.grid;
   if (g && g.version !== mapVersion) { mapVersion = g.version; mapImage.src = '/api/map.png?v=' + g.version; }
   const c = m.costmap;
@@ -181,11 +219,24 @@ export function update() {
   $('m-point').disabled = !g || !(index.move_to && index.move_to.status === 'ok') || moving || active();
   // A drive that is not to a marked place (a point, a turn) has no card.
   const loose = going && !flows.waypoints.some(w => w.id === going.name);
-  draw('m-trip', !loose ? '' : !going.done ? `<div class="callout busy"><b>${esc(T('Driving to ', '正在前往 ') + going.name)}</b><span>${esc(going.distance_m != null ? T(`${going.distance_m.toFixed(2)} m to go`, `还剩 ${going.distance_m.toFixed(2)} 米`) : going.stage.toLowerCase())}</span>
+  draw('m-trip', !loose ? '' : !going.done ? `<div class="callout busy"><b>${esc(T('Driving to ', '正在前往 ') + going.name)}</b><span>${esc(going.distance_m != null ? T(`${going.distance_m.toFixed(2)} m to go`, `还剩 ${going.distance_m.toFixed(2)} 米`) : stageText(going.stage))}</span>
       <button class="btn danger solid" data-halt="1">${T('Stop', '停下')}</button></div>`
     : going.error ? `<div class="callout error"><b>${esc(T('Last trip failed: ', '上次行驶失败：') + going.error)}</b></div>` : '');
   const ready = index.move_to && index.move_to.status === 'ok';
   const busy = active();    // a task is running
+
+  // ---- navigation speed
+  const n = snap.nav_speed;
+  if (n) {
+    const slider = $('m-speed');
+    slider.min = n.min_percent;
+    if (!speedHeld) { slider.value = n.percent; speedLabel(n.percent); }
+    for (const b of $('m-speed-presets').children) b.classList.toggle('on', Number(b.dataset.speed) === Math.round(n.percent));
+    const t = n.top || {};
+    $('m-speed-note').textContent = (n.listening ? '' : T('Navigation is not running: the speed applies when it starts. ', '导航没有运行：启动后按这个速度走。'))
+      + (t.linear ? T(`Top speed at 100%: ${t.linear} m/s forward, ${t.lateral} m/s sideways, ${t.angular} rad/s turning. `, `100% 时最快：前进 ${t.linear} 米/秒，横移 ${t.lateral} 米/秒，转向 ${t.angular} 弧度/秒。`) : '')
+      + T('Applies at once, also to a drive under way. Near obstacles the robot still slows down.', '立刻生效，正在行驶时也生效。靠近障碍物时仍会自动减速。');
+  }
 
   // ---- the robot
   const loc = index.localization;
@@ -206,7 +257,7 @@ export function update() {
   draw('m-places', flows.waypoints.map(wp => {
     const p = m.waypoints[wp.id];
     const mine = going && going.name === wp.id;
-    const trip = !mine ? '' : !going.done ? `<div class="trip">${esc(T('On the way', '正在前往') + (going.distance_m != null ? T(` · ${going.distance_m.toFixed(2)} m to go`, ` · 还剩 ${going.distance_m.toFixed(2)} 米`) : ` · ${going.stage.toLowerCase()}`))}</div>`
+    const trip = !mine ? '' : !going.done ? `<div class="trip">${esc(T('On the way', '正在前往') + (going.distance_m != null ? T(` · ${going.distance_m.toFixed(2)} m to go`, ` · 还剩 ${going.distance_m.toFixed(2)} 米`) : ` · ${stageText(going.stage)}`))}</div>`
       : going.error ? `<div class="trip error">${esc(T('Last trip failed: ', '上次行驶失败：') + going.error)}</div>` : `<div class="trip ok">${T('Arrived', '已到达')}</div>`;
     const why = !p ? T('Mark this place first', '请先标出这个路点') : !ready ? T('The navigation module is not running', '导航模块没有运行') : busy ? T('A task is running', '有任务正在运行') : moving ? T('Already driving somewhere', '已经在前往别处') : T('Drive the robot here', '让机器人开到这里');
     const go = mine && !going.done ? `<button class="btn danger solid" data-halt="1">${T('Stop', '停下')}</button>`

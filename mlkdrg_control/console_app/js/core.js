@@ -46,6 +46,7 @@ export const ERROR_TEXT = {
   ARM_SERVER_UNAVAILABLE: ['The arm server is not running (start with arm:=real or arm:=sim)', '机械臂服务没有运行（启动时加 arm:=real 或 arm:=sim）'],
   ARM_BUSY: ['The arm is already doing an operation', '机械臂正在执行别的动作'], ALIGN_SERVER_UNAVAILABLE: ['Object alignment is not running (object_depth.launch.py)', '物体对准没有运行（object_depth.launch.py）'],
   TOOL_RUNNING: ['Another tool is running: stop it first', '有别的工具在运行，请先停掉'], UNKNOWN_TOOL: ['No such tool', '没有这个工具'], NO_RECORD_SCRIPT: ['No recording script is configured', '没有配置录制脚本'],
+  NOT_LOCALIZED_YET: ['Localize first, then call the robot: it has not matched the map yet. Turn the camera towards a mapped part of the room (Manual), wait for "Localized" at the top, then press Start.', '先定位再叫：机器人还没和地图匹配上。到“手动”页让相机对着建图时看过的地方慢慢转，等顶部显示“已定位”后再点开始。'],
   NOT_WAITING: 'Not waiting for a user confirmation', NOT_FAILED: 'Not in the failed state', NO_ACTIVE_TASK: 'No task is running',
 };
 // Why a task stopped, for the errors of docs/INTERFACE_SPEC.md and

@@ -26,6 +26,13 @@ function paint(id) {
   for (const b of box.querySelectorAll('[data-source]')) b.classList.toggle('on', b.dataset.source === w.source);
 }
 export function update() { for (const id of Object.keys(widgets)) paint(id); }
+// Show this source in a mounted widget (photos need the plain camera).
+export function show(id, source) {
+  const w = widgets[id];
+  if (!w || !w.sources.includes(source) || w.source === source) return;
+  w.source = source; w.shown = false; paint(id);
+}
+export const showing = id => widgets[id] && widgets[id].shown ? widgets[id].source : '';
 
 setInterval(() => {
   for (const [id, w] of Object.entries(widgets)) {

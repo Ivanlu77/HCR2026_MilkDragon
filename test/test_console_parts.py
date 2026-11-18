@@ -141,3 +141,23 @@ def test_raw_pictures_become_jpeg():
     assert console_camera.to_jpeg(30, 8, 'bgr8', 96, data)[:2] == b'\xff\xd8'
     assert console_camera.to_jpeg(32, 8, '32FC1', 128, data) is None
     assert console_camera.to_jpeg(32, 80, 'rgb8', 96, data) is None
+
+
+def test_training_photos_are_saved_full_size_per_object(tmp_path):
+    """A photo lands in its object's folder at full size; names are checked."""
+    cv2 = pytest.importorskip('cv2')
+    data = bytes(range(256)) * 12           # 32 x 32 x 3 bytes
+    first = console_camera.save_photo(tmp_path, 'Dragon_Drawing', 32, 32,
+                                      'rgb8', 96, data, when=1000.5)
+    again = console_camera.save_photo(tmp_path, 'dragon_drawing', 32, 32,
+                                      'rgb8', 96, data, when=1000.5)
+    assert first.parent == again.parent == tmp_path / 'dragon_drawing'
+    assert first != again                   # same moment, both kept
+    assert cv2.imread(str(first)).shape == (32, 32, 3)
+    assert console_camera.photo_counts(tmp_path) == {'dragon_drawing': 2}
+    assert console_camera.photo_counts(tmp_path / 'none') == {}
+    for bad in ('', 'two words', '../up', 'x' * 41, None):
+        with pytest.raises(ValueError):
+            console_camera.photo_object(bad)
+    assert console_camera.save_photo(tmp_path, 'box', 32, 8, '32FC1', 128,
+                                     bytes(1024)) is None
