@@ -211,7 +211,8 @@ def field_view(fld, target, person=None, ray=None):
     and its camera, the person and the ray used to decide. person/ray are field-frame (m)."""
     w, h = PANEL_W, FIELD_H
     img = np.full((h, w, 3), BG, np.uint8)
-    pts = np.array([p for t in fld.tables for p in (t.lo[:2], t.hi[:2])] + [-fld.area / 2, fld.area / 2])
+    (rx0, rx1), (ry0, ry1) = fld.region
+    pts = np.array([p for t in fld.tables for p in (t.lo[:2], t.hi[:2])] + [-fld.area / 2, fld.area / 2, (rx0, ry0), (rx1, ry1)])
     lo, hi = pts.min(0) - 0.08, pts.max(0) + 0.08
     s = min((w - 10) / (hi[0] - lo[0]), (h - 10) / (hi[1] - lo[1]))
     ox, oy = (w - s * (hi[0] - lo[0])) / 2, (h - s * (hi[1] - lo[1])) / 2
@@ -230,8 +231,7 @@ def field_view(fld, target, person=None, ray=None):
         cv2.rectangle(img, p0, p1, color, 2 if active else 1)
         c = px(t.center)
         _text(img, t.id, (c[0] - 4 * len(t.id), c[1] + 4), (230, 230, 230) if active else MUTED, 0.45)
-    r0, r1 = fld.robot_center - fld.robot_size / 2, fld.robot_center + fld.robot_size / 2
-    cv2.rectangle(img, px((r0[0], r1[1])), px((r1[0], r0[1])), (160, 160, 160), 1)
+    cv2.polylines(img, [np.array([px(c) for c in fld.robot_corners], np.int32)], True, (160, 160, 160), 1, cv2.LINE_AA)
     _text(img, "robot", (px(fld.robot_center)[0] - 18, px(fld.robot_center)[1] + 4))
     cam = px(fld.camera_pos)
     look = fld.R[:, 2][:2]
@@ -240,8 +240,9 @@ def field_view(fld, target, person=None, ray=None):
         cv2.arrowedLine(img, cam, px(fld.camera_pos[:2] + 0.15 * look), (220, 220, 220), 1, cv2.LINE_AA, tipLength=0.3)
     cv2.circle(img, cam, 4, (220, 220, 220), -1, cv2.LINE_AA)
 
-    nominal = px(fld.person_pos)
-    cv2.circle(img, nominal, int(0.18 * s), GRID, 1, cv2.LINE_AA)
+    (x0, x1), (y0, y1) = fld.region
+    for a, b in (((x0, y0), (x1, y0)), ((x0, y0), (x0, y1)), ((x1, y0), (x1, y1))):  # where a person can stand
+        cv2.line(img, px(a), px(b), (70, 70, 70), 1, cv2.LINE_AA)
     if person is not None:
         p = px(person)
         cv2.circle(img, p, int(0.09 * s), FACE_COLORS[0], 2, cv2.LINE_AA)

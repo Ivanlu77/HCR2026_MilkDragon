@@ -23,7 +23,7 @@ import numpy as np
 from mediapipe.tasks.python import vision
 
 import views
-from field import DEFAULT_PATH as FIELD_PATH, Field, PersonTracker, RaySelector, TargetTracker
+from field import DEFAULT_PATH as FIELD_PATH, Field, PersonTracker, RaySelector, RobotHeading, TargetTracker
 from eyes import EYES, IRIS_RADIUS, EyeModel, GazeSmoother, IrisFusion, eye_crop_rect, refine_iris
 from head_pose import HeadPoseEstimator, PoseSmoother, facing_angles, locate_in_depth
 
@@ -44,6 +44,7 @@ class Hub:
         self.cond = threading.Condition()
         self.calibrate_requested = False
         self.record_request = None  # (label, seconds)
+        self.facing_request = None  # degrees, from POST /robot
 
     def publish(self, images, pose):
         jpgs = {name: cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 80])[1].tobytes() for name, img in images.items()}
@@ -79,6 +80,18 @@ def make_handler(hub, page):
                 if not label:
                     return self.send_error(400)
                 hub.record_request = (label, seconds)
+                return self.reply(b"{}", "application/json")
+            if self.path == "/robot":
+                # The robot (or the page's reset button) says which way it faces: {"facing_deg": clockwise from
+                # 12 o'clock}. The IMU then measures turns from there.
+                try:
+                    body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
+                    facing = float(body["facing_deg"])
+                except (ValueError, KeyError, TypeError):
+                    return self.send_error(400)
+                if not np.isfinite(facing):
+                    return self.send_error(400)
+                hub.facing_request = facing
                 return self.reply(b"{}", "application/json")
             self.send_error(404)
 
@@ -139,14 +152,14 @@ def build_pipeline(p, fps):
     rgb_out.link(sync.inputs["rgb"])
     manip.out.link(sync.inputs["eyes"])
 
-    # The accelerometer gives gravity, hence how the camera is tilted, so its pitch needn't be measured by hand.
+    # The IMU's fused orientation gives the camera's tilt and how far the robot has turned.
     imu_queue = None
     if str(p.getDefaultDevice().getConnectedIMU()).upper() not in ("", "NONE"):
         imu = p.create(dai.node.IMU)
-        imu.enableIMUSensor(dai.IMUSensor.ACCELEROMETER_RAW, 50)
+        imu.enableIMUSensor(dai.IMUSensor.GAME_ROTATION_VECTOR, 100)
         imu.setBatchReportThreshold(5)
         imu.setMaxBatchReports(20)
-        imu_queue = imu.out.createOutputQueue(maxSize=4, blocking=False)
+        imu_queue = imu.out.createOutputQueue(maxSize=8, blocking=False)
     return (
         sync.out.createOutputQueue(maxSize=2, blocking=False),
         stereo.depth.createOutputQueue(maxSize=1, blocking=False),
@@ -195,24 +208,6 @@ class Exposure:
         ctrl.setAutoExposureRegion(*map(int, r))
         self.queue.send(ctrl)
         self.rect, self.sent_at = list(r), now
-
-
-class Gravity:
-    """Low-passed accelerometer reading, turned into 'up' in the camera frame."""
-
-    def __init__(self, imu_to_camera, alpha=0.05):
-        self.M, self.alpha, self.up = np.asarray(imu_to_camera, float), alpha, None
-
-    def update(self, msg):
-        for pk in msg.packets:
-            a = pk.acceleroMeter
-            v = self.M @ np.array([a.x, a.y, a.z])
-            n = np.linalg.norm(v)
-            if not 7.0 < n < 12.5:  # moving, not just gravity
-                continue
-            v /= n
-            self.up = v if self.up is None else (1 - self.alpha) * self.up + self.alpha * v
-        return self.up
 
 
 def _xy(p):
@@ -430,13 +425,13 @@ def main():
     selector = RaySelector(fld.classifier)
     face_count = 0
     persons = PersonTracker(fld)
-    head_box = head_z = None
+    head_size = None
 
     with dai.Pipeline() as p:
         queue, depth_queue, crop_queue, control_queue, imu_queue = build_pipeline(p, args.fps)
         sensor = next(f for f in p.getDefaultDevice().getConnectedCameraFeatures() if f.socket == dai.CameraBoardSocket.CAM_A)
         exposure = Exposure(control_queue, (sensor.width, sensor.height))
-        gravity = Gravity(fld.imu_to_camera) if imu_queue is not None else None
+        heading = RobotHeading(fld) if imu_queue is not None else None
         calib = p.getDefaultDevice().readCalibration()
         K = np.array(calib.getCameraIntrinsics(dai.CameraBoardSocket.CAM_A, W, H))
         dist = np.zeros(5)
@@ -455,10 +450,18 @@ def main():
             rgb_msg, eye_msg = group["rgb"], group["eyes"]
             bgr = rgb_msg.getCvFrame()
             h, w = bgr.shape[:2]
-            if gravity is not None:
-                imu_msg = imu_queue.tryGet()
-                if imu_msg is not None and gravity.update(imu_msg) is not None:
-                    fld.set_up(gravity.up)
+            if heading is not None:
+                for imu_msg in imu_queue.tryGetAll():
+                    for pk in imu_msg.packets:
+                        rv = pk.rotationVector
+                        heading.update(rv.i, rv.j, rv.k, rv.real)
+            with hub.cond:  # take the request atomically: a POST may arrive at any moment
+                facing_request, hub.facing_request = hub.facing_request, None
+            if facing_request is not None:
+                if heading is not None:
+                    heading.set(facing_request, "set")
+                else:
+                    fld.set_facing(facing_request, "set")
             depth_msg = depth_queue.tryGet()
             if depth_msg is not None:
                 depth = depth_msg.getFrame()
@@ -492,14 +495,15 @@ def main():
                 hub.record_request = None
             gaze = sample = None
             eyes_info = {}
-            # The person is found and followed by their stereo-measured position (PersonTracker): first near the
-            # spot in field.json, then wherever they stand. Others in view, such as whoever runs the test, are
-            # ignored: when the person's own face is lost (turned toward a side table) that counts as lost.
+            # The person is found and followed by their stereo-measured position (PersonTracker): anyone standing
+            # in person.region_cm, preferring whoever is already followed, then whoever is nearest the middle of the
+            # view. Others, such as whoever runs the test off to the side, are ignored: when the person's own face
+            # is lost (turned toward a side table) that counts as lost.
             now = time.monotonic()
             at = lambda pose: fld.point_to_field(pose.position)
             candidates = [i for i, pose in enumerate(raw) if pose is not None and persons.accepts(at(pose), now)
                           and len(faces[i]) > max(e["iris"] for e in EYES.values())]
-            eye_face = min(candidates, key=lambda i: persons.distance(at(raw[i]), now), default=None)
+            eye_face = min(candidates, key=lambda i: persons.rank(at(raw[i]), now), default=None)
             if eye_face is not None:
                 # Far from where the person last was means someone else: drop what was learned from them.
                 if persons.is_new(at(raw[eye_face])):
@@ -514,25 +518,27 @@ def main():
             # Calibration removes a few degrees of bias but isn't required: the tables are tens of degrees apart.
             head_face = eye_face if eye_face is not None else min(
                 (i for i, pose in enumerate(poses) if pose is not None and persons.accepts(at(pose), now)),
-                key=lambda i: persons.distance(at(poses[i]), now), default=None)
+                key=lambda i: persons.rank(at(poses[i]), now), default=None)
             # Where the person stands. With a face: stereo depth at the face. Without one: depth around where the
             # head last was, which still finds a head turned away toward a side table, or finds nobody there.
             present = None
             if head_face is not None:
                 persons.update(now, at(poses[head_face]), "face" if poses[head_face].depth_source == "stereo" else "face-size")
-                x0, y0 = faces[head_face].min(0)
-                x1, y1 = faces[head_face].max(0)
-                head_box, head_z = np.array([x0, y0, x1, y1]), float(poses[head_face].position[2])
-            elif head_box is not None and depth is not None and persons.following(now):
-                c, half = (head_box[:2] + head_box[2:]) / 2, (head_box[2:] - head_box[:2]) * 0.65
-                found, known = locate_in_depth(depth, (*(c - half), *(c + half)), head_z, K)
-                present = True if found is not None else (False if known else None)
-                if present:
-                    persons.update(now, fld.point_to_field(found), "depth")
-                    shift = np.array([*(K @ found)[:2] / found[2]]) - c  # follow the head in the image
-                    head_box, head_z = head_box + np.r_[shift, shift], float(found[2])
+                # The head's size in metres, to size the depth search box at any distance.
+                head_size = (faces[head_face].max(0) - faces[head_face].min(0)) * poses[head_face].position[2] / K[0, 0]
+            elif head_size is not None and depth is not None and persons.following(now):
+                # Search where the person's head is now, projected from the field with the camera's current pose:
+                # the robot may have turned since the face was lost, moving the head across the image.
+                p_cam = fld.R.T @ (persons.pos - fld.camera_pos)
+                if p_cam[2] > 0.2:
+                    c = (K @ p_cam)[:2] / p_cam[2]
+                    half = 0.65 * head_size * K[0, 0] / p_cam[2]
+                    found, known = locate_in_depth(depth, (*(c - half), *(c + half)), float(p_cam[2]), K)
+                    present = True if found is not None else (False if known else None)
+                    if present:
+                        persons.update(now, fld.point_to_field(found), "depth")
             if not persons.following(now):
-                head_box = None
+                head_size = None
             eyes_on = selector.update(raw[eye_face].angles[0] if gaze is not None else 0.0, gaze.eyes if gaze is not None else None)
             person = ray = eye_point = None
             rays = {}
@@ -555,7 +561,8 @@ def main():
                             face_sensor_rect(faces[head_face], rgb_msg.getTransformation(), eye_msg.getTransformation()))
             if sample is not None:
                 sample["target"] = target.get("raw")
-                sample["up_cam"] = None if gravity is None or gravity.up is None else gravity.up.round(4).tolist()
+                sample["up_cam"] = None if fld._up is None else fld._up.round(4).tolist()
+                sample["facing_deg"] = round(fld.facing_deg, 2)
                 sample["calibrated"] = eye_tracker.calibrated
                 sample["eye_offsets"] = {key: {name: model.offsets[name].round(3).tolist() for name in EYES}
                                          for key, model in (("eyes_fullres", eye_tracker.fullres), ("eyes_lowres", eye_tracker.lowres))}
@@ -584,6 +591,8 @@ def main():
                                     -poses[head_face].position[1], poses[head_face].position[2]))), 1)},
                 "person_field_cm": None if person is None else [round(float(v) * 100, 1) for v in person],
                 "person": persons.report(now),
+                "robot": {"facing_deg": round(fld.facing_deg, 1), "home_facing_deg": fld.home_facing, "source": fld.facing_source,
+                          "camera_cm": [round(float(v) * 100, 1) for v in fld.camera_pos]},
                 "jitter_deg": eye_tracker.jitter(),
                 "calibrated": eye_tracker.calibrated,
                 "calibrating": None if eye_tracker.calibration is None else round(len(eye_tracker.calibration) / CALIBRATION_FRAMES, 2),

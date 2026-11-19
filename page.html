@@ -9,7 +9,7 @@
           --x: #ff4d4d; --y: #3cc83c; --z: #2896ff; }
   * { box-sizing: border-box; }
   body { margin: 0; padding: 16px; background: var(--bg); color: var(--text);
-         font: 14px/1.5 system-ui, "Microsoft YaHei", "PingFang SC", sans-serif; }
+         font: 14px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
   header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin: 0 0 12px; }
   h1 { font-size: 18px; margin: 0; font-weight: 600; }
   #status { color: var(--muted); }
@@ -26,7 +26,7 @@
   .info { padding: 10px 12px; }
   table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
   td { padding: 3px 0; vertical-align: top; }
-  td:first-child { color: var(--muted); width: 8em; }
+  td:first-child { color: var(--muted); width: 9.5em; }
   .face + .face { border-top: 1px solid var(--line); margin-top: 8px; padding-top: 8px; }
   .legend { color: var(--muted); padding: 10px 12px; border-top: 1px solid var(--line); }
   .legend b { font-weight: 600; }
@@ -72,7 +72,10 @@
       <h2>Which table is being looked at <span>· field from above, 12 o’clock at the top, white line = the ray used to decide (head direction when there is no eye gaze)</span></h2>
       <div class="info"><span id="target" class="none">—</span> <span class="sub" id="target-detail"></span>
         <p class="sub" id="aim"></p>
-        <p class="sub" id="person-info"></p></div>
+        <p class="sub" id="person-info"></p>
+        <p class="sub" id="robot-info"></p>
+        <p class="sub"><button id="robot-home" type="button">Robot is at its home heading: reset</button>
+          <span class="muted">When the program starts, the robot must face its home heading (camera.facing_deg in field.json). After that, the camera’s IMU measures how far the robot has turned. If the heading is wrong, turn the robot back to its home heading and click this button.</span></p></div>
       <img src="/stream/field" alt="Field from above">
       <p class="sub info" id="target-angles"></p>
     </section>
@@ -94,7 +97,7 @@
       <h2>Record <span>· look steadily at a target to record head and eye data, for measuring accuracy or training a classifier</span></h2>
       <div class="info">
         <form id="rec-form" class="rec">
-          <input id="rec-label" placeholder="Target name, e.g. lens, left sticky note" maxlength="40" required>
+          <input id="rec-label" placeholder="Target name, e.g. lens, left, middle, right" maxlength="40" required>
           <input id="rec-seconds" type="number" min="1" max="60" step="1" value="5" aria-label="Seconds"> s
           <button type="submit" id="rec-btn">Start</button>
         </form>
@@ -142,6 +145,23 @@
   }
 
   const PERSON_SOURCE = { face: "face measured by stereo depth", "face-size": "estimated from average face size, no depth, inaccurate", depth: "face not seen, head found by depth" };
+  const CLOCK = deg => { const h = Math.round(((deg % 360) + 360) % 360 / 30) % 12; return `${h === 0 ? 12 : h} o’clock`; };
+  const FACING_SOURCE = { imu: "measured by IMU", "field.json": "field.json, no IMU", set: "just reset / set by the robot" };
+  let homeFacing = null;
+  function renderRobot(r, p) {
+    const el = document.getElementById("robot-info");
+    if (!r) { el.textContent = ""; return; }
+    homeFacing = r.home_facing_deg;
+    const turned = ((r.facing_deg - r.home_facing_deg + 540) % 360) - 180;
+    let t = `Robot heading ${r.facing_deg.toFixed(0)}° (${CLOCK(r.facing_deg)}, clockwise from 12), `
+      + `${Math.abs(turned) < 1 ? "not turned from home" : `turned ${Math.abs(turned).toFixed(0)}° ${turned > 0 ? "clockwise" : "counter-clockwise"} from home`} (${FACING_SOURCE[r.source] || r.source})`;
+    if (p) {
+      const turn = p.turn_to_face_deg;
+      t += ` · person at bearing ${p.bearing_deg.toFixed(0)}° from the robot (${CLOCK(p.bearing_deg)}), `
+        + (Math.abs(turn) < 3 ? "robot is facing the person" : `turn ${Math.abs(turn).toFixed(0)}° ${turn > 0 ? "clockwise" : "counter-clockwise"} to face them`);
+    }
+    el.textContent = t;
+  }
   function renderPerson(p) {
     const el = document.getElementById("person-info");
     if (!p) { el.textContent = "Person’s position not measured yet"; return; }
@@ -149,12 +169,13 @@
     el.textContent = `Person at (${p.position_cm[0].toFixed(0)}, ${p.position_cm[1].toFixed(0)}) cm, head height ${p.position_cm[2].toFixed(0)} cm`
       + ` · ${p.to_camera_cm.toFixed(0)} cm from the robot’s front (camera), ${p.to_robot_center_cm.toFixed(0)} cm from its centre`
       + ` · to tables: left ${t.left.toFixed(0)}, middle ${t.middle.toFixed(0)}, right ${t.right.toFixed(0)} cm`
-      + ` · ${p.from_spot_cm.toFixed(0)} cm from the spot set in field.json (${PERSON_SOURCE[p.source] || p.source}${p.age_s > 0.3 ? `, ${p.age_s} s ago` : ""})`;
+      + ` (${PERSON_SOURCE[p.source] || p.source}${p.age_s > 0.3 ? `, ${p.age_s} s ago` : ""})`;
   }
 
   function render(data) {
     renderTarget(data.target, data.person_field_cm, data.calibrated, data.camera_tilt);
     renderPerson(data.person);
+    renderRobot(data.robot, data.person);
     document.getElementById("status").textContent = `${data.fps} fps`;
     const note = document.getElementById("calib-note"), btn = document.getElementById("calib");
     if (data.calibrating !== null) {
@@ -200,6 +221,9 @@
   }
 
   document.getElementById("calib").addEventListener("click", () => fetch("/calibrate", { method: "POST" }));
+  document.getElementById("robot-home").addEventListener("click", () => {
+    if (homeFacing !== null) fetch("/robot", { method: "POST", body: JSON.stringify({ facing_deg: homeFacing }) });
+  });
   document.getElementById("rec-form").addEventListener("submit", e => {
     e.preventDefault();
     const label = document.getElementById("rec-label").value.trim();
