@@ -23,6 +23,8 @@ Options:
   --dry         Do not write to the motors
   --voice       Start the voice node (voice:=true speaker:=default)
   --no-voice    Do not start the voice node
+  --viz         Also open the RTAB-Map and RViz windows at start
+                (default: none; open them from the console's switches)
   --lan         Let other computers on the local network open the console
                 (console_host:=0.0.0.0). The page has no password: anyone on
                 the network can then drive the robot.
@@ -60,6 +62,7 @@ WHEEL_PORT=/dev/serial/by-id/usb-1a86_USB_Single_Serial_58CD176774-if00
 WHEEL_IDS='[7,8,9]'
 
 mode=full hw="" voice="" build=auto browser=true dry_run=false lan=false
+viz=false
 extra=()
 for arg in "$@"; do
     case "$arg" in
@@ -69,6 +72,7 @@ for arg in "$@"; do
         --voice) voice=true ;;
         --no-voice) voice=false ;;
         --lan) lan=true ;;
+        --viz) viz=true ;;
         --build) build=force ;;
         --no-build) build=skip ;;
         --no-browser) browser=false ;;
@@ -156,6 +160,8 @@ case "$mode" in
     sim)  tm_args+=(nav:=sim arm:=sim) ;;
     full) tm_args+=(base:=false cmd_vel_topic:=/cmd_vel_turn) ;;
 esac
+# The robot runs without the viewer windows; the console opens them.
+nav_args+=("rtabmap_viz:=$viz" "nav_rviz:=$viz")
 if $hw; then
     hw_args=(enable_hardware:=true "wheel_ids:=$WHEEL_IDS")
     if [[ "$mode" == full ]]; then nav_args+=("${hw_args[@]}"); else tm_args+=("${hw_args[@]}"); fi
@@ -167,7 +173,8 @@ tm_args+=("${extra[@]}")
 # runs the base, so the odometry choices are its arguments.
 for item in "${extra[@]}"; do
     case "$item" in
-        map:=*|odom:=*|ekf_config:=*|mouse_device:=*|second_mouse_device:=*)
+        map:=*|odom:=*|ekf_config:=*|mouse_device:=*|second_mouse_device:=*|\
+        rtabmap_viz:=*|nav_rviz:=*)
             nav_args+=("$item") ;;
     esac
 done
