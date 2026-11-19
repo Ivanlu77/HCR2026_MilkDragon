@@ -69,6 +69,7 @@ import json
 import math
 import os
 from pathlib import Path
+import shutil
 import signal
 import subprocess
 import threading
@@ -167,14 +168,28 @@ NAV_SPEED_MIN_PERCENT = 10.0
 NAV_SPEED_MAX_PERCENT = 100.0
 
 # Modules the page can start and stop: id -> name on the page, the node
-# name that shows it is running, its executable in this package, and the
-# parameter file to give it (relative to the package share), if any.
+# name that shows it is running, and either its executable in this
+# package with the parameter file to give it (relative to the package
+# share), if any, or a ``ros2 launch`` of a launch file in this package
+# with its arguments.
 SWITCHES = {
     'compass': {
         'name': 'Phone compass',
         'node': 'phone_compass',
         'executable': 'phone_compass',
         'params_file': 'config/odometry_sensors.yaml',
+    },
+    # The viewer windows open on this machine's screen. start.sh starts
+    # the robot without them.
+    'rtabmap_viz': {
+        'name': 'RTAB-Map window',
+        'node': 'rtabmap_viz',
+        'launch': ['viewer.launch.py', 'window:=rtabmap_viz'],
+    },
+    'rviz': {
+        'name': 'RViz window',
+        'node': 'rviz2',
+        'launch': ['viewer.launch.py', 'window:=rviz'],
     },
 }
 
@@ -854,10 +869,20 @@ class DebugConsole(Node):
         if body.get('on'):
             if owned or switch['node'] in self.nodes:
                 return {'ok': True}
-            command = [str(
-                Path(get_package_prefix('mlkdrg_control')) / 'lib'
-                / 'mlkdrg_control' / switch['executable']
-            )]
+            if switch.get('launch'):
+                if not (os.environ.get('DISPLAY')
+                        or os.environ.get('WAYLAND_DISPLAY')):
+                    return {'ok': False, 'error': 'NO_DISPLAY'}
+                ros2 = shutil.which('ros2')
+                if ros2 is None:
+                    return {'ok': False, 'error': 'ros2 not found'}
+                command = [ros2, 'launch', 'mlkdrg_control',
+                           *switch['launch']]
+            else:
+                command = [str(
+                    Path(get_package_prefix('mlkdrg_control')) / 'lib'
+                    / 'mlkdrg_control' / switch['executable']
+                )]
             if switch.get('params_file'):
                 share = Path(get_package_share_directory('mlkdrg_control'))
                 command += ['--ros-args', '--params-file',
@@ -888,12 +913,21 @@ class DebugConsole(Node):
             child = self.children.pop(key, None)
         if child is None or child.poll() is not None:
             return
-        child.send_signal(signal.SIGINT)
+        # The whole session: a ros2 launch child has its nodes under it,
+        # and killing only the launch would leave them running.
+        self._signal_group(child, signal.SIGINT)
         try:
-            child.wait(3.0)
+            child.wait(5.0)
         except subprocess.TimeoutExpired:
-            child.kill()
+            self._signal_group(child, signal.SIGKILL)
             child.wait()
+
+    @staticmethod
+    def _signal_group(child, sig):
+        try:
+            os.killpg(child.pid, sig)
+        except ProcessLookupError:
+            pass
 
     def stop_children(self):
         """Stop every module this node started."""
