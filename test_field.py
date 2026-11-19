@@ -1,7 +1,7 @@
 """Synthetic checks of the field model and table classifier; no camera needed. Run: python test_field.py"""
 import numpy as np
 
-from field import Field, PersonTracker, TargetTracker, camera_to_field_rotation
+from field import Field, PersonTracker, RobotHeading, TargetTracker, camera_to_field_rotation, quat_to_matrix
 from head_pose import facing_angles
 
 FLD = Field.load()
@@ -188,44 +188,96 @@ def test_tracker_does_not_flicker_at_a_boundary():
 
 
 def test_person_tracker_follows_the_person_and_ignores_others():
-    """Found near field.json's spot, then followed as they step back a metre in small steps; a face appearing
-    elsewhere (the operator) is not taken for them."""
-    pt = PersonTracker(FLD)
-    spot = np.array([*FLD.person_pos, 1.55])
-    assert pt.accepts(spot, 0.0)
-    operator = spot + [1.2, 0.3, 0]
-    assert not pt.accepts(operator, 0.0)
-    pt.update(0.0, spot, "face")
-    for i in range(1, 51):
-        p = spot + [0, -0.02 * i, 0]
+    """Anyone in the region can be the person; the operator off to the side is not. Once followed, the person
+    keeps their place against someone nearer the middle of the view."""
+    f = Field.load()
+    pt = PersonTracker(f)
+    person = np.array([-0.4, -1.3, 1.55])  # back and to the left, not on field.json's spot
+    operator = np.array([1.3, -1.0, 1.7])  # beside the right table, outside the region
+    assert pt.accepts(person, 0.0) and not pt.accepts(operator, 0.0)
+    pt.update(0.0, person, "face")
+    for i in range(1, 31):  # walks 60 cm to their right
+        p = person + [0.02 * i, 0, 0]
         assert pt.accepts(p, i * 0.1)
         pt.update(i * 0.1, p, "face")
-    assert np.allclose(pt.spot, (spot + [0, -1.0, 0])[:2], atol=0.05)
-    far_back = spot + [0, -1.05, 0]  # outside max_offset of the spot, but where the person now stands
-    assert np.linalg.norm(far_back[:2] - FLD.person_pos) > FLD.max_offset
-    assert pt.accepts(far_back, 5.1)
-    assert not pt.accepts(far_back, 5.1 + pt.follow_s + 1)  # long gone: back to the spot in field.json
-    assert pt.is_new(spot) and not pt.is_new(far_back)
-    r = pt.report(5.1)
-    assert r["from_spot_cm"] > 90 and r["to_camera_cm"] > 150
+    assert np.allclose(pt.spot, (person + [0.6, 0, 0])[:2], atol=0.05)
+    other = np.array([0.0, -0.6, 1.5])  # someone else steps in, right in front of the camera
+    faces = [pt.pos, other]
+    assert min(faces, key=lambda p: pt.rank(p, 3.0)) is faces[0]
+    assert pt.is_new(other) and not pt.is_new(pt.pos)
+    # Nobody followed any more: the one nearest the middle of the view is taken.
+    assert min(faces, key=lambda p: pt.rank(p, 3.0 + pt.follow_s + 1)) is other
+    r = pt.report(3.0)
+    assert r["to_camera_cm"] > 100 and set(r["to_tables_cm"]) == {"left", "middle", "right"}
 
 
-def test_operator_crossing_the_spot_does_not_take_the_persons_place():
-    """The operator walks across the spot and off to the side; then the person stands on the spot. With both in
-    view, the person wins, and the operator isn't followed far from the spot."""
-    pt = PersonTracker(FLD)
-    spot = np.array([*FLD.person_pos, 1.6])
-    t = 0.0
-    for x in np.arange(0.0, 1.6, 0.03):  # operator at 1.5 m/s, 30 fps
-        p = spot + [x, 0, 0]
-        if pt.accepts(p, t):
-            pt.update(t, p, "face")
-        t += 1 / 30
-    operator = spot + [1.5, 0, 0]
-    assert not pt.accepts(operator, t)
-    person = spot + [0.05, -0.1, 0]
-    faces = [p for p in (operator, person) if pt.accepts(p, t)]
-    assert min(faces, key=pt.distance) is person
+def test_robot_turns_in_place_carrying_the_camera():
+    f = Field.load()
+    c0 = f.camera_pos.copy()
+    r0 = np.linalg.norm(c0[:2] - f.robot_center)
+    f.set_facing(f.home_facing + 90)  # a quarter turn clockwise: from facing 6 o'clock to facing 9 o'clock
+    assert np.isclose(np.linalg.norm(f.camera_pos[:2] - f.robot_center), r0) and np.isclose(f.camera_pos[2], c0[2])
+    assert f.camera_pos[0] < f.robot_center[0] - 0.9 * r0  # the camera is now on the 9 o'clock side
+    assert np.allclose(f.R[:, 2][:2] / np.linalg.norm(f.R[:, 2][:2]), [-1, 0], atol=1e-6)  # lens toward 9 o'clock
+    # A person standing at 9 o'clock in front of it: straight ahead, no turn needed.
+    p = np.array([-0.7, f.robot_center[1], 1.5])
+    bearing, turn = f.bearing_to(p)
+    assert np.isclose(bearing, 270) and abs(turn) < 1e-6
+    p_cam = f.R.T @ (p - f.camera_pos)
+    assert abs(p_cam[0]) < 1e-6 and p_cam[2] > 0
+    f.set_facing(f.home_facing)
+    assert np.allclose(f.camera_pos, c0)
+
+
+def test_distance_to_the_turned_robot():
+    """The distance to the robot follows its real footprint, not the box around it, when turned 45 deg."""
+    f = Field.load()
+    p = np.array([0.60, -1.00])
+    d0 = f.robot_distance(p)
+    assert np.isclose(d0, Field._distance(p, f.robot))  # unturned: footprint and box agree
+    f.set_facing(f.home_facing + 45)
+    corners = f.robot_corners
+    dense = np.array([a + (b - a) * t for a, b in zip(corners, np.roll(corners, -1, 0)) for t in np.linspace(0, 1, 2001)])
+    assert np.isclose(f.robot_distance(p), np.linalg.norm(dense - p, axis=1).min(), atol=1e-3)
+    assert f.robot_distance(p) > Field._distance(p, f.robot) + 0.05  # the box would be well short
+    assert f.robot_distance(f.robot_center) == 0.0
+
+
+def test_tables_from_a_person_anywhere_with_the_robot_turned():
+    """A person near the left table, robot turned to face them: rays toward each table still classify."""
+    f = Field.load()
+    eye = np.array([-0.55, -0.3, 1.55])
+    _, turn = f.bearing_to(eye)
+    f.set_facing(f.facing_deg + turn)
+    for t in f.tables:
+        o_cam, d_cam = f.R.T @ (eye - f.camera_pos), f.R.T @ _unit(t.top_center - eye)
+        assert f.classify(f.point_to_field(o_cam), f.dir_to_field(d_cam))[0] == t.id, t.id
+
+
+def test_robot_heading_from_imu():
+    """Rotation-vector readings: the start is the home facing; turning the IMU 40 deg counter-clockwise about
+    the vertical (seen from above) is the robot turning 40 deg counter-clockwise; tilt is kept."""
+    f = Field.load()
+    M = f.rotation_vector_to_camera
+    tilt = camera_to_field_rotation(f.home_facing, 27)  # camera -> field, pitched up 27 deg
+
+    def reading(extra_ccw_deg):
+        a = np.radians(extra_ccw_deg)
+        Rz = np.array([[np.cos(a), -np.sin(a), 0], [np.sin(a), np.cos(a), 0], [0, 0, 1]])
+        R = Rz @ tilt @ M.T  # IMU axes -> camera -> world; the IMU world's x/y are arbitrary, z is up
+        q = _matrix_to_quat(R)
+        assert np.allclose(quat_to_matrix(*q), R, atol=1e-9)
+        return q
+
+    h = RobotHeading(f)
+    h.update(*reading(0))
+    assert np.isclose(f.facing_deg, f.home_facing) and np.isclose(f.pitch_deg, 27, atol=1e-6)
+    h.update(*reading(40))
+    assert np.isclose(f.facing_deg, (f.home_facing - 40) % 360, atol=1e-6) and np.isclose(f.pitch_deg, 27, atol=1e-6)
+    h.set(f.home_facing)  # reset while turned: from now on this is home
+    assert np.isclose(f.facing_deg, f.home_facing)
+    h.update(*reading(40))
+    assert np.isclose(f.facing_deg, f.home_facing, atol=1e-6)
 
 
 def test_side_table_from_where_the_person_stands():
@@ -246,6 +298,21 @@ def test_lost_face_cleared_when_depth_shows_nobody():
     assert tr.update(1.2, present=False)["table"] is None  # walked off
     assert tr.update(4.5, present=None)["table"] is None  # and depth can't tell any more: stays cleared
     assert tr.update(20.0)["table"] is None
+
+
+def _matrix_to_quat(R):
+    """(i, j, k, real) of a rotation matrix, stable for any angle (Shepperd's method)."""
+    k = int(np.argmax([np.trace(R), R[0, 0], R[1, 1], R[2, 2]]))
+    if k == 0:
+        w = np.sqrt(1 + np.trace(R)) / 2
+        return [(R[2, 1] - R[1, 2]) / (4 * w), (R[0, 2] - R[2, 0]) / (4 * w), (R[1, 0] - R[0, 1]) / (4 * w), w]
+    i = k - 1
+    j, l = (i + 1) % 3, (i + 2) % 3
+    v = np.zeros(3)
+    v[i] = np.sqrt(1 + R[i, i] - R[j, j] - R[l, l]) / 2
+    v[j] = (R[j, i] + R[i, j]) / (4 * v[i])
+    v[l] = (R[l, i] + R[i, l]) / (4 * v[i])
+    return [*v, (R[l, j] - R[j, l]) / (4 * v[i])]
 
 
 def _unit(v):

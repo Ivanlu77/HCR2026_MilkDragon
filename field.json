@@ -22,14 +22,17 @@
   ],
   "robot": {"center": [0, 3], "size": [46, 35], "height": 100},
   "camera": {
-    "_comment": "facing_deg: direction the lens points, clockwise from 12 o'clock (180 = toward the person). Tilt and roll are measured by the OAK-D's accelerometer; pitch_deg (up positive) is used only on a device without one. imu_to_camera: accelerometer axes to camera axes, found on this OAK-D (BNO086).",
+    "_comment": "position / facing_deg: where the camera is and which way it points (clockwise from 12 o'clock, 180 = toward 6 o'clock) when the robot is at its home heading. The robot turns in place about robot.center carrying the camera; the OAK-D's IMU measures the turn from the home heading it starts at (or the robot can POST its heading to /robot). Tilt and roll come from the IMU too; pitch_deg (up positive) is used only on a device without one. imu_to_camera: IMU axes to camera axes, found on this OAK-D (BNO086).",
     "position": [0, -14.5, 78],
     "facing_deg": 180,
     "pitch_deg": 0,
-    "imu_to_camera": [[-1, 0, 0], [0, -1, 0], [0, 0, 1]]
+    "imu_to_camera": [[-1, 0, 0], [0, -1, 0], [0, 0, 1]],
+    "rotation_vector_to_camera": [[1, 0, 0], [0, 1, 0], [0, 0, 1]],
+    "turn_sign": 1,
+    "_imu_comment": "imu_to_camera maps the raw accelerometer (used by analyze/tests on old recordings); rotation_vector_to_camera maps the IMU's fused orientation, whose y axis is the opposite of the raw accelerometer's on this OAK-D (gravity read (-0.04, 0.90, 0.43) raw, (-0.03, -0.89, 0.46) fused). turn_sign: if turning the robot clockwise shows as counter-clockwise on the page, set -1"
   },
-  "person": {"position": [0, -77], "eye_height": 155, "max_offset_cm": 80,
-             "_comment": "max_offset_cm: only a face within this distance of position is tracked as the person; anyone else in view (the operator) is ignored"},
+  "person": {"position": [0, -77], "eye_height": 155, "region_cm": {"x": [-83, 83], "y": [-230, 77.5]},
+             "_comment": "position / eye_height: a typical spot, only used before anyone is seen and by 'python field.py'. region_cm: where a person can stand (between the side tables, from the middle table to 1.5 m past the open 6 o'clock edge); faces outside it, like the operator's, are ignored"},
   "classifier": {
     "_comment": [
       "Tables are told apart by the ray's horizontal direction only (they lie at 9, 12 and 3 o'clock around the person).",

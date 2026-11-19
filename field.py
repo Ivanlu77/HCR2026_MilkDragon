@@ -61,6 +61,27 @@ def _box_samples(lo, hi, n=9):
     return np.array(pts)
 
 
+def _forward(facing_deg):
+    a = np.radians(facing_deg)
+    return np.array([np.sin(a), np.cos(a)])
+
+
+def _right(facing_deg):
+    a = np.radians(facing_deg)
+    return np.array([np.cos(a), -np.sin(a)])
+
+
+def _footprint_samples(corners, height, n=9):
+    """Points on the top and sides of an upright box with any footprint (4 corners in order)."""
+    pts = []
+    for z in np.linspace(0, height, n):
+        for a, b in zip(corners, np.roll(corners, -1, 0)):
+            pts += [[*(a + (b - a) * t), z] for t in np.linspace(0, 1, n)]
+    u, v = corners[1] - corners[0], corners[3] - corners[0]
+    pts += [[*(corners[0] + u * i + v * j), height] for i in np.linspace(0, 1, n) for j in np.linspace(0, 1, n)]
+    return np.array(pts)
+
+
 def camera_to_field_rotation(facing_deg, pitch_deg):
     """Rotation taking camera-frame directions (OpenCV: +x image right, +y down, +z out of the lens) to the field."""
     a, p = np.radians(facing_deg), np.radians(pitch_deg)
@@ -82,20 +103,30 @@ class Field:
             self.tables.append(Box(t["id"], t.get("name", t["id"]), lo, hi, _box_samples(lo, hi)))
         r = cfg["robot"]
         self.robot_center, self.robot_size, self.robot_height = cm(r["center"]), cm(r["size"]), cm(r.get("height", 0))
-        lo = np.array([*(self.robot_center - self.robot_size / 2), 0.0])
-        hi = np.array([*(self.robot_center + self.robot_size / 2), self.robot_height])
-        self.robot = Box(ROBOT, "Robot", lo, hi, _box_samples(lo, hi))
         c = cfg["camera"]
         self.camera_pos = cm(c["position"])
-        self.facing_deg = c.get("facing_deg", 180)
+        # field.json describes the robot facing home_facing (facing_deg there). It turns in place about its centre,
+        # carrying the camera: where the camera sits on it is kept as (forward, right) of the centre.
+        self.home_facing = self.facing_deg = float(c.get("facing_deg", 180)) % 360
+        off = self.camera_pos[:2] - self.robot_center
+        self.camera_mount = np.array([off @ _forward(self.home_facing), off @ _right(self.home_facing)])
+        self.facing_source = "field.json"
         self.R = camera_to_field_rotation(self.facing_deg, c.get("pitch_deg", 0))
         self.imu_to_camera = np.array(c.get("imu_to_camera", [[-1, 0, 0], [0, -1, 0], [0, 0, 1]]), float)
+        self.rotation_vector_to_camera = np.array(c.get("rotation_vector_to_camera", np.eye(3)), float)
+        self.turn_sign = float(c.get("turn_sign", 1))
         self.tilt_source = "field.json"
         self.pitch_deg, self.roll_deg = float(c.get("pitch_deg", 0)), 0.0
+        self._up = None
+        self._place_robot()
         p = cfg["person"]
         self.person_pos = cm(p["position"])
         self.eye_height = cm(p.get("eye_height", 120))
-        self.max_offset = cm(p.get("max_offset_cm", 80))  # faces further than this from the spot are not the person
+        # Where a person can be: faces outside this region (the operator off to the side) are ignored. Default:
+        # between the side tables, from the middle table back to 1.5 m past the open 6 o'clock edge.
+        reg = p.get("region_cm", {"x": [-cfg["area"]["width"] / 2, cfg["area"]["width"] / 2],
+                                   "y": [-cfg["area"]["depth"] / 2 - 150, cfg["area"]["depth"] / 2]})
+        self.region = (cm(sorted(reg["x"])), cm(sorted(reg["y"])))
         self.classifier = cfg.get("classifier", {})
 
     @classmethod
@@ -106,11 +137,56 @@ class Field:
     def table(self, table_id):
         return next((t for t in self.tables if t.id == table_id), None)
 
+    def _place_robot(self):
+        """Robot footprint and camera position for the current facing."""
+        d = np.radians(self.facing_deg - self.home_facing)
+        rot = np.array([[np.cos(d), np.sin(d)], [-np.sin(d), np.cos(d)]])  # clockwise seen from above
+        half = self.robot_size / 2
+        corners = np.array([[-1, -1], [1, -1], [1, 1], [-1, 1]]) * half
+        self.robot_corners = self.robot_center + corners @ rot.T
+        lo2, hi2 = self.robot_corners.min(0), self.robot_corners.max(0)
+        self.robot = Box(ROBOT, "Robot", np.array([*lo2, 0.0]), np.array([*hi2, self.robot_height]),
+                         _footprint_samples(self.robot_corners, self.robot_height))
+        f, r = _forward(self.facing_deg), _right(self.facing_deg)
+        self.camera_pos = np.array([*(self.robot_center + self.camera_mount[0] * f + self.camera_mount[1] * r),
+                                    self.camera_pos[2]])
+
+    def set_facing(self, facing_deg, source="imu"):
+        """The robot has turned: it now faces facing_deg (clockwise from 12 o'clock; 180 = toward 6 o'clock)."""
+        self.facing_deg, self.facing_source = float(facing_deg) % 360, source
+        self._place_robot()
+        if self._up is not None:
+            self.set_up(self._up)
+        else:
+            self.R = camera_to_field_rotation(self.facing_deg, self.pitch_deg)
+
+    def robot_distance(self, p):
+        """Horizontal distance (m) from field point p to the robot's actual (turned) footprint, 0 inside it."""
+        q = np.asarray(p, float)[:2]
+        c = self.robot_corners
+        inside = all(np.cross(b - a, q - a) <= 0 for a, b in zip(c, np.roll(c, -1, 0))) or \
+            all(np.cross(b - a, q - a) >= 0 for a, b in zip(c, np.roll(c, -1, 0)))
+        if inside:
+            return 0.0
+        d = np.inf
+        for a, b in zip(c, np.roll(c, -1, 0)):
+            t = np.clip((q - a) @ (b - a) / ((b - a) @ (b - a)), 0, 1)
+            d = min(d, float(np.linalg.norm(q - (a + t * (b - a)))))
+        return d
+
+    def bearing_to(self, p):
+        """(compass bearing of field point p from the robot's centre, how far the robot must turn to face it), deg;
+        the turn is positive clockwise seen from above, within +-180."""
+        v = np.asarray(p, float)[:2] - self.robot_center
+        bearing = float(np.degrees(np.arctan2(v[0], v[1]))) % 360
+        return bearing, float((bearing - self.facing_deg + 180) % 360 - 180)
+
     def set_up(self, up_cam):
-        """Camera orientation from the accelerometer: up_cam is 'up' in the camera frame. Tilt and roll come from
-        it; which way the robot faces (facing_deg) still comes from field.json."""
+        """Camera tilt and roll from the IMU: up_cam is 'up' in the camera frame. Which way the robot faces comes
+        from facing_deg (set_facing)."""
         u = np.asarray(up_cam, float)
         u = u / np.linalg.norm(u)
+        self._up = u
         h = np.array([0.0, 0.0, 1.0]) - u[2] * u  # the lens direction, levelled
         if np.linalg.norm(h) < 0.2:  # lens pointing almost straight up or down: heading undefined
             return
@@ -166,7 +242,7 @@ class Field:
             best = min(angles, key=angles.get)
             if angles[best] > c.get("max_angle_deg", 25):
                 return None, info
-        if self._azimuth_miss(o, yaw, self.robot) == 0.0 and self._distance(o, self.robot) < self._distance(o, self.table(best)):
+        if self._azimuth_miss(o, yaw, self.robot) == 0.0 and self.robot_distance(o) < self._distance(o, self.table(best)):
             info["via_robot"] = True
             if c.get("robot_blocks", False):
                 info["robot"] = True
@@ -232,47 +308,98 @@ def _ray_entry(o, d, lo, hi):
     return tmin
 
 
-class PersonTracker:
-    """Where the person stands, measured by stereo depth, instead of a fixed spot from field.json.
+def quat_to_matrix(i, j, k, real):
+    """Rotation matrix of a unit quaternion (vector part i, j, k)."""
+    return np.array([
+        [1 - 2 * (j * j + k * k), 2 * (i * j - k * real), 2 * (i * k + j * real)],
+        [2 * (i * j + k * real), 1 - 2 * (i * i + k * k), 2 * (j * k - i * real)],
+        [2 * (i * k - j * real), 2 * (j * k + i * real), 1 - 2 * (i * i + j * j)]])
 
-    person.position in field.json is only the starting guess: the first face within person.max_offset_cm of it is
-    taken as the person, and from then on their measured position is followed, so they can stand anywhere in the
-    free area. A face within follow_radius of where the person was last seen (in the last follow_s seconds) is
-    the same person even if they moved away from the spot (up to follow_limit times max_offset); anyone else in
-    view is ignored, and when two faces qualify the one nearer the spot wins. While the face is lost,
-    depth around the last head position (see gaze.py) still says whether the person is there.
+
+class RobotHeading:
+    """Which way the robot faces, from the OAK-D IMU's rotation vector (gyro + accelerometer fusion, no compass).
+
+    The IMU knows how far it has turned, not which way the field is, so it is anchored to a known facing: at
+    start, field.json's camera.facing_deg (start the robot at its home heading), later whenever set() is called
+    (the robot reports its heading, or someone presses 'reset to home' on the page). Measured on this OAK-D at
+    rest: under 0.05 deg of drift a minute. The same reading gives the camera's tilt and roll.
     """
 
-    def __init__(self, fld, alpha=0.3, follow_s=3.0, follow_radius=0.45, follow_limit=1.5):
+    def __init__(self, fld):
+        self.field = fld
+        self.anchor = None  # (IMU yaw, facing_deg) at the anchoring moment
+        self.yaw = None  # the IMU's latest yaw, deg counter-clockwise in its own world frame
+
+    def update(self, i, j, k, real):
+        """One rotation-vector reading: updates the field's camera tilt, robot facing and camera position."""
+        M = self.field.rotation_vector_to_camera
+        R = quat_to_matrix(i, j, k, real)  # IMU -> IMU world (z up)
+        up_cam = M @ R.T @ np.array([0.0, 0.0, 1.0])
+        # The camera's x axis (image right) stays level whatever the tilt; the lens heading is 90 deg left of it.
+        right = R @ M.T @ np.array([1.0, 0.0, 0.0])
+        if np.hypot(right[0], right[1]) < 0.3:  # camera rolled on its side: heading unreliable
+            return
+        self.yaw = float(np.degrees(np.arctan2(right[1], right[0]))) + 90.0
+        if self.anchor is None:
+            self.anchor = (self.yaw, self.field.facing_deg)
+        # IMU yaw grows counter-clockwise seen from above; facing_deg grows clockwise. turn_sign flips this if the
+        # IMU's axes turn out mirrored (check on site: turn the robot clockwise, the page must say clockwise).
+        self.field.set_up(up_cam)
+        self.field.set_facing(self.anchor[1] - self.field.turn_sign * (self.yaw - self.anchor[0]), "imu")
+
+    def set(self, facing_deg, source="set"):
+        """The robot is known to face facing_deg now (clockwise from 12 o'clock)."""
+        if self.yaw is not None:
+            self.anchor = (self.yaw, float(facing_deg))
+        self.field.set_facing(facing_deg, source)
+
+
+class PersonTracker:
+    """Where the person stands, measured by stereo depth.
+
+    Anyone whose head is inside the region where a person can be (person.region_cm; the operator off to the side
+    is outside it) can be the person; the robot turns toward them. Once found, the person is followed: a face
+    within follow_radius of where they were in the last follow_s seconds is them. With several faces, the one
+    being followed wins, then the one nearest the camera's line of sight (the robot turns to face its user). While
+    the face is lost, depth around the last head position (see gaze.py) still says whether the person is there.
+    """
+
+    def __init__(self, fld, alpha=0.3, follow_s=3.0, follow_radius=0.45):
         self.field = fld
         self.alpha, self.follow_s, self.follow_radius = alpha, follow_s, follow_radius
-        self.follow_limit = follow_limit * fld.max_offset  # never followed further than this from the spot
         self.pos = None  # field-frame head position (m), smoothed
         self.last_seen, self.source = None, None
 
+    def in_region(self, p, margin=0.0):
+        (x0, x1), (y0, y1) = self.field.region
+        return x0 - margin <= p[0] <= x1 + margin and y0 - margin <= p[1] <= y1 + margin
+
     def following(self, now):
         return (self.pos is not None and self.last_seen is not None and now - self.last_seen <= self.follow_s
-                and np.linalg.norm(self.pos[:2] - self.field.person_pos) <= self.follow_limit)
+                and self.in_region(self.pos, self.follow_radius))
+
+    def _near_followed(self, p, now):
+        return self.following(now) and np.linalg.norm(np.asarray(p, float)[:2] - self.pos[:2]) <= self.follow_radius
 
     def accepts(self, p, now):
-        """Is a head at field point p (m) the person?"""
-        p = np.asarray(p, float)
-        if self.following(now) and np.linalg.norm(p[:2] - self.pos[:2]) <= self.follow_radius:
-            return True
-        return np.linalg.norm(p[:2] - self.field.person_pos) <= self.field.max_offset
+        """Is a head at field point p (m) possibly the person?"""
+        return self._near_followed(p, now) or self.in_region(p)
 
-    def distance(self, p, now=None):
-        """Ranks several accepted faces: the one nearest the spot in field.json wins, so someone who walked across
-        the spot (the operator) can't keep the place of the person standing on it."""
-        return float(np.linalg.norm(np.asarray(p, float)[:2] - self.field.person_pos))
+    def rank(self, p, now=None):
+        """Sort key among accepted faces, lowest wins: the person being followed, then the face nearest the
+        middle of the camera's view."""
+        f = self.field
+        v = np.asarray(p, float)[:2] - f.camera_pos[:2]
+        off_axis = abs(_ccw_angle(_forward(f.facing_deg), v))
+        return (0 if now is not None and self._near_followed(p, now) else 1, off_axis)
 
     def is_new(self, p):
         """Is a head at p too far from where the person last was to be them (however long ago that was)?"""
         return self.pos is not None and np.linalg.norm(np.asarray(p, float)[:2] - self.pos[:2]) > self.follow_radius
 
     def update(self, now, p, source):
-        """p: the person's head, field frame (m); source: "face" (stereo depth at the face) or "depth" (depth
-        only, face not found)."""
+        """p: the person's head, field frame (m); source: "face" (stereo depth at the face), "face-size" (no
+        depth) or "depth" (depth only, face not found)."""
         p = np.asarray(p, float)
         jump = self.pos is None or not self.following(now) or np.linalg.norm(p[:2] - self.pos[:2]) > self.follow_radius
         self.pos = p.copy() if jump else (1 - self.alpha) * self.pos + self.alpha * p
@@ -292,14 +419,16 @@ class PersonTracker:
             return None
         f, p = self.field, self.pos
         cm = lambda v: round(float(v) * 100, 1)
-        robot_edge = float(np.hypot(*np.maximum(0, np.maximum(f.robot.lo[:2] - p[:2], p[:2] - f.robot.hi[:2]))))
+        robot_edge = f.robot_distance(p)
+        bearing, turn = f.bearing_to(p)
         return {
             "position_cm": [cm(v) for v in p],
             "to_camera_cm": cm(np.linalg.norm(p[:2] - f.camera_pos[:2])),
             "to_robot_cm": cm(robot_edge),
             "to_robot_center_cm": cm(np.linalg.norm(p[:2] - f.robot_center)),
             "to_tables_cm": {t.id: cm(Field._distance(p, t)) for t in f.tables},
-            "from_spot_cm": cm(np.linalg.norm(p[:2] - f.person_pos)),
+            "bearing_deg": round(bearing, 1),  # direction from the robot's centre, clockwise from 12 o'clock
+            "turn_to_face_deg": round(turn, 1),  # how far the robot must turn to face them, + clockwise from above
             "source": self.source,
             "age_s": round(now - self.last_seen, 1),
         }
