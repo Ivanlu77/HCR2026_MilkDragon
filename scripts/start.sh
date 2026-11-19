@@ -45,6 +45,7 @@ overrides the defaults above. Examples:
   start.sh arm:=sim          (no arm: its steps succeed without moving)
   start.sh map:=2            (map set 2; see config/map_sets.yaml)
   start.sh odom:=wheel_gyro  (odometry sources; default: wheel encoders)
+  start.sh turn_heading:=bno (turns corrected by the BNO08x board; default: phone)
 
 API keys (GEMINI_API_KEY, ...) can be kept in a .env file in the workspace
 root; this script loads it.
@@ -174,8 +175,11 @@ tm_args+=("${extra[@]}")
 for item in "${extra[@]}"; do
     case "$item" in
         map:=*|odom:=*|ekf_config:=*|mouse_device:=*|second_mouse_device:=*|\
-        rtabmap_viz:=*|nav_rviz:=*)
+        use_bno:=*|rtabmap_viz:=*|nav_rviz:=*)
             nav_args+=("$item") ;;
+        # Turns corrected by the BNO08x board need its node with the base.
+        turn_heading:=bno)
+            nav_args+=(use_bno:=true) ;;
     esac
 done
 

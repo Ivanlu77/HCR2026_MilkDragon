@@ -70,6 +70,7 @@ def generate_launch_description():
         'mouse_device': LaunchConfiguration('mouse_device'),
         'second_mouse_device': LaunchConfiguration('second_mouse_device'),
         'use_compass': LaunchConfiguration('use_compass'),
+        'use_bno': LaunchConfiguration('use_bno'),
         'odom': LaunchConfiguration('odom'),
         'ekf_config': LaunchConfiguration('ekf_config'),
         'phone_ip': LaunchConfiguration('phone_ip'),
@@ -177,11 +178,14 @@ def generate_launch_description():
             # (odom:=mice or fused) name the second one's device here.
             default_value='',
         ),
-        # Odometry sources for the EKF: mice, mouse_compass, mouse_wheel,
-        # wheel, wheel_gyro or fused. See base.launch.py.
+        # Odometry sources for the EKF: mice, mouse_compass, mouse_bno,
+        # mouse_wheel, wheel, wheel_gyro, wheel_bno or fused. See
+        # base.launch.py.
         DeclareLaunchArgument('odom', default_value='mouse_compass'),
         DeclareLaunchArgument('ekf_config', default_value=''),
         DeclareLaunchArgument('use_compass', default_value='auto'),
+        # The BNO08x board's node; auto: in the odom modes that fuse it.
+        DeclareLaunchArgument('use_bno', default_value='auto'),
         # Empty accepts any sender: a phone acting as the Wi-Fi hotspot
         # sends from a different address than its hotspot IP.
         DeclareLaunchArgument('phone_ip', default_value=''),

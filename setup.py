@@ -60,6 +60,7 @@ setup(
             'object_approach = mlkdrg_control.object_approach:main',
             'odom_paths = mlkdrg_control.odom_paths:main',
             'phone_compass = mlkdrg_control.phone_compass:main',
+            'bno_compass = mlkdrg_control.bno_compass:main',
             'mouse_distance_test = mlkdrg_control.mouse_distance_test:main',
             'mouse_rotation_calibrate = '
             'mlkdrg_control.mouse_rotation_calibrate:main',

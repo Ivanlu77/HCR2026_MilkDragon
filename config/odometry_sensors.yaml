@@ -46,3 +46,19 @@ phone_compass:
     # magnetically disturbed readings use min_mag_accuracy: 2 and [25.0, 65.0].
     min_mag_accuracy: -1
     field_range_ut: [0.0, 1000.0]
+
+# GY-BNO08X board on an Arduino Nano (imu_bno08x.ino), over USB serial.
+# The Nano is a CH340 clone; its by-id name has no serial number, so plug
+# in only one such board. heading_axis is the board axis that points at the
+# robot front (the silkscreen arrows); mount_yaw_deg corrects a board turned
+# on its mount. Readings with an accuracy (0-3) below min_accuracy are not
+# used: 0 takes every reading; 2 waits for a calibrated magnetometer.
+bno_compass:
+  ros__parameters:
+    port: /dev/serial/by-id/usb-1a86_USB_Serial-if00-port0
+    heading_axis: x
+    mount_yaw_deg: 0.0
+    declination_deg: 0.0
+    yaw_stddev: 0.03
+    yaw_rate_stddev: 0.02
+    min_accuracy: 0

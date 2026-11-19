@@ -22,7 +22,13 @@ of this node, and the page shows the addresses of this machine (to type
 into the phone app), which phone is sending, and whether its readings
 are being used. A module that something else started (a launch file) is
 shown as running but cannot be switched off from the page. To add a
-switch, add an entry to ``SWITCHES``.
+switch, add an entry to ``SWITCHES``. The BNO08x board's compass
+(``bno_compass``, a GY-BNO08X on a USB Arduino Nano) is another.
+
+The page also chooses what corrects the wheel heading when the MoveTo
+server turns in place (``turn_heading``, see ``TURN_HEADINGS``): the
+wheels alone, the phone compass or the BNO08x board. It can only be
+changed while nothing is running; choosing a compass starts its node.
 
 It only uses the Task Manager's public interface (``/task/control``,
 ``/task/status`` and the two debug parameters) and the voice node's
@@ -143,7 +149,7 @@ CALL_TIMEOUT_S = 3.0
 LOAD_TIMEOUT_S = 90.0           # RTAB-Map reading a large database
 LOGGED_NODES = (
     'task_manager', 'move_to_server', 'voice_node', 'sim_robot',
-    'phone_compass',
+    'phone_compass', 'bno_compass',
 )
 # Where the global costmap comes from: Nav2 while navigating, the
 # display-only costmap while mapping (launch/mapping_costmap.launch.py).
@@ -167,6 +173,14 @@ SPEED_LIMIT_TOPIC = '/speed_limit'
 NAV_SPEED_MIN_PERCENT = 10.0
 NAV_SPEED_MAX_PERCENT = 100.0
 
+# What corrects the wheel heading in in-place turns: the MoveTo server's
+# turn_heading -> (name on the page, the switch whose node it needs).
+TURN_HEADINGS = {
+    'wheel': ('Wheel encoders only', None),
+    'phone': ('Phone IMU compass', 'compass'),
+    'bno': ('BNO08x compass', 'bno'),
+}
+
 # Modules the page can start and stop: id -> name on the page, the node
 # name that shows it is running, and either its executable in this
 # package with the parameter file to give it (relative to the package
@@ -177,6 +191,12 @@ SWITCHES = {
         'name': 'Phone compass',
         'node': 'phone_compass',
         'executable': 'phone_compass',
+        'params_file': 'config/odometry_sensors.yaml',
+    },
+    'bno': {
+        'name': 'BNO08x compass',
+        'node': 'bno_compass',
+        'executable': 'bno_compass',
         'params_file': 'config/odometry_sensors.yaml',
     },
     # The viewer windows open on this machine's screen. start.sh starts
@@ -405,6 +425,7 @@ class DebugConsole(Node):
         self.voice = {}         # the voice node's latest lines, by kind
         self.children = {}      # switch id -> the process started for it
         self.compass = None     # (arrival time, status from the node)
+        self.bno = None         # the same, from bno_compass
         self.addresses = []
         self.driving = None     # (when it ends, (vx, vy, wz)) from the page
         self.going = None       # the drive to a waypoint asked from the page
@@ -448,6 +469,7 @@ class DebugConsole(Node):
         self._watch('/wheel/odom', Odometry)
         self._watch('/mouse/odom', Odometry)
         self._watch('/phone/imu', Imu)
+        self._watch('/bno/imu', Imu)
         self._watch('/oak/rgb/camera_info', CameraInfo)
         self._watch('/so101/joint_states', JointState, self._on_joints)
         self._watch('/so101/policy_trajectory', JointTrajectory)
@@ -463,6 +485,9 @@ class DebugConsole(Node):
         self.create_subscription(Log, '/rosout', self._on_log, 100)
         self.create_subscription(
             String, '/phone/compass_status', self._on_compass_status, 1
+        )
+        self.create_subscription(
+            String, '/bno/compass_status', self._on_bno_status, 1
         )
         # The safety stop (see safety_stop): the page's two stop buttons.
         self.create_subscription(
@@ -540,7 +565,7 @@ class DebugConsole(Node):
                              'wake_needs_start'],
             'voice_node': ['understand', 'manual_task', 'manual_object'],
             'omni_drive': ['enable_hardware'],
-            'move_to_server': ['simulate_navigation'],
+            'move_to_server': ['simulate_navigation', 'turn_heading'],
             # Regulated Pure Pursuit: forward speed and the in-place turn.
             'controller_server': ['FollowPath.desired_linear_vel',
                                   'FollowPath.rotate_to_heading_angular_vel'],
@@ -576,6 +601,12 @@ class DebugConsole(Node):
     def _on_compass_status(self, message):
         try:
             self.compass = (time.monotonic(), json.loads(message.data))
+        except ValueError:
+            pass
+
+    def _on_bno_status(self, message):
+        try:
+            self.bno = (time.monotonic(), json.loads(message.data))
         except ValueError:
             pass
 
@@ -736,6 +767,9 @@ class DebugConsole(Node):
         add(software, 'compass', 'Phone compass /phone/imu',
             compass['status'], compass['detail'],
             hint='Without the compass, turns rely on wheel odometry only')
+        bno = self.bno_state(now)
+        add(software, 'bno', 'BNO08x compass /bno/imu',
+            bno['status'], bno['detail'], hint=bno.get('hint', ''))
         add(software, 'camera', 'OAK-D image /oak/rgb',
             *self._topic('/oak/rgb/camera_info', now))
         add(software, 'localization', 'RTAB-Map localization',
@@ -819,6 +853,109 @@ class DebugConsole(Node):
         return {'status': 'ok', 'detail': detail, 'phone': report['sender'],
                 'port': port, 'connected': True}
 
+    def bno_state(self, now):
+        """Return the BNO08x compass's status, detail and info."""
+        running = 'bno_compass' in self.nodes or self._owned('bno')
+        topic_status, rate = self._topic('/bno/imu', now)
+        report = None
+        if self.bno and now - self.bno[0] < 3.0:
+            report = self.bno[1]
+        port = report['port'] if report else '—'
+        info = [['Port', port]]
+        if not running and topic_status != 'ok':
+            return {'status': 'off', 'detail': 'off', 'info': info}
+        if report is None:
+            if topic_status == 'ok':
+                return {'status': 'ok', 'detail': f'connected, {rate}',
+                        'info': info}
+            return {'status': 'warn', 'detail': 'starting', 'info': info}
+        accuracy = report['accuracy']
+        info += [
+            ['Accuracy', '—' if accuracy is None else f'{accuracy} / 3'],
+            ['Heading axis', '+' + report['axis'].upper()],
+        ]
+        if not report['open']:
+            return {'status': 'error',
+                    'detail': f'cannot open the serial port: '
+                              f'{report["error"]}',
+                    'hint': 'Check the Arduino Nano USB cable',
+                    'info': info}
+        age = report['reading_age_s']
+        if age is None or age > 2.0:
+            detail = ('port open, no readings yet' if age is None
+                      else f'no readings for {age:.0f} s')
+            if report['log']:
+                detail += f' (board: {report["log"]})'
+            return {'status': 'warn', 'detail': detail,
+                    'hint': 'Check the GY-BNO08X wiring to the Nano',
+                    'info': info}
+        if report['bearing_deg'] is None:
+            return {'status': 'warn',
+                    'detail': 'heading axis points up or down; no heading',
+                    'hint': 'Mount the board with its heading axis level',
+                    'info': info}
+        used = report['used_age_s']
+        if used is None or used > 2.0:
+            return {'status': 'warn',
+                    'detail': f'magnetometer accuracy {accuracy}/3, below '
+                              f'{report["min_accuracy"]}; readings are not '
+                              'used',
+                    'hint': 'Move the board in a figure 8 to calibrate it',
+                    'info': info}
+        detail = (f'connected, {report["rate_hz"]:.0f} Hz, robot heading '
+                  f'{report["bearing_deg"]:.0f} deg, accuracy {accuracy}/3')
+        result = {'status': 'ok', 'detail': detail, 'info': info}
+        if accuracy is not None and accuracy < 2:
+            result['hint'] = ('Low accuracy: move the board in a figure 8 '
+                              'to calibrate the magnetometer')
+        return result
+
+    def turn_heading_state(self):
+        """Return what corrects turns now, and whether it may change."""
+        current = self.remote.get(('move_to_server', 'turn_heading'))
+        return {
+            'current': current or '',
+            'available': self.set_move_params.service_is_ready(),
+            'idle': not (self._task_running() or self._going_now()),
+            'choices': [{'id': key, 'name': name}
+                        for key, (name, _) in TURN_HEADINGS.items()],
+        }
+
+    def set_turn_heading(self, body):
+        """
+        Choose what corrects the heading in turns. Returns a reply.
+
+        Only while idle: no task, no drive from the page (the MoveTo
+        server also refuses while a goal runs). A compass's node is
+        started when it is not running yet.
+        """
+        source = str(body.get('source', ''))
+        if source not in TURN_HEADINGS:
+            return {'ok': False, 'error': 'UNKNOWN_TURN_HEADING'}
+        if self._task_running() or self._going_now():
+            return {'ok': False, 'error': 'BUSY'}
+        if not self.set_move_params.service_is_ready():
+            return {'ok': False, 'error': 'MOVE_TO_UNAVAILABLE'}
+        name, needs = TURN_HEADINGS[source]
+        if needs is not None:
+            started = self.switch({'id': needs, 'on': True})
+            if not started['ok']:
+                return started
+        response = self._call(self.set_move_params, SetParameters.Request(
+            parameters=[Parameter(
+                'turn_heading', Parameter.Type.STRING, source,
+            ).to_parameter_msg()]
+        ))
+        if response is None:
+            return {'ok': False, 'error': 'MOVE_TO_UNAVAILABLE'}
+        result = response.results[0]
+        if not result.successful:
+            return {'ok': False,
+                    'error': f'TURN_HEADING_REFUSED: {result.reason}'}
+        self.remote['move_to_server', 'turn_heading'] = source
+        self._note('INFO', f'Turn heading: {name}')
+        return {'ok': True}
+
     def switches(self):
         """Return the state of every switch on the page."""
         now = time.monotonic()
@@ -854,6 +991,13 @@ class DebugConsole(Node):
                     entry['hint'] = ('In the Phone IMU app, set the target to the '
                                      'address and port above; the phone and the robot '
                                      'must be on the same network')
+            if key == 'bno':
+                bno = self.bno_state(now)
+                entry['status'] = bno['status']
+                entry['detail'] = bno['detail']
+                entry['info'] = bno['info']
+                if bno.get('hint'):
+                    entry['hint'] = bno['hint']
             if entry['locked']:
                 entry['locked_reason'] = 'Started by the launch file; cannot be switched off here'
             result.append(entry)
@@ -1896,6 +2040,7 @@ class DebugConsole(Node):
             },
             'map': self.map_state(),
             'nav_speed': self.nav_speed_state(),
+            'turn_heading': self.turn_heading_state(),
             'localized': self.localized_at is not None,
             'photos': self.photo_state(),
             'safety': self.safety_state(),
@@ -2082,6 +2227,7 @@ def make_handler(console):
         '/api/waypoint': console.waypoint,
         '/api/go': console.go,
         '/api/nav_speed': console.set_nav_speed,
+        '/api/turn_heading': console.set_turn_heading,
         '/api/photo': console.take_photo,
         '/api/mapset': console.map_set,
         '/api/stop': console.stop,

@@ -43,6 +43,12 @@ Options:
     already running it. Then also pass ``cmd_vel_topic:=/cmd_vel_turn``
     so turns go through twist_mux instead of straight to the wheels.
 
+``turn_heading:=bno``
+    What corrects the wheel heading in turns: ``wheel`` (nothing),
+    ``phone`` (the phone compass, default) or ``bno`` (the BNO08x board,
+    whose node the base then starts). The console can change it while
+    the robot is idle.
+
 ``map:=<name>``
     The map set whose waypoints the tasks drive to (see
     ``config/map_sets.yaml``). Give ``navigation.launch.py`` the same.
@@ -113,7 +119,10 @@ def generate_launch_description():
                 'enable_hardware', 'port', 'wheel_ids', 'wheel_signs',
                 'encoder_signs', 'use_mouse', 'use_compass', 'phone_ip',
             )
-        }.items(),
+        } | {'use_bno': PythonExpression([
+            "'true' if '", LaunchConfiguration('turn_heading'),
+            "' == 'bno' else 'auto'",
+        ])}.items(),
     )
 
     move_to = Node(
@@ -124,6 +133,7 @@ def generate_launch_description():
             'cmd_vel_topic': LaunchConfiguration('cmd_vel_topic'),
             'waypoint_file': LaunchConfiguration('waypoint_file'),
             'use_compass': flag('use_compass'),
+            'turn_heading': LaunchConfiguration('turn_heading'),
             'simulate_navigation': ParameterValue(
                 chosen('nav', 'sim'), value_type=bool
             ),
@@ -221,6 +231,11 @@ def generate_launch_description():
         # Phone compass: corrects the wheel heading during turns.
         DeclareLaunchArgument('use_compass', default_value='true'),
         DeclareLaunchArgument('phone_ip', default_value=''),
+        # What corrects the wheel heading in turns.
+        DeclareLaunchArgument(
+            'turn_heading', default_value='phone',
+            choices=['wheel', 'phone', 'bno'],
+        ),
         DeclareLaunchArgument('cmd_vel_topic', default_value='/cmd_vel'),
         DeclareLaunchArgument(
             'nav', default_value='real', choices=['real', 'sim']
