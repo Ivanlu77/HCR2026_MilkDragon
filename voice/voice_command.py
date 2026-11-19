@@ -8,11 +8,13 @@ import queue
 import time
 import wave
 from datetime import datetime
+from math import gcd
 
 import numpy as np
 import sherpa_onnx
 import sounddevice as sd
 from openwakeword.model import Model
+from scipy.signal import resample_poly
 
 import command_parser
 from wake_test import (BLOCK_SIZE, DEVICE_HINT, MODEL_PATHS, MUTE_TAIL, SAMPLE_RATE, SOUND_DIR, THRESHOLD,
@@ -75,6 +77,8 @@ def level_bar(block, speaking, elapsed):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--mic", help="input device index or name substring (default: reSpeaker, else system default)")
+    parser.add_argument("--mic-rate", type=int, default=SAMPLE_RATE,
+                        help="microphone capture rate in Hz (default: 16000)")
     parser.add_argument("--speaker", help="output device index or name substring, or 'default' "
                                           "(default: reSpeaker output, else system default)")
     parser.add_argument("--threshold", type=float, default=THRESHOLD)
@@ -82,6 +86,8 @@ def main():
     parser.add_argument("--no-llm", action="store_true", help="only transcribe, don't turn the command into a plan")
     parser.add_argument("--llm", choices=command_parser.PROVIDERS, default="gemini")
     args = parser.parse_args()
+    if args.mic_rate <= 0:
+        parser.error("--mic-rate must be positive")
     command_parser.provider = args.llm
 
     def resolve(arg, kind):
@@ -109,6 +115,8 @@ def main():
               for name in wake_model.models}
 
     blocks = queue.Queue()
+    rate_divisor = gcd(SAMPLE_RATE, args.mic_rate)
+    input_block_size = round(BLOCK_SIZE * args.mic_rate / SAMPLE_RATE)
 
     def on_audio(indata, frames, time_info, status):
         blocks.put(indata[:, 0].copy())
@@ -117,10 +125,14 @@ def main():
     mode = "wake"         # wake -> (wake sound) -> command -> wake
     muted_until = 0.0
     try:
-        with sd.InputStream(samplerate=SAMPLE_RATE, channels=min(2, mic_info["max_input_channels"]), dtype="int16",
-                            device=mic, blocksize=BLOCK_SIZE, callback=on_audio):
+        with sd.InputStream(samplerate=args.mic_rate, channels=min(2, mic_info["max_input_channels"]), dtype="int16",
+                            device=mic, blocksize=input_block_size, callback=on_audio):
             while True:
                 block = blocks.get()
+                if args.mic_rate != SAMPLE_RATE:
+                    samples = resample_poly(block.astype(np.float32), SAMPLE_RATE // rate_divisor,
+                                            args.mic_rate // rate_divisor)
+                    block = np.clip(np.rint(samples), -32768, 32767).astype(np.int16)
                 now = time.monotonic()
                 # Ignore the mic while a wake sound plays so it can't trigger itself or end up in the command.
                 if now < muted_until:
