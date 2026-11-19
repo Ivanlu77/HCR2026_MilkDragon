@@ -26,6 +26,7 @@ from eyes import EYES, EyeModel, Gaze, GazeSmoother, IrisFusion, from_head_angle
 from field import DEFAULT_PATH as FIELD_PATH, Field, RaySelector, TargetTracker
 from head_pose import HeadPose, PoseSmoother, facing_angles
 
+# Table names used as recording labels before the page switched to English; still accepted.
 PATHS = {"head only": None, "head + eyes (640x480)": "eyes_lowres", "head + eyes (full resolution)": "eyes_fullres"}
 VOTE_FRAMES = 15  # about half a second
 
@@ -124,6 +125,7 @@ def field_report(rows, fld):
     for name, key in PATHS.items():
         confusion = defaultdict(Counter)
         for r in rows:
+            fld.set_facing(r.get("facing_deg", fld.home_facing))  # older recordings: robot at home
             if r.get("up_cam"):
                 fld.set_up(r["up_cam"])  # the camera's tilt as measured while recording
             o, d = camera_ray(r, key, None if fld.classifier.get("use_eye_pitch", False) else 0.0)
@@ -139,6 +141,7 @@ def field_report(rows, fld):
     # Heads turn only part of the way to a target; see which head_yaw_gain fits this person best.
     rays = []
     for r in rows:
+        fld.set_facing(r.get("facing_deg", fld.home_facing))
         if r.get("up_cam"):
             fld.set_up(r["up_cam"])
         o, d = camera_ray(r, None)
@@ -184,6 +187,7 @@ def replay(files, fld, fuse, classifier):
                 head_smooth(None)
                 answers.append(tracker.update(r["t"])["table"])
                 continue
+            f.set_facing(r.get("facing_deg", f.home_facing))
             if r.get("up_cam"):
                 f.set_up(r["up_cam"])
             R, pos = np.array(r["head_R"]), np.array(r["head_pos"])
@@ -214,7 +218,7 @@ def replay(files, fld, fuse, classifier):
 
 def replay_report(files, fld):
     ids = {t.id: t.id for t in fld.tables} | {t.name: t.id for t in fld.tables}
-    files = [[r for r in stream if r["label"] in ids and (r.get("lost") or "eyes_lowres" in r)] for stream in files]
+    files =[[r for r in stream if r["label"] in ids and (r.get("lost") or "eyes_lowres" in r)] for stream in files]
     files = [stream for stream in files if stream]
     if not files:
         return

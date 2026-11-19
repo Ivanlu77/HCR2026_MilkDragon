@@ -117,13 +117,11 @@ looked at (`target`), camera tilt, fps, jitter and calibration and recording sta
 
 ## Measuring accuracy and recording training data
 
-The page's labels are in Chinese; the button and card names below are as they appear there.
-
-1. Sit about 60 cm from the camera with light on your face, and click **Look at the lens, then click to calibrate** while
-   looking into the lens.
+1. Sit about 60 cm from the camera with light on your face, and click **Look at the lens, then click to
+   calibrate** while looking into the lens.
 2. Put markers at known positions, for example 20 cm left/right and 15 cm above/below the lens.
-3. In the **Record** card, type a label, click **Start**, and look at that marker. Record each marker
-   at least twice.
+3. In the **Record** card, type a label, click **Start**, and look at that marker. Record each marker at least
+   twice.
    Recordings go to `data/<timestamp>.jsonl` and are not committed: they contain people's face and eye data.
 4. Analyse:
 
@@ -155,18 +153,24 @@ an angle chart from the person's eyes.
   only some frames; frames without it use MediaPipe's iris corrected by the running difference between the two,
   and a 5-frame median removes single misreads. The current table is kept until the ray is `hysteresis_deg` past
   its edge, and a new answer must hold for `dwell_frames` frames.
-- **Camera tilt.** Measured by the OAK-D's accelerometer, so the camera can be tilted to put the face in the middle
-  of the image without editing `field.json`. The page shows the measured tilt.
+- **Camera tilt and robot heading.** The OAK-D's IMU (fused gyro + accelerometer, no compass) gives the camera's
+  tilt and how far the robot has turned. The robot turns in place about `robot.center`, carrying the camera, and
+  must start at its home heading (`camera.facing_deg`, where `camera.position` was measured); the IMU drifts under
+  0.05 degrees a minute at rest. To re-anchor, turn the robot back home and press the reset button on the page, or
+  have the robot `POST /robot {"facing_deg": d}` with its own heading. `/pose` reports the heading under
+  `robot`, and under `person` the bearing of the person from the robot and how far it must turn to face them
+  (`turn_to_face_deg`, positive clockwise seen from above). Check the direction once: turn the robot clockwise;
+  if the page says counter-clockwise, set `camera.turn_sign` to -1.
 - **Exposure.** Metered on the face, so bright ceiling lights or windows behind the person don't leave the eyes too
   dark to read.
 - **The robot.** It stands between the person and the middle table. A ray that crosses the robot first still
   reports the table behind it, flagged `via_robot`: looking at the robot and looking past it at the middle table
   can't be told apart. Set `robot_blocks` to report nothing instead.
-- **Where the person stands.** Measured by stereo depth, not taken from `field.json`: `person.position` is only
-  where to look first. The first face within `person.max_offset_cm` of it is the person; after that their
-  measured position is followed wherever they stand, and anyone else in view (the operator) is ignored. The page
-  shows how far the person is from the robot, its camera and each table, and how far from the spot in
-  `field.json`: check it against a tape measure once.
+- **Where the person stands.** Measured by stereo depth, anywhere in `person.region_cm` (between the side tables,
+  out past the open 6 o'clock edge); faces outside it, like an operator off to the side, are ignored. Once found,
+  the person is followed; with several people in the region, the followed one wins, then the one nearest the
+  middle of the view. The page shows how far the person is from the robot, its camera and each table: check it
+  against a tape measure once.
 - **Lost face.** Looking at a side table often means turning the head more than 60 degrees, where the face is lost.
   A brief dropout keeps the current answer; a loss while turned toward a side keeps that side's table. Meanwhile
   depth around where the head was still finds a head turned away: when it shows nobody there any more, the
@@ -190,8 +194,8 @@ hard to read. Then check on site:
    camera, means `camera.facing_deg` should grow by about atan(x / d) (10 cm at 57 cm is 10 degrees).
 3. Wrong distance or head height: fix `camera.position` or `camera.pitch_deg`.
 
-To measure accuracy, calibrate the eyes, then record with the table ids as labels (`left`/`middle`/`right`)
-and run `analyze.py`. It scores the field model, which needs no training, next to the
+To measure accuracy, calibrate the eyes, then record with the table ids as labels (`left`, `middle`,
+`right`) and run `analyze.py`. It scores the field model, which needs no training, next to the
 learned classifier, suggests a `head_yaw_gain` for this person, and replays the live decision frame by frame
 before and after the anti-jitter changes, counting how often the reported table jumped during each recording.
 
