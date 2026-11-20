@@ -9,7 +9,7 @@ export function build() {
       <div class="card">
         <h2>${T('How the command is decided', '指令怎么定')}</h2>
         <div class="seg block" id="t-mode" role="group">
-          <button data-mode="manual">${T('Chosen here', '这里指定')}</button><button data-mode="llm">${T('Follow spoken command', '按语音指令')}</button>
+          <button data-mode="llm">${T('Follow spoken command', '按语音指令')}</button>
         </div>
         <p class="fine" id="t-mode-hint"></p>
         <div class="choices" id="t-tasks"></div>
