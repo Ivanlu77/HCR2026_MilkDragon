@@ -56,6 +56,7 @@ and opens the console at <http://127.0.0.1:8090>. See
 | [docs/ARM_INFERENCE.md](docs/ARM_INFERENCE.md) | Run the SO-101 arm with Pi0.5 inference on a Windows PC |
 | [voice/README.md](voice/README.md) | Wake word, speech-to-text and direction calibration |
 | [sound_localization/README.md](sound_localization/README.md) | The reSpeaker microphone server |
+| [docs/GAZE.md](docs/GAZE.md) | Which table the user looks at while asking, and how the camera is shared |
 
 ## Architecture
 
@@ -96,5 +97,6 @@ and opens the console at <http://127.0.0.1:8090>. See
 | `launch/`, `config/`, `urdf/` | Launch files, parameters, udev rules, robot model |
 | `scripts/start.sh` | One-command start (`~/HCR_ws/start.sh` links to it) |
 | `voice/`, `sound_localization/` | Voice loop and microphone server |
+| `gaze/` | Head pose and eye gaze with the OAK-D (oakd-gaze, `git subtree`) |
 | `test/` | Unit tests: `python3 -m pytest test` in a sourced terminal |
 | `docs/` | The documents above |

@@ -43,7 +43,7 @@ is: drive up to the user, turn 180°, wait for the user to say they are done.
 | 0 | start | console | **Start** sets the breakpoints and the voice node's `understand` parameters, then sends `ARM`: `IDLE` → `WAIT_WAKE` |
 | 1 | `turn_to_user` | voice → Task Manager | wake word → `/interaction/wake`; the base turns to the voice (`TURNING_TO_USER`) |
 | 2 | `listen` | voice | beep, then record the command (`LISTENING`) |
-| 3 | understand | voice | decide the task and call `/task/submit` (see below) |
+| 3 | understand | voice | decide the task and call `/task/submit` (see below). With gaze, where the user looked picks the table, and the camera goes back to navigation first ([GAZE.md](GAZE.md)) |
 | 4… | task steps | Task Manager | the steps of that task (section 4) |
 
 Steps 1 and 2 are the same for every task. Step 3 depends on the voice node's
@@ -156,6 +156,7 @@ applicable".
 | `/manipulation/execute` | `ArmTask.action` | Task Manager → arm | one arm operation |
 | `/robot/state` | `RobotState.msg` | state aggregator → Task Manager | tray and safety observations |
 | `/task/status` | `TaskStatus.msg` | Task Manager → everyone | state, on every change |
+| `/gaze/decide`, `/gaze/release` | `GazeDecision.srv`, `std_srvs/Trigger` | voice → gaze | which table the user looked at; give the camera back ([GAZE.md](GAZE.md)) |
 
 ### 6.1 Wake.srv
 
@@ -182,6 +183,7 @@ string error           # "" / NOT_STARTED / BUSY / FAILED_NEEDS_RESET
 string task_type       # FETCH_BOX / FETCH_TABLE / TURN_OFF_LIGHT / THROW_TRASH
 string object_name     # fetch tasks: what to fetch; otherwise ""
 string description     # features of the object the user gave; may be ""
+string location        # FETCH_TABLE: which table (left / middle / right, from gaze); "" for the usual one
 ---
 bool accepted
 string task_id         # task_001, task_002, ...
@@ -189,13 +191,15 @@ string error
 ```
 
 Accepted in `IDLE`, `WAIT_WAKE` and `LISTENING`. Where things are comes from
-the waypoint file, never from the caller.
+the waypoint file, never from the caller: `location` only chooses between
+named places, through the `table_waypoints` parameter.
 
 | `error` | When |
 |---|---|
 | `BUSY` | any other state |
 | `FAILED_NEEDS_RESET` | in `FAILED` |
 | `INVALID_TASK` | unknown type, or a fetch with neither `object_name` nor `description` |
+| `INVALID_LOCATION` | `location` is not in `table_waypoints`, or the task is not `FETCH_TABLE` |
 | `UNKNOWN_START_STEP` | `debug_start_at` is not a step of this task |
 
 ### 6.3 TaskControl.srv
@@ -419,6 +423,7 @@ All can be set while running (`ros2 param set /task_manager <name> <value>`).
 | `nav_timeout_s` / `arm_timeout_s` | 180 / 120 | sent with the goal |
 | `align_waypoints` | empty (the launch files: the filled slots of `config/align_slots.yaml`) | waypoints where the fine positioning follows the drive at once. `['']` clears it |
 | `align_timeout_s` | 60 | sent with the fine positioning goal |
+| `table_waypoints` | `['left:table_left', 'middle:table', 'right:table_right']` | where a `FETCH_TABLE` with a `location` drives |
 | `turn_timeout_s` | 0 | 0: the navigation server decides |
 | `result_margin_s` | 5 | extra time for a result after the step's timeout |
 | `cancel_timeout_s` | 5 | time for a cancelled goal to confirm it stopped |

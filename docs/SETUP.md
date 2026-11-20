@@ -70,6 +70,7 @@ Install what the machine needs:
 |---|---|
 | Wheels (always) | `venv/bin/python -m pip install ftservo-python-sdk==2.0.1` |
 | Voice (`voice:=true`) | `venv/bin/python -m pip install -r src/HCR2026_MilkDragon/voice/requirements.txt`, then `venv/bin/python src/HCR2026_MilkDragon/voice/download_models.py` |
+| Gaze (`--gaze`) | `venv/bin/python -m pip install mediapipe==1.1.1`, then `venv/bin/python src/HCR2026_MilkDragon/gaze/download_models.py`; see [GAZE.md](GAZE.md) |
 | Arm (SO-101 bridge) | LeRobot, below |
 
 **LeRobot (arm only).** The revision is pinned so its dependencies stay
