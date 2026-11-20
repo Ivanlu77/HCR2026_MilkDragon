@@ -51,7 +51,7 @@ export function build() {
     </div>
   </div>`;
   camera.mount('run-cam', ['detect', 'rgb']);
-  $('run-start').addEventListener('click', startRun);
+  $('run-start').addEventListener('click', () => startRun());
   $('run-continue').addEventListener('click', () => control('CONTINUE'));
   $('run-confirm').addEventListener('click', () => control('CONFIRM'));
   $('run-reset').addEventListener('click', () => control('RESET'));

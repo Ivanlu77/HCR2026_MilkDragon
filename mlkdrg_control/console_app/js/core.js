@@ -113,14 +113,11 @@ export const stateTone = s => !s ? 'off' : s === 'FAILED' ? 'error' : s === 'PAU
 
 // ---- the user's choices; kept across reloads (same key as the classic page) ----
 export const choice = {understand: 'llm', task: 'FETCH_BOX', bp: [], all: false, startAt: '', object: '', linear: 0.15, angular: 0.8, costmap: true};
-try { Object.assign(choice, JSON.parse(localStorage.getItem('mlkdrg-debug') || '{}')); } catch (e) { /* private mode */ }
-// Move existing browsers off the former default, which always fetched a box.
 try {
-  if (!localStorage.getItem('mlkdrg-voice-default-v1')) {
-    choice.understand = 'llm';
-    localStorage.setItem('mlkdrg-debug', JSON.stringify(choice));
-    localStorage.setItem('mlkdrg-voice-default-v1', '1');
-  }
+  const saved = JSON.parse(localStorage.getItem('mlkdrg-debug') || '{}');
+  // Manual routing must be selected explicitly in the current page.
+  delete saved.understand;
+  Object.assign(choice, saved);
 } catch (e) { /* private mode */ }
 export const save = () => { try { localStorage.setItem('mlkdrg-debug', JSON.stringify(choice)); } catch (e) { /* private mode */ } };
 
@@ -168,14 +165,22 @@ export function explain(reply) {
 }
 export const pushBreakpoints = () => post('/api/breakpoints', {pause_after: pauseList(), start_at: startAt()});
 
-// Start a run with the choices of the Tasks workspace.
-export async function startRun() {
+// The Run page always uses spoken instructions. Tasks can opt into manual routing.
+export async function startRun(mode = "llm") {
   const snap = store.snap;
   if (snap && snap.hardware_enabled && !confirm(T(
     'Motors are live. The robot will move after the wake word.\nMake sure the area is clear and someone is watching.',
     '电机已上电，唤醒后机器人会真的移动。\n请确认周围没有障碍，并且有人看着它。'))) return;
   notice('');
-  explain(await post('/api/start', {understand: choice.understand, task_type: choice.task, object_name: choice.object, pause_after: pauseList(), start_at: startAt()}));
+  const preset = mode === 'manual';
+  const reply = await post('/api/start', {
+    understand: mode,
+    task_type: preset ? choice.task : '',
+    object_name: preset ? choice.object : '',
+    pause_after: pauseList(),
+    start_at: preset ? startAt() : '',
+  });
+  if (explain(reply)) choice.understand = mode;
 }
 export const control = async operation => explain(await post('/api/control', {operation}));
 

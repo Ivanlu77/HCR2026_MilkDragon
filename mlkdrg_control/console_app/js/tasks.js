@@ -9,7 +9,7 @@ export function build() {
       <div class="card">
         <h2>${T('How the command is decided', '指令怎么定')}</h2>
         <div class="seg block" id="t-mode" role="group">
-          <button data-mode="manual">${T('Chosen here', '这里指定')}</button><button data-mode="llm">${T('LLM understands', 'LLM 听懂')}</button>
+          <button data-mode="manual">${T('Chosen here', '这里指定')}</button><button data-mode="llm">${T('Follow spoken command', '按语音指令')}</button>
         </div>
         <p class="fine" id="t-mode-hint"></p>
         <div class="choices" id="t-tasks"></div>
@@ -69,7 +69,7 @@ export function build() {
     choice.all = e.target.checked; save(); update();
     if (active()) pushBreakpoints().then(r => { if (!r.ok) explain(r); });
   });
-  $('t-start').addEventListener('click', startRun);
+  $('t-start').addEventListener('click', () => startRun(choice.understand));
   $('t-continue').addEventListener('click', () => control('CONTINUE'));
   $('t-confirm').addEventListener('click', () => control('CONFIRM'));
   $('t-reset').addEventListener('click', () => control('RESET'));
