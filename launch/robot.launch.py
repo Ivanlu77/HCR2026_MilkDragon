@@ -134,18 +134,6 @@ def generate_launch_description():
         condition=IfCondition(arm_real),
         output='screen',
     )
-    stop = Node(
-        package='mlkdrg_control',
-        executable='safety_stop',
-        output='screen',
-        remappings=[(
-            '/cmd_vel_stop',
-            PythonExpression([
-                "'/cmd_vel' if '", mode, "' == 'turn' else '/cmd_vel_stop'"
-            ]),
-        )],
-    )
-
     return LaunchDescription([
         DeclareLaunchArgument(
             'mode', default_value='task',
@@ -185,7 +173,6 @@ def generate_launch_description():
         DeclareLaunchArgument('second_camera', default_value='/dev/video2'),
         # Out of 1000. Low on purpose: enough to hold a pill bottle.
         DeclareLaunchArgument('max_gripper_torque', default_value='150'),
-        stop,
         navigation,
         tasks,
         bridge,

@@ -15,10 +15,9 @@ hooks to the Task Manager:
 * While the robot waits for the user to load or empty its tray
   (``WAIT_LOAD`` / ``WAIT_TAKE``), "done" and the like become ``CONFIRM``.
 * No command, or one that was not understood, becomes ``LISTEN_END``.
-* While the robot is moving, "stop" needs no wake word: the loop listens
-  for it all the time and it goes to ``/stop`` (``safety_stop``), which
-  cancels the task and holds the base. "Stop" given as a command after
-  the wake word does the same.
+* KWS routes "stop" to the latched software emergency stop on
+  ``/estop`` in any voice mode. "Finish" and "Thank you" confirm
+  receipt in ``WAIT_TAKE`` so the task proceeds to its return step.
 * An accepted wake word that needs no turn is answered with a small
   left-right wiggle of the base (``wake_wiggle``), so the user can see
   the robot heard them even without a speaker.
@@ -47,12 +46,14 @@ import argparse
 from datetime import datetime
 import json
 import math
+import os
 from pathlib import Path
 import sys
 import threading
 import time
 from urllib.parse import urlparse
 
+from action_msgs.msg import GoalStatus, GoalStatusArray
 from geometry_msgs.msg import Twist
 from mlkdrg_control import direction_calibration, task_parser
 from mlkdrg_control.xvf_service import default_repo_dir, MicService
@@ -60,14 +61,21 @@ import rclpy
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
-from std_msgs.msg import Empty
+from std_msgs.msg import Bool
 from xlerobot_interfaces.msg import TaskStatus
 from xlerobot_interfaces.srv import SubmitTask, TaskControl, Wake
 
 WAIT_STATES = ('WAIT_LOAD', 'WAIT_TAKE')
-# States in which "stop" is listened for without a wake word.
-MOVING_STATES = ('TURNING_TO_USER', 'NAVIGATING', 'ALIGNING', 'MANIPULATING',
-                 'RETURNING')
+# Suppress new wake interactions while navigation owns the base.
+NAVIGATING_STATES = ('NAVIGATING', 'ALIGNING', 'RETURNING')
+# Actions that drive the base whoever sent them (a task, the console's
+# map page, a script): while one has a goal running, the new wakes are ignored too.
+DRIVING_ACTIONS = ('/navigation/move_to', '/navigate_to_pose',
+                   '/object_approach/align')
+
+
+# Priority of the voice process (0 normal, 19 lowest): below navigation.
+VOICE_NICE = 10
 
 
 class VoiceNode(Node):
@@ -122,11 +130,12 @@ class VoiceNode(Node):
         self.turning = False
         self.turn_over = threading.Event()
         self.say_out_loud = None
-        self.stop_pub = self.create_publisher(Empty, '/stop', 5)
+        self.estop_pub = self.create_publisher(Bool, '/estop', 5)
         self.velocity_pub = self.create_publisher(
             Twist, str(self.get_parameter('cmd_vel_topic').value), 5
         )
         self.wiggling = threading.Lock()
+        self.driving = {}    # action name -> whether a goal is running
 
         self.wake_client = self.create_client(Wake, '/interaction/wake')
         self.submit_client = self.create_client(SubmitTask, '/task/submit')
@@ -141,6 +150,27 @@ class VoiceNode(Node):
                 durability=DurabilityPolicy.TRANSIENT_LOCAL,
             ),
         )
+        status_qos = QoSProfile(
+            depth=1, reliability=ReliabilityPolicy.RELIABLE,
+            durability=DurabilityPolicy.TRANSIENT_LOCAL)
+        for action in DRIVING_ACTIONS:
+            self.create_subscription(
+                GoalStatusArray, f'{action}/_action/status',
+                lambda message, action=action: self._on_goals(
+                    action, message),
+                status_qos,
+            )
+
+    def _on_goals(self, action, message):
+        running = (GoalStatus.STATUS_ACCEPTED, GoalStatus.STATUS_EXECUTING,
+                   GoalStatus.STATUS_CANCELING)
+        self.driving[action] = any(
+            goal.status in running for goal in message.status_list)
+
+    def navigating(self):
+        """Return whether the base is driving somewhere and wakes should be ignored."""
+        return (self.state in NAVIGATING_STATES
+                or any(self.driving.values()))
 
     # ---- Task Manager link -------------------------------------------
 
@@ -253,20 +283,26 @@ class VoiceNode(Node):
 
     def on_event(self, name, **data):
         """Take one event from the voice loop."""
-        if name == 'watch_stop':
-            return self.state in MOVING_STATES
+        if name == 'paused':
+            return self.navigating()
         if name == 'ready':
             self.say_out_loud = data['say']
             return None
         if name == 'stop':
-            # Heard without a wake word while the robot was moving.
-            self.stop_pub.publish(Empty())
+            self.estop_pub.publish(Bool(data=True))
             self.log('stop', text=data['text'], source='always_listening',
                      state=self.state)
             self.report(f'STOP heard while {self.state}: '
                         f'"{data["text"]}"', warn=True)
-            self.say('Stopping.')
             return None
+        if name == 'handover':
+            text = data['text']
+            # Okay can confirm loading; Finish and Thank you confirm receipt.
+            if self.state != 'WAIT_TAKE' and not (
+                    self.state == 'WAIT_LOAD' and text == 'okay'):
+                return False
+            self._on_command(text, None)
+            return True
         if name == 'wake':
             self.interaction += 1
             return self._on_wake(data['event'], data['turn_to'])
@@ -420,9 +456,8 @@ class VoiceNode(Node):
         self.log_command(text, meaning, parsed.source, trace)
         try:
             if parsed.kind == 'stop':
-                # safety_stop holds the base and cancels as well; the
-                # direct CANCEL is for when it is not running.
-                self.stop_pub.publish(Empty())
+                # Latch the software emergency stop and cancel the task.
+                self.estop_pub.publish(Bool(data=True))
                 response = self.control('CANCEL')
                 outcome = ('cancel sent' if response.success
                            else f'nothing to cancel ({response.error})')
@@ -544,6 +579,14 @@ class VoiceNode(Node):
 
 def main(args=None):
     """Run the voice node."""
+    # KWS runs continuously. Speech-to-text runs for task commands. On the Jetson
+    # that is one to two cores, which starved navigation (obstacle cloud
+    # at 2 Hz, the collision monitor stopping the base). A lower priority
+    # gives the CPU to navigation first; threads started later inherit it.
+    try:
+        os.nice(VOICE_NICE)
+    except OSError:
+        pass
     rclpy.init(args=args)
     node = VoiceNode()
 

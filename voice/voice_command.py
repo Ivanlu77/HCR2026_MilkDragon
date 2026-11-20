@@ -1,7 +1,9 @@
 """Wake word -> answer and turn to the speaker -> record one spoken command -> English speech-to-text -> LLM plan.
 
 While the robot is moving (on_event("watch_stop") is true) the loop also listens for "stop" without a wake word,
-and it can speak (text-to-speech) if the voice model from download_models.py is there.
+and it can speak (text-to-speech) if the voice model from download_models.py is there. While on_event("paused") is
+true (the robot is navigating) and no wake word is being answered, the mic is ignored: no wake word, no "stop",
+no speech-to-text, so the CPU goes to navigation.
 
 Run voice/download_models.py once first, then:
     python voice/voice_command.py --speaker default                       # local mic, no direction, no turn
@@ -10,37 +12,39 @@ Run voice/download_models.py once first, then:
 import argparse
 import json
 import queue
-import re
 import sys
 import time
 import wave
 from datetime import datetime
+from math import gcd
 
 import numpy as np
 import sherpa_onnx
 import sounddevice as sd
-from openwakeword.model import Model
 
 import command_parser
+from keyword_spotter import create_spotter
+from scipy.signal import resample_poly
 from wake_response import SimulatedTurn, WakeResponse, build_wake_event
-from wake_test import (BLOCK_SIZE, DEVICE_HINT, MODEL_PATHS, MUTE_TAIL, SAMPLE_RATE, SOUND_DIR, THRESHOLD,
+from wake_test import (BLOCK_SIZE, DEVICE_HINT, MUTE_TAIL, SAMPLE_RATE, SOUND_DIR, THRESHOLD,
                        VOICE_DIR, find_device, load_wav, make_beep, output_rate)
 from xvf_client import DirectionHistory, XvfClient, check_health
 
 ASR_DIR = VOICE_DIR / "models" / "sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8"
 VAD_MODEL = VOICE_DIR / "models" / "silero_vad.onnx"
 RECORDINGS_DIR = VOICE_DIR / "recordings"
+# Speech-to-text threads. Two keep a short command at about a second on the
+# Jetson while leaving the other cores to navigation; it runs for every
+# short stretch of speech heard, noise included.
+ASR_THREADS = 2
 END_SILENCE = 0.8     # seconds of silence that ends a command
 NO_SPEECH_TIMEOUT = 5.0
 MAX_COMMAND = 10.0
 CUE_TAIL = 0.1        # seconds to stay deaf after the "speak now" beep; short so the first word isn't cut off
 TTS_DIR = VOICE_DIR / "models" / "vits-piper-en_US-amy-low"
-# The wake word as the speech-to-text model writes it, mis-hearings included. It backs up the wake-word model:
-# either one wakes the robot.
-WAKE_PHRASE = re.compile(r"\b(milk|mill|mil|melk|mick|mec|meck|mc|mac|make|nick)[\s-]*dragons?\b|\bmilkdragons?\b",
-                         re.IGNORECASE)
-STOP_SILENCE = 0.3    # a spoken "stop" ends sooner than a command
-STOP_MAX = 3.0        # longer speech than this is not a "stop": it is not transcribed
+KWS_MODEL = VOICE_DIR / "models" / "sherpa-onnx-kws-zipformer-zh-en-3M-2025-12-20"
+WAKE_NAMES = {"NAILONG": "hey_nailong", "MILK_DRAGON": "MilkDragon"}
+HANDOVER_WORDS = {"OKAY": "okay", "FINISH": "finish", "THANK_YOU": "thank you"}
 
 
 def make_recognizer():
@@ -50,7 +54,7 @@ def make_recognizer():
         joiner=str(ASR_DIR / "joiner.int8.onnx"),
         tokens=str(ASR_DIR / "tokens.txt"),
         model_type="nemo_transducer",
-        num_threads=4,
+        num_threads=ASR_THREADS,
     )
 
 
@@ -62,16 +66,6 @@ def make_vad():
     config.silero_vad.max_speech_duration = MAX_COMMAND
     config.sample_rate = SAMPLE_RATE
     return sherpa_onnx.VoiceActivityDetector(config, buffer_size_in_seconds=MAX_COMMAND + 5)
-
-
-def make_stop_vad():
-    config = sherpa_onnx.VadModelConfig()
-    config.silero_vad.model = str(VAD_MODEL)
-    config.silero_vad.min_silence_duration = STOP_SILENCE
-    config.silero_vad.min_speech_duration = 0.2
-    config.silero_vad.max_speech_duration = STOP_MAX
-    config.sample_rate = SAMPLE_RATE
-    return sherpa_onnx.VoiceActivityDetector(config, buffer_size_in_seconds=30)
 
 
 def make_tts():
@@ -129,6 +123,8 @@ def build_parser():
     parser.add_argument("--mic", help="input device index or name substring (default: reSpeaker, else system default)")
     parser.add_argument("--speaker", help="output device index or name substring, or 'default' "
                                           "(default: reSpeaker output, else system default)")
+    parser.add_argument("--mic-rate", type=int, default=SAMPLE_RATE,
+                        help="local microphone capture rate in Hz (default: 16000)")
     parser.add_argument("--threshold", type=float, default=THRESHOLD)
     parser.add_argument("--no-save", action="store_true", help="don't keep recordings in voice/recordings/")
     parser.add_argument("--no-llm", action="store_true", help="only transcribe, don't turn the command into a plan")
@@ -153,11 +149,14 @@ def run(args, turner, on_event=None):
     """The voice loop. turner.turn(yaw_rad) turns the robot. on_event(name, **data) is told what happens:
     If it returns "ask" for a "command" event, the robot asks the user to repeat and listens again.
     wake, listening, command, no_command. Also: "ready" gives it say(text), which speaks and returns when done;
-    "watch_stop" asks whether to listen for "stop" without a wake word (true while the robot moves); "stop" tells it
-    that was heard."""
+    "stop" reports an emergency keyword in any mode; "handover" offers tray confirmations."""
     on_event = on_event or (lambda name, **data: None)
     command_parser.provider = args.llm
     use_xvf = args.audio_source == "xvf"
+    mic_rate = SAMPLE_RATE if use_xvf else getattr(args, "mic_rate", SAMPLE_RATE)
+    if mic_rate <= 0:
+        raise ValueError("Microphone capture rate must be positive")
+    rate_divisor = gcd(SAMPLE_RATE, mic_rate)
 
     def resolve(arg, kind):
         if arg == "default":
@@ -183,10 +182,13 @@ def run(args, turner, on_event=None):
     print(f"Speaker: {sd.query_devices(speaker if speaker is not None else sd.default.device[1])['name']} @ {rate} Hz")
 
     t = time.time()
-    wake_model = Model(wakeword_models=[str(p) for p in MODEL_PATHS], inference_framework="onnx")
+    spotter = create_spotter(sherpa_onnx, argparse.Namespace(
+        model_dir=KWS_MODEL, keywords=VOICE_DIR / "keywords.txt",
+        score=1.0, threshold=args.threshold, trailing_blanks=1,
+    ))
+    stream = spotter.create_stream()
     recognizer = make_recognizer()
     vad = make_vad()
-    stop_vad = make_stop_vad()
     tts = make_tts()
     print(f"Models loaded in {time.time() - t:.1f}s" + ("" if tts else " (no speech model: the robot will not talk)"))
 
@@ -196,7 +198,7 @@ def run(args, turner, on_event=None):
     ask_sound = load_wav(ask_path, rate) if ask_path.exists() else np.concatenate(
         [make_beep(rate, freq=440), np.zeros(int(rate * 0.12), dtype=np.float32), make_beep(rate, freq=440)])
     sounds = {name: load_wav(SOUND_DIR / f"{name}.wav", rate) if (SOUND_DIR / f"{name}.wav").exists() else beep
-              for name in wake_model.models}
+              for name in WAKE_NAMES.values()}
 
     blocks = queue.Queue()
 
@@ -207,8 +209,9 @@ def run(args, turner, on_event=None):
     if use_xvf:
         audio = XvfClient(args.xvf_url, blocks, BLOCK_SIZE, directions)
     else:
-        audio = sd.InputStream(samplerate=SAMPLE_RATE, channels=min(2, mic_info["max_input_channels"]), dtype="int16",
-                               device=mic, blocksize=BLOCK_SIZE, callback=on_audio)
+        audio = sd.InputStream(samplerate=mic_rate, channels=min(2, mic_info["max_input_channels"]), dtype="int16",
+                               device=mic, blocksize=round(BLOCK_SIZE * mic_rate / SAMPLE_RATE),
+                               callback=on_audio)
 
     def say(text):
         """Speak, and come back when it has been said. The caller drops what the mic heard meanwhile."""
@@ -221,40 +224,20 @@ def run(args, turner, on_event=None):
             print(f"  [say] failed: {e}")
 
     on_event("ready", say=say)
-    print(f"\nSay a wake word ({', '.join(wake_model.models)}). Press Ctrl+C to stop.")
+    print(f"\nSay a wake word ({', '.join(WAKE_NAMES.values())}). Press Ctrl+C to stop.")
     mode = "wake"         # wake -> respond (answer + turn) -> (beep) -> command -> wake
     response = None
-    watching = False
+    def detect_keyword(samples):
+        stream.accept_waveform(SAMPLE_RATE, samples)
+        while spotter.is_ready(stream):
+            spotter.decode_stream(stream)
+        result = spotter.get_result(stream)
+        keyword = result if isinstance(result, str) else getattr(result, "keyword", "")
+        if keyword:
+            spotter.reset_stream(stream)
+        return keyword
 
-    def short_speech(block):
-        """Return what was said in the short stretches of speech this block completes (usually nothing)."""
-        texts = []
-        stop_vad.accept_waveform(block.astype(np.float32) / 32768)
-        while not stop_vad.empty():
-            segment = np.array(stop_vad.front.samples, dtype=np.float32)
-            stop_vad.pop()
-            if len(segment) > STOP_MAX * SAMPLE_RATE:
-                continue
-            text = transcribe(recognizer, segment)
-            print(f'  [listen] heard {len(segment) / SAMPLE_RATE:.1f}s: "{text}"')
-            if text:
-                texts.append(text)
-        return texts
-
-    def heard_wake_word(block, now, spoken=None):
-        """Return the answer in progress if this block completes a wake word, else None.
-
-        spoken: the words, when speech-to-text heard the wake word in what was just said."""
-        scores = wake_model.predict(block)
-        name, score = max(scores.items(), key=lambda kv: kv[1])
-        if spoken is not None:
-            name = "MilkDragon" if "MilkDragon" in sounds else next(iter(sounds))
-            print(f'\nWake word by speech-to-text: "{spoken}"')
-            wake_model.reset()
-        elif score < args.threshold:
-            return None
-        else:
-            print(f"\nWake word: {name} (score {score:.3f})")
+    def heard_wake_word(name, now):
         direction = directions.estimate(now) if directions else None
         frame_id = directions.frame_id if directions else ""
         event = build_wake_event(name, direction, frame_id)
@@ -265,7 +248,7 @@ def run(args, turner, on_event=None):
         if on_event("wake", event=event, turn_to=turn_to) == "ignore":
             # Nobody is waiting for a wake word: no answer, no beep, no recording.
             print("  [wake] ignored")
-            wake_model.reset()
+            spotter.reset_stream(stream)
             return None
         sd.play(sounds[name], rate, device=speaker)
         # sd.play can take ~0.5 s to open the device, so time the answer from when it returns.
@@ -278,33 +261,24 @@ def run(args, turner, on_event=None):
                 block = blocks.get()
                 now = time.monotonic()
                 if directions:
-                    # Only the user's speech counts: not our own voice or a turn in progress. Readings during the
-                    # command are kept too: the robot has stopped by then, so they show where the user is now.
                     directions.set_listening(response is None and mode in ("wake", "command"))
-                # Ignore the mic during the answer, the turn and the beep so none of them can trigger the wake word
-                # or end up in the command. The beep tells the user the robot has finished and is listening.
-                # Short stretches of speech are transcribed all the time, except while a command is recorded:
-                # "stop" needs no wake word while the robot moves, and "milk dragon" in the text wakes the robot
-                # like the wake-word model does.
-                listen = mode != "command"
-                if listen != watching:
-                    watching = listen
-                    stop_vad.reset()
-                spoken_wake = None
-                if listen:
-                    watch_stop = bool(on_event("watch_stop"))
-                    for words in short_speech(block):
-                        if watch_stop and command_parser.STOP_WORDS.search(words):
-                            print(f'\n  STOP heard: "{words}"')
-                            on_event("stop", text=words)
-                            stop_vad.reset()
-                            wake_model.reset()
-                            response, mode, spoken_wake = None, "wake", None
-                            while not blocks.empty():  # drop what queued up, our own "Stopping." included
-                                blocks.get_nowait()
-                            break
-                        if mode == "wake" and response is None and WAKE_PHRASE.search(words):
-                            spoken_wake = words
+                samples = block.astype(np.float32) / 32768
+                if mic_rate != SAMPLE_RATE:
+                    samples = resample_poly(samples, SAMPLE_RATE // rate_divisor,
+                                            mic_rate // rate_divisor)
+                keyword = detect_keyword(samples)
+                if keyword == "STOP":
+                    on_event("stop", text="stop")
+                    sd.stop()
+                    response, mode = None, "wake"
+                    vad.reset()
+                    continue
+                if response is None and keyword in HANDOVER_WORDS:
+                    if on_event("handover", text=HANDOVER_WORDS[keyword]):
+                        mode = "wake"
+                        vad.reset()
+                        continue
+
                 if response is not None:
                     if not response.done(now):
                         continue
@@ -316,26 +290,28 @@ def run(args, turner, on_event=None):
                         continue
                     if mode == "command":
                         vad.reset()
-                        wake_model.reset()  # forget the wake word that started this, so it cannot count twice
+                        spotter.reset_stream(stream)  # forget the wake word that started this, so it cannot count twice
                         command_start = now
                         heard_speech = False
                         print("Speak your command now...")
                         on_event("listening")
 
                 if mode == "wake":
-                    response = heard_wake_word(block, now, spoken_wake)
+                    name = WAKE_NAMES.get(keyword)
+                    if name is None or on_event("paused"):
+                        continue
+                    response = heard_wake_word(name, now)
                     if response is not None:
                         mode = "respond"
                     continue
 
                 # A wake word instead of a command: the user is calling again, usually because the robot is not
                 # facing them. Answer it like the first one, so the robot can turn again and then listen afresh.
-                response = heard_wake_word(block, now)
-                if response is not None:
+                name = WAKE_NAMES.get(keyword)
+                if name and (response := heard_wake_word(name, now)) is not None:
                     mode = "respond"
                     continue
 
-                samples = block.astype(np.float32) / 32768
                 vad.accept_waveform(samples)
                 speaking = vad.is_speech_detected()
                 heard_speech = heard_speech or speaking
@@ -350,7 +326,7 @@ def run(args, turner, on_event=None):
                         print("\nNo command heard, going back to sleep.")
                         on_event("no_command")
                         mode = "wake"
-                        wake_model.reset()
+                        spotter.reset_stream(stream)
                         continue
 
                 command = np.array(vad.front.samples, dtype=np.float32)
@@ -377,10 +353,10 @@ def run(args, turner, on_event=None):
                     continue
 
                 mode = "wake"
-                wake_model.reset()
+                spotter.reset_stream(stream)
                 while not blocks.empty():  # drop audio that queued up while transcribing
                     blocks.get_nowait()
-                print(f"\nSay a wake word ({', '.join(wake_model.models)}).")
+                print(f"\nSay a wake word ({', '.join(WAKE_NAMES.values())}).")
     except KeyboardInterrupt:
         print("\nStopped.")
 

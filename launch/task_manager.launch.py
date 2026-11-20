@@ -203,6 +203,16 @@ def generate_launch_description():
         }],
     )
 
+    stop = Node(
+        package='mlkdrg_control',
+        executable='safety_stop',
+        output='screen',
+        remappings=[('/cmd_vel_stop', PythonExpression([
+            "'/cmd_vel' if '", LaunchConfiguration('base'),
+            "' == 'true' else '/cmd_vel_stop'",
+        ]))],
+    )
+
     return LaunchDescription([
         DeclareLaunchArgument('venv_python', default_value=str(venv_python)),
         DeclareLaunchArgument('base', default_value='true'),
@@ -256,6 +266,7 @@ def generate_launch_description():
         base,
         move_to,
         manager,
+        stop,
         detection,
         sim,
         console,

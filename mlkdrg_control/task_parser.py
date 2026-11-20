@@ -28,7 +28,7 @@ TRASH = re.compile(
 # Said after loading or emptying the tray, to send the robot on its way.
 CONFIRM_WORDS = re.compile(
     r'\b(done|finished|ready|go|okay|ok|taken|took|got it|thanks|thank you'
-    r'|loaded|all set|continue)\b', re.IGNORECASE
+    r'|finish|loaded|all set|continue)\b', re.IGNORECASE
 )
 BOX = re.compile(r'\bbox\b', re.IGNORECASE)
 TABLE = re.compile(r'\b(table|desk)\b', re.IGNORECASE)

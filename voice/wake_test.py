@@ -6,7 +6,6 @@ from pathlib import Path
 
 import numpy as np
 import sounddevice as sd
-from openwakeword.model import Model
 
 VOICE_DIR = Path(__file__).resolve().parent
 MODEL_PATHS = [VOICE_DIR / "MilkDragon.onnx", VOICE_DIR / "hey_nailong.onnx"]
@@ -59,6 +58,8 @@ def load_wav(path, rate):
 
 
 def main():
+    from openwakeword.model import Model
+
     parser = argparse.ArgumentParser()
     parser.add_argument("--mic", help="input device index or name substring (default: reSpeaker, else system default)")
     parser.add_argument("--speaker", help="output device index or name substring, or 'default' "

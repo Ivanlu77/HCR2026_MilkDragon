@@ -44,8 +44,10 @@ export const ERROR_TEXT = {
   UNKNOWN_OPERATION: ['The arm has no such operation', '机械臂没有这个动作'], UNKNOWN_TEACH_COMMAND: ['Unknown teaching command', '未知的示教指令'],
   NO_JOINT_STATES: ['The arm reports no joint angles: is the arm bridge running?', '读不到机械臂关节角：机械臂桥在运行吗？'],
   ARM_SERVER_UNAVAILABLE: ['The arm server is not running (start with arm:=real or arm:=sim)', '机械臂服务没有运行（启动时加 arm:=real 或 arm:=sim）'],
+  UNKNOWN_ODOM_MODE: ['No such odometry mode', '没有这种里程计模式'], NO_ODOM_SELECT: ['The odometry filter is not running under this launch, so it cannot be changed here', '这次启动里没有运行里程计滤波器，这里无法切换'],
   ARM_BUSY: ['The arm is already doing an operation', '机械臂正在执行别的动作'], ALIGN_SERVER_UNAVAILABLE: ['Object alignment is not running (object_depth.launch.py)', '物体对准没有运行（object_depth.launch.py）'],
   TOOL_RUNNING: ['Another tool is running: stop it first', '有别的工具在运行，请先停掉'], UNKNOWN_TOOL: ['No such tool', '没有这个工具'], NO_RECORD_SCRIPT: ['No recording script is configured', '没有配置录制脚本'],
+  NOT_LOCALIZED_YET: ['Localize first, then call the robot: it has not matched the map yet. Turn the camera towards a mapped part of the room (Manual), wait for "Localized" at the top, then press Start.', '先定位再叫：机器人还没和地图匹配上。到“手动”页让相机对着建图时看过的地方慢慢转，等顶部显示“已定位”后再点开始。'],
   NOT_WAITING: 'Not waiting for a user confirmation', NOT_FAILED: 'Not in the failed state', NO_ACTIVE_TASK: 'No task is running',
 };
 // Why a task stopped, for the errors of docs/INTERFACE_SPEC.md and
@@ -110,8 +112,16 @@ export const understood = text => String(text).replace(/^(FETCH_BOX|FETCH_TABLE|
 export const stateTone = s => !s ? 'off' : s === 'FAILED' ? 'error' : s === 'PAUSED' || s.startsWith('WAIT') ? 'warn' : s === 'IDLE' || s === 'CANCELED' ? 'idle' : s === 'COMPLETED' ? 'ok' : 'busy';
 
 // ---- the user's choices; kept across reloads (same key as the classic page) ----
-export const choice = {understand: 'manual', task: 'FETCH_BOX', bp: [], all: false, startAt: '', object: '', linear: 0.15, angular: 0.8, costmap: true};
+export const choice = {understand: 'llm', task: 'FETCH_BOX', bp: [], all: false, startAt: '', object: '', linear: 0.15, angular: 0.8, costmap: true};
 try { Object.assign(choice, JSON.parse(localStorage.getItem('mlkdrg-debug') || '{}')); } catch (e) { /* private mode */ }
+// Move existing browsers off the former default, which always fetched a box.
+try {
+  if (!localStorage.getItem('mlkdrg-voice-default-v1')) {
+    choice.understand = 'llm';
+    localStorage.setItem('mlkdrg-debug', JSON.stringify(choice));
+    localStorage.setItem('mlkdrg-voice-default-v1', '1');
+  }
+} catch (e) { /* private mode */ }
 export const save = () => { try { localStorage.setItem('mlkdrg-debug', JSON.stringify(choice)); } catch (e) { /* private mode */ } };
 
 // ---- the backend's latest reply ----
