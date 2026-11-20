@@ -383,7 +383,11 @@ def run(args, turner, on_event=None):
                 spoken = len(command) / SAMPLE_RATE + END_SILENCE
                 user_direction = directions.estimate(now, window=spoken) if directions else None
                 plan = command_parser.handle(text) if text and not args.no_llm else None
-                wanted = on_event("command", text=text, plan=plan, user_direction=user_direction)
+                # When the words were said, in unix seconds (what the robot saw meanwhile, e.g. gaze, lines up).
+                said_end = t - END_SILENCE
+                spoken_at = (said_end - len(command) / SAMPLE_RATE, said_end)
+                wanted = on_event("command", text=text, plan=plan, user_direction=user_direction,
+                                  spoken_at=spoken_at)
                 if wanted == "ask":
                     # Noise, or words that are not a command: ask, then beep and listen again.
                     print("  [ask] not understood: asking the user to repeat")

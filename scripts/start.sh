@@ -23,6 +23,8 @@ Options:
   --dry         Do not write to the motors
   --voice       Start the voice node (voice:=true speaker:=default)
   --no-voice    Do not start the voice node
+  --gaze        While listening, lend the OAK-D to gaze to see which table
+                the user looks at (gaze:=true); needs the voice node
   --viz         Also open the RTAB-Map and RViz windows at start
                 (default: none; open them from the console's switches)
   --lan         Let other computers on the local network open the console
@@ -63,6 +65,7 @@ WHEEL_PORT=/dev/serial/by-id/usb-1a86_USB_Single_Serial_58CD176774-if00
 WHEEL_IDS='[7,8,9]'
 
 mode=full hw="" voice="" build=auto browser=true dry_run=false lan=false
+gaze=false
 viz=false
 extra=()
 for arg in "$@"; do
@@ -72,6 +75,7 @@ for arg in "$@"; do
         --dry) hw=false ;;
         --voice) voice=true ;;
         --no-voice) voice=false ;;
+        --gaze) gaze=true ;;
         --lan) lan=true ;;
         --viz) viz=true ;;
         --build) build=force ;;
@@ -168,6 +172,8 @@ if $hw; then
     if [[ "$mode" == full ]]; then nav_args+=("${hw_args[@]}"); else tm_args+=("${hw_args[@]}"); fi
 fi
 $voice && tm_args+=(voice:=true speaker:=default)
+$gaze && tm_args+=(gaze:=true)
+$gaze && ! $voice && warn "--gaze without the voice node: nothing asks gaze where the user looked"
 $lan && tm_args+=(console_host:=0.0.0.0)
 tm_args+=("${extra[@]}")
 # Navigation must load the same map set as the tasks' waypoints, and it
