@@ -154,7 +154,7 @@ export function update() {
       <button class="toggle ${s.on ? 'on' : ''}" data-switch="${esc(s.id)}" data-on="${s.on ? 1 : 0}" role="switch" aria-checked="${s.on}"
         aria-label="${esc(S(s.name))}" title="${esc(S(s.locked ? s.locked_reason : s.on ? 'Switch off' : 'Switch on'))}" ${s.locked ? 'disabled' : ''}></button></div>
     <div class="line ${s.status}"><span class="dot ${s.status}"></span><span>${esc(S(s.detail))}</span></div>
-    <dl class="kv">${s.info.map(([k, v]) => `<dt>${esc(S(k))}</dt><dd>${esc(v)}</dd>`).join('')}</dl>
+    <dl class="kv">${s.info.map(([k, v]) => `<dt>${esc(S(k))}</dt><dd>${/^https?:\/\//.test(v) ? `<a href="${esc(v)}" target="_blank" rel="noopener">${esc(v)}</a>` : esc(S(v))}</dd>`).join('')}</dl>
     ${s.hint ? `<p class="fine">${esc(S(s.hint))}</p>` : ''}${s.locked ? `<p class="fine">${esc(S(s.locked_reason))}</p>` : ''}
   </div>`).join('') || `<p class="fine">${T('None.', '没有。')}</p>`);
   const safety = snap.safety || {};

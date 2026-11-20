@@ -1,7 +1,7 @@
 // Run: one task from start to finish, for the person standing next to
 // the robot. What is happening, what they should do now, and the one
 // button that does it.
-import {$, S, STEP_TEXT, T, lacks, understood, active, choice, control, draw, esc, failure, manual, post, explain, startRun, stateTone, stateWords, stepRows, store, taskName, taskReadiness} from './core.js';
+import {$, S, STEP_TEXT, T, lacks, tableChoice, understood, active, choice, control, draw, esc, failure, manual, post, explain, startRun, stateTone, stateWords, stepRows, store, taskName, taskReadiness} from './core.js';
 import {recentEvents} from './system.js';
 import * as camera from './camera.js';
 
@@ -35,6 +35,10 @@ export function build() {
       </div>
     </div>
     <div class="col">
+      <div class="card" id="run-gaze-card" hidden>
+        <div class="card-head"><h2>${T('Gaze', '视线')}</h2><a href="#system">${T('Switch', '开关')}</a></div>
+        <div id="run-gaze"></div>
+      </div>
       <div class="card">
         <h2>${T('The four tasks', '它会做的四件事')}</h2>
         <div id="run-ready"></div>
@@ -123,9 +127,22 @@ export function update() {
       <b>${esc(S(r.step.name))}</b><span>${esc(STATUS_WORD(r))}</span></div>`).join('')
     + (task ? '' : `<div class="tick pending"><b>…</b><span>${esc(T('the task, once understood', '听懂指令后显示任务步骤'))}</span></div>`));
   const voice = snap.voice || {};
-  const lines = [['wake', T('Wake word', '唤醒词')], ['heard', T('Heard', '听到')], ['understood', T('Understood as', '理解为')], ['result', T('Result', '结果')]]
-    .filter(([key]) => voice[key]).map(([key, label]) => `<dt>${label}</dt><dd>${esc(key === 'understood' ? understood(voice[key]) : S(voice[key]))}</dd>`);
+  const lines = [['wake', T('Wake word', '唤醒词')], ['heard', T('Heard', '听到')], ['gaze', T('Looked at', '看的方向')], ['understood', T('Understood as', '理解为')],
+    ['table', T('Goes to', '去哪张桌')], ['result', T('Result', '结果')]]
+    .filter(([key]) => voice[key]).map(([key, label]) => `<dt>${label}</dt><dd>${esc(key === 'understood' ? understood(voice[key]) : key === 'table' ? tableChoice(voice[key]) : S(voice[key]))}</dd>`);
   draw('run-voice', lines.join(''));
+
+  // ---- gaze, while it is switched on
+  const gaze = snap.gaze || {};
+  $('run-gaze-card').hidden = !gaze.running;
+  if (gaze.running) {
+    const table = {left: T('left table', '左边的桌子'), middle: T('middle table', '中间的桌子'), right: T('right table', '右边的桌子')}[gaze.table] || gaze.table;
+    draw('run-gaze', `<div class="ready-row"><div>${T('State', '状态')}</div><b class="${gaze.status}">${esc(S(gaze.detail))}</b></div>
+      <div class="ready-row"><div>${T('Looking at now', '现在看的')}</div><b>${gaze.session === 'running' ? esc(table || T('no table', '没有看桌子')) + (gaze.via_robot ? T(' (through the robot)', '（视线穿过机器人）') : '') : '—'}</b></div>
+      <div class="ready-row"><div>${T('Voice uses gaze', '语音使用视线')}</div><b class="${gaze.use_gaze === false ? 'warn' : ''}">${gaze.use_gaze === true ? T('yes', '是') : gaze.use_gaze === false ? T('no', '否') : '—'}</b></div>`
+      + (gaze.hint ? `<p class="fine">${esc(S(gaze.hint))}</p>` : '')
+      + `<p class="fine">${T('The camera is lent to gaze only while the robot listens; navigation gets it back before the task drives.', '只有机器人聆听时才把相机借给视线，任务开始行驶前会还给导航。')}${gaze.page ? ` <a href="${esc(gaze.page)}" target="_blank" rel="noopener">${T('Gaze page', '视线页面')}</a>` : ''}</p>`);
+  }
 
   // ---- can each task run
   draw('run-ready', Object.keys(flows.tasks).map(key => {

@@ -87,6 +87,23 @@ window.MLKDRG_TEXT = {
   'Mount the board with its heading axis level': ['Mount the board with its heading axis level', '安装时让朝向轴保持水平'],
   'Move the board in a figure 8 to calibrate it': ['Move the board in a figure 8 to calibrate it', '拿起板子画几次 8 字来校准'],
   'Low accuracy: move the board in a figure 8 to calibrate the magnetometer': ['Low accuracy: move the board in a figure 8 to calibrate', '精度低：拿起板子画几次 8 字校准磁力计'],
+  // gaze
+  'Left table (gaze)': ['Left table', '左边的桌子'], 'Right table (gaze)': ['Right table', '右边的桌子'],
+  'Gaze (which table the user looks at)': ['Gaze (which table)', '视线（看哪张桌）'],
+  'starting (loading models)': ['Starting (loading models)', '启动中（加载模型）'],
+  'could not open the camera': ['Could not open the camera', '打不开相机'],
+  'Check that the camera driver let go of the OAK-D (/oak/stop_camera); see the gaze_node log': ['Check that the camera driver released the OAK-D; see the gaze_node log', '请确认相机驱动已释放 OAK-D（/oak/stop_camera），并查看 gaze_node 日志'],
+  'Install gaze: venv/bin/python -m pip install mediapipe==1.1.1, then venv/bin/python gaze/download_models.py (docs/GAZE.md, Setup)': ['Install gaze: venv/bin/python -m pip install mediapipe==1.1.1, then venv/bin/python gaze/download_models.py (docs/GAZE.md, Setup)', '请先装好视线程序：venv/bin/python -m pip install mediapipe==1.1.1，再运行 venv/bin/python gaze/download_models.py（见 docs/GAZE.md 的 Setup）'],
+  'voice node does not ask gaze': ['The voice node does not use gaze', '语音节点没有使用视线'],
+  'Switch gaze off and on again here, or start with --gaze': ['Switch gaze off and on again here, or start with --gaze', '在这里把视线关掉再打开，或用 --gaze 启动'],
+  'ready: camera with navigation': ['Ready: the camera is with navigation', '就绪：相机在导航那边'],
+  'taking the camera from navigation': ['Taking the camera from navigation', '正在从导航借相机'],
+  'watching: camera lent to gaze': ['Watching: the camera is lent to gaze', '正在看：相机借给了视线'],
+  'giving the camera back to navigation': ['Giving the camera back to navigation', '正在把相机还给导航'],
+  'Voice asks gaze': ['Voice uses gaze', '语音使用视线'], 'Looking at': ['Looking at', '正在看'], 'Gaze page': ['Gaze page', '视线页面'],
+  'yes': ['Yes', '是'], 'no': ['No', '否'],
+  'While the robot listens, the OAK-D is lent to gaze to see which table the user looks at; a FETCH_TABLE then goes to that table. Needs the voice node and the waypoints table_left / table_right':
+    ['While the robot listens, the OAK-D is lent to gaze to see which table the user looks at; "fetch from table" then goes to that table. Needs the voice node and the left/right table waypoints.', '机器人聆听时把 OAK-D 借给视线程序，看用户在看哪张桌子；“从桌上拿”就去那张桌。需要语音节点，并在地图上标好左、右两张桌子的路点。'],
   // errors and notices
   'The console backend does not answer': ['The console is not responding', '控制台无响应'], 'Operation failed': ['Something went wrong', '操作失败'],
   'The Task Manager does not answer: start task_manager.launch.py first': ['The mission manager is not running', '任务管理未运行'],

@@ -204,6 +204,9 @@ class GazeNode(Node):
         while rclpy.ok() and not self.stopping:
             time.sleep(period)
             if self.process is not None and self.process.poll() is not None:
+                # Say so: the console shows it instead of "starting".
+                self._publish_state({}, problem=(
+                    f'gaze.py exited ({self.process.returncode})'))
                 if restart_at is None:
                     self.get_logger().error(
                         f'gaze.py exited ({self.process.returncode}); '
@@ -232,17 +235,23 @@ class GazeNode(Node):
                     while (self.samples
                            and self.samples[0]['time'] < time.time() - KEEP_S):
                         self.samples.popleft()
-            self.state_pub.publish(String(data=json.dumps({
-                'session': self.session,
-                'gaze_session': pose.get('session'),
-                'table': target.get('table'),
-                'source': target.get('source'),
-                'via_robot': target.get('via_robot'),
-                'person': pose.get('person'),
-                'robot': pose.get('robot'),
-                'fps': pose.get('fps'),
-                'page': self.base_url,
-            })))
+            self._publish_state(pose)
+
+    def _publish_state(self, pose, problem=''):
+        """Publish /gaze/state; ``problem`` when gaze.py is not running."""
+        target = pose.get('target') or {}
+        self.state_pub.publish(String(data=json.dumps({
+            'session': self.session,
+            'gaze_session': pose.get('session'),
+            'table': target.get('table'),
+            'source': target.get('source'),
+            'via_robot': target.get('via_robot'),
+            'person': pose.get('person'),
+            'robot': pose.get('robot'),
+            'fps': pose.get('fps'),
+            'page': self.base_url,
+            'problem': problem,
+        })))
 
     # ---- lending the camera ------------------------------------------
 

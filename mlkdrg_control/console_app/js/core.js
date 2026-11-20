@@ -232,6 +232,18 @@ export function taskReadiness(task) {
   // Beyond modules and places: what the arm was taught and what the
   // fine positioning has saved (console_prereq.task_gaps).
   const gaps = ((snap.prereq && snap.prereq.gaps[task]) || []).map(([kind, name]) => ({kind, name}));
+  // With gaze on, a FETCH_TABLE can go to any table the user looks at:
+  // each of those places has to be marked and have its distance saved.
+  const where = flows.locations && flows.locations[task];
+  if (where && snap.gaze && snap.gaze.running) {
+    const seen = new Set(gaps.map(g => g.kind + g.name));
+    for (const [location, waypoint] of Object.entries(where.waypoints)) {
+      if (!snap.map.waypoints[waypoint]) places.add(waypoint);
+      for (const [kind, name] of ((snap.prereq && snap.prereq.location_gaps && snap.prereq.location_gaps[task] || {})[location] || [])) {
+        if (kind === 'reference' && !seen.has(kind + name)) { seen.add(kind + name); gaps.push({kind, name}); }
+      }
+    }
+  }
   return {modules: [...modules], places: [...places], gaps, ready: !modules.size && !places.size && !gaps.length};
 }
 export const OPERATION_NAMES = {PICK_TO_TRAY: ['Pick onto the tray', '抓到托盘'], TURN_OFF_LIGHT: ['Press the light switch', '按灯开关'], DROP_TRASH: ['Drop the trash', '倒垃圾']};
@@ -243,5 +255,14 @@ export function lacks(r) {
       : g.kind === 'motion' ? T(`arm motion "${operationName(g.name)}" not taught`, `机械臂动作“${operationName(g.name)}”没教`)
       : T(`no alignment distance saved at "${placeLabel(g.name)}"`, `“${placeLabel(g.name)}”处没存对准距离`)))
     .concat(r.modules.map(m => T(`${S(m)} not ready`, `${S(m)}未就绪`)));
+}
+// The voice node's "Table: <location> | <how>" line, for people.
+const TABLE_NAMES = {left: ['left table', '左边的桌子'], middle: ['middle table', '中间的桌子'], right: ['right table', '右边的桌子']};
+const TABLE_HOW = {words: ['named in the words', '话里说了'], gaze: ['from where the user looked', '按用户看的方向'], default: ['the usual table: no table said or looked at', '默认的桌子：没说也没看出是哪张']};
+export function tableChoice(line) {
+  const [location, how] = String(line).split('|').map(x => x.trim());
+  const where = (store.flows.locations && store.flows.locations.FETCH_TABLE || {waypoints: {}}).waypoints[location];
+  const name = TABLE_NAMES[location] ? T(...TABLE_NAMES[location]) : location;
+  return `${name}${where ? ` (${placeLabel(where)})` : ''} · ${TABLE_HOW[how] ? T(...TABLE_HOW[how]) : how}`;
 }
 export const placeLabel = id => { const wp = store.flows.waypoints.find(w => w.id === id); return wp ? S(wp.label) : id; };

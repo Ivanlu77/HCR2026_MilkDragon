@@ -101,3 +101,14 @@ def test_facing_turns_clockwise_for_a_right_turn():
     assert facing_from_yaw(30.0, 0.0, 180.0) == 150.0
     assert facing_from_yaw(-90.0, 0.0, 180.0) == 270.0
     assert facing_from_yaw(170.0, -170.0, 0.0) == 20.0
+
+
+def test_table_line_says_where_the_table_came_from():
+    """The console's "Table:" line: location and words/gaze/default."""
+    from mlkdrg_control.voice_node import table_line
+    found = {'found': True, 'table': 'left'}
+    assert table_line('the cup on the left table', 'left', found) \
+        == 'left | words'
+    assert table_line('bring me that', 'left', found) == 'left | gaze'
+    assert table_line('the cup from the table', '', None) \
+        == 'middle | default'

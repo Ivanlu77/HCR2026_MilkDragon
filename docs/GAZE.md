@@ -98,6 +98,26 @@ robot and at the middle table look the same.
    The gaze page is at <http://127.0.0.1:8091>. It says "Camera closed" except
    while the robot listens.
 
+   Or from the console: System page, *Modules you can switch here*, **Gaze**.
+   Switching it on starts `gaze_node` (with the workspace venv and the active
+   map set's waypoints) and sets the voice node's `use_gaze`; switching it off
+   does both the other way. Started with `--gaze`, the switch shows as locked.
+
+## In the console
+
+- **Map page**: `table_left` and `table_right` (Left / Right table) can be
+  marked like the other waypoints.
+- **Run page, the four tasks**: with gaze on, *Fetch from table* is only
+  ready when all three tables are marked and each has its alignment
+  distance saved.
+- **Run page, This run**: *Looked at* (the `/gaze/decide` answer) and *Goes
+  to* (which table, and whether the words, the gaze or the default chose it:
+  the voice node's `Table: <location> | words/gaze/default` line).
+- **Run page, Gaze card** (only while gaze runs): whether the camera is lent
+  to gaze, the table looked at right now, and a link to the gaze page.
+- **System page**: a *Gaze* row in Software; an error with the fix when
+  `gaze.py` exits (usually MediaPipe or the models not installed).
+
 ## Interfaces
 
 | Name | Type | Purpose |

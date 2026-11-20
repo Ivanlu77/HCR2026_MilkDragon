@@ -100,7 +100,9 @@ from mlkdrg_control import (
     robot_env,
 )
 from mlkdrg_control.nav_goal import RTABMAP_INFO
-from mlkdrg_control.task_fsm import INTERACTION_STEPS, TASK_FLOWS
+from mlkdrg_control.task_fsm import (
+    INTERACTION_STEPS, LOCATION_STEPS, TASK_FLOWS,
+)
 from nav2_msgs.action import NavigateToPose
 from nav2_msgs.msg import SpeedLimit
 from nav2_msgs.srv import ClearEntireCostmap
@@ -200,6 +202,17 @@ SWITCHES = {
         'node': 'bno_compass',
         'executable': 'bno_compass',
         'params_file': 'config/odometry_sensors.yaml',
+    },
+    # Which table the user looks at while giving a command (gaze_node,
+    # see docs/GAZE.md). Switching it also sets the voice node's
+    # use_gaze, so the two never disagree: a gaze node without the voice
+    # asking it would take the camera while listening and give it back
+    # only when the task has already started driving.
+    'gaze': {
+        'name': 'Gaze (which table the user looks at)',
+        'node': 'gaze_node',
+        'executable': 'gaze_node',
+        'voice_flag': 'use_gaze',
     },
     # The viewer windows open on this machine's screen. start.sh starts
     # the robot without them.
@@ -332,6 +345,16 @@ def flows():
     ]
     return {
         'interaction': interaction,
+        # Tasks that can go to one of several places (FETCH_TABLE at the
+        # table the user looked at): step name -> {location: waypoint}.
+        'locations': {
+            task: {
+                'step': next(name for kind, target, name in TASK_FLOWS[task]
+                             if (kind, target) == ('NAVIGATE', source)),
+                'waypoints': map_view.location_waypoints(),
+            }
+            for task, source in LOCATION_STEPS.items()
+        },
         'tasks': {
             task: [
                 {'name': name, 'kind': kind,
@@ -367,6 +390,9 @@ class Arrivals:
 VOICE_LINES = (
     ('Wake word', 'wake'), ('Heard', 'heard'),
     ('Understood as: ', 'understood'), ('Result: ', 'result'),
+    # With gaze: where the user looked, and the table a FETCH_TABLE
+    # goes to ('<location> | words/gaze/default').
+    ('Gaze: ', 'gaze'), ('Gaze unavailable', 'gaze'), ('Table: ', 'table'),
 )
 
 
@@ -383,8 +409,8 @@ def note_voice(latest, line):
         if kind == 'wake':
             latest.clear()
         elif kind == 'heard':
-            latest.pop('understood', None)
-            latest.pop('result', None)
+            for older in ('understood', 'result', 'gaze', 'table'):
+                latest.pop(older, None)
         latest[kind] = line[len(prefix):] if prefix.endswith(': ') else line
         return
 
@@ -428,6 +454,7 @@ class DebugConsole(Node):
         self.children = {}      # switch id -> the process started for it
         self.compass = None     # (arrival time, status from the node)
         self.bno = None         # the same, from bno_compass
+        self.gaze = None        # (arrival time, /gaze/state from gaze_node)
         self.addresses = []
         self.driving = None     # (when it ends, (vx, vy, wz)) from the page
         self.going = None       # the drive to a waypoint asked from the page
@@ -490,6 +517,9 @@ class DebugConsole(Node):
         )
         self.create_subscription(
             String, '/bno/compass_status', self._on_bno_status, 1
+        )
+        self.create_subscription(
+            String, '/gaze/state', self._on_gaze_state, 1
         )
         # The safety stop (see safety_stop): the page's two stop buttons.
         self.create_subscription(
@@ -572,7 +602,8 @@ class DebugConsole(Node):
         self.wanted = {
             'task_manager': ['debug_pause_after', 'debug_start_at',
                              'wake_needs_start', 'use_arm'],
-            'voice_node': ['understand', 'manual_task', 'manual_object'],
+            'voice_node': ['understand', 'manual_task', 'manual_object',
+                           'use_gaze'],
             'omni_drive': ['enable_hardware'],
             'move_to_server': ['simulate_navigation', 'turn_heading'],
             # Regulated Pure Pursuit: forward speed and the in-place turn.
@@ -616,6 +647,12 @@ class DebugConsole(Node):
     def _on_bno_status(self, message):
         try:
             self.bno = (time.monotonic(), json.loads(message.data))
+        except ValueError:
+            pass
+
+    def _on_gaze_state(self, message):
+        try:
+            self.gaze = (time.monotonic(), json.loads(message.data))
         except ValueError:
             pass
 
@@ -808,6 +845,9 @@ class DebugConsole(Node):
             status, detail)
         add(software, 'voice', 'Voice node',
             *running('voice_node' in self.nodes))
+        gaze = self.gaze_state(now)
+        add(software, 'gaze', 'Gaze (which table the user looks at)',
+            gaze['status'], gaze['detail'], hint=gaze['hint'])
         return {'hardware': hardware, 'software': software}
 
     # ---- switches ----------------------------------------------------
@@ -861,6 +901,59 @@ class DebugConsole(Node):
             detail += f', robot heading {report["bearing_deg"]:.0f} deg'
         return {'status': 'ok', 'detail': detail, 'phone': report['sender'],
                 'port': port, 'connected': True}
+
+    def gaze_state(self, now):
+        """
+        Return gaze_node's state for the page.
+
+        ``status``/``detail``/``hint`` as for the checks, plus
+        ``running``, ``use_gaze`` (the voice node asks gaze), ``session``
+        (idle / acquiring / running / releasing / error: whether the
+        camera is lent to gaze), ``table`` (looked at now), ``page``.
+        """
+        running = 'gaze_node' in self.nodes or self._owned('gaze')
+        report = None
+        if self.gaze and now - self.gaze[0] < 3.0:
+            report = self.gaze[1]
+        use_gaze = self.remote.get(('voice_node', 'use_gaze'))
+        state = {
+            'running': running, 'use_gaze': use_gaze,
+            'session': report.get('session', '') if report else '',
+            'table': (report.get('table') or '') if report else '',
+            'via_robot': bool(report.get('via_robot')) if report else False,
+            'person': bool(report.get('person')) if report else False,
+            'fps': report.get('fps') if report else None,
+            'page': report.get('page', '') if report else '',
+            'hint': '',
+        }
+        if not running:
+            state.update(status='off', detail='off')
+        elif report is None:
+            state.update(status='warn', detail='starting (loading models)')
+        elif report.get('problem'):
+            state.update(
+                status='error', detail=report['problem'],
+                hint='Install gaze: venv/bin/python -m pip install '
+                     'mediapipe==1.1.1, then venv/bin/python '
+                     'gaze/download_models.py (docs/GAZE.md, Setup)')
+        elif state['session'] == 'error':
+            state.update(
+                status='error', detail='could not open the camera',
+                hint='Check that the camera driver let go of the OAK-D '
+                     '(/oak/stop_camera); see the gaze_node log')
+        elif 'voice_node' in self.nodes and use_gaze is False:
+            state.update(
+                status='warn', detail='voice node does not ask gaze',
+                hint='Switch gaze off and on again here, or start with '
+                     '--gaze')
+        else:
+            state.update(status='ok', detail={
+                'idle': 'ready: camera with navigation',
+                'acquiring': 'taking the camera from navigation',
+                'running': 'watching: camera lent to gaze',
+                'releasing': 'giving the camera back to navigation',
+            }.get(state['session'], state['session'] or 'ready'))
+        return state
 
     def bno_state(self, now):
         """Return the BNO08x compass's status, detail and info."""
@@ -1000,6 +1093,24 @@ class DebugConsole(Node):
                     entry['hint'] = ('In the Phone IMU app, set the target to the '
                                      'address and port above; the phone and the robot '
                                      'must be on the same network')
+            if key == 'gaze':
+                gaze = self.gaze_state(now)
+                entry['status'] = gaze['status']
+                entry['detail'] = gaze['detail']
+                entry['info'] = [
+                    ['Voice asks gaze', {True: 'yes', False: 'no'}.get(
+                        gaze['use_gaze'], '—')],
+                    ['Looking at', gaze['table'] or '—'],
+                    ['Gaze page', gaze['page'] or '—'],
+                ]
+                if gaze['hint']:
+                    entry['hint'] = gaze['hint']
+                elif not gaze['running']:
+                    entry['hint'] = (
+                        'While the robot listens, the OAK-D is lent to gaze '
+                        'to see which table the user looks at; a FETCH_TABLE '
+                        'then goes to that table. Needs the voice node and '
+                        'the waypoints table_left / table_right')
             if key == 'bno':
                 bno = self.bno_state(now)
                 entry['status'] = bno['status']
@@ -1040,6 +1151,8 @@ class DebugConsole(Node):
                 share = Path(get_package_share_directory('mlkdrg_control'))
                 command += ['--ros-args', '--params-file',
                             str(share / switch['params_file'])]
+            if key == 'gaze':
+                command += ['--ros-args', *self._gaze_args()]
             try:
                 # Its own session: Ctrl+C on the launch must not reach it
                 # twice, once from the terminal and once from us.
@@ -1052,14 +1165,46 @@ class DebugConsole(Node):
             with self.lock:
                 self.children[key] = child
             self._note('INFO', f'Started {switch["name"]}')
-            return {'ok': True}
+            return self._voice_flag(switch, True)
         if not owned:
             if switch['node'] in self.nodes:
                 return {'ok': False, 'error': 'NOT_OWNED'}
             return {'ok': True}
+        # The voice stops asking first, then the node goes.
+        reply = self._voice_flag(switch, False)
         self._stop_child(key)
         self._note('INFO', f'Stopped {switch["name"]}')
-        return {'ok': True}
+        return reply
+
+    def _gaze_args(self):
+        """Return gaze_node's ROS arguments, as task_manager.launch.py gives."""
+        # The workspace venv has DepthAI and MediaPipe (docs/GAZE.md).
+        python = (Path(get_package_prefix('mlkdrg_control')).parent.parent
+                  / 'venv' / 'bin' / 'python')
+        written, _ = self._waypoint_files()
+        return ['-p', f'gaze_python:={python if python.exists() else "python3"}',
+                '-p', f'waypoint_file:={written}']
+
+    def _voice_flag(self, switch, value):
+        """Set the voice node's flag for a switch (gaze). Returns a reply."""
+        name = switch.get('voice_flag')
+        if not name:
+            return {'ok': True}
+        if 'voice_node' not in self.nodes:
+            # Nothing to tell; the voice node starts with its own value.
+            return {'ok': True, 'voice': False}
+        response = self._call(self.set_voice_params, SetParameters.Request(
+            parameters=[Parameter(name, Parameter.Type.BOOL, value)
+                        .to_parameter_msg()]))
+        if response is None:
+            return {'ok': False, 'error': 'VOICE_NODE_UNAVAILABLE'}
+        result = response.results[0]
+        if not result.successful:
+            return {'ok': False,
+                    'error': result.reason or 'PARAMETER_REJECTED'}
+        self.remote['voice_node', name] = value
+        self._note('INFO', f'Voice node: {name} = {value}')
+        return {'ok': True, 'voice': True}
 
     def _stop_child(self, key):
         with self.lock:
@@ -1720,6 +1865,20 @@ class DebugConsole(Node):
                 task: console_prereq.task_gaps(steps, arm, slots)
                 for task, steps in TASK_FLOWS.items()
             },
+            # The same for a task sent to another place (FETCH_TABLE at
+            # the table looked at): task -> {location: gaps}.
+            'location_gaps': {
+                task: {
+                    location: console_prereq.task_gaps(
+                        [(kind, waypoint if (kind, target)
+                          == ('NAVIGATE', source) else target, name)
+                         for kind, target, name in TASK_FLOWS[task]],
+                        arm, slots)
+                    for location, waypoint
+                    in map_view.location_waypoints().items()
+                }
+                for task, source in LOCATION_STEPS.items()
+            },
         }
         self.prereq = (now, value)
         return self._without_arm_gaps(value)
@@ -2148,6 +2307,7 @@ class DebugConsole(Node):
                     self.remote.get(('voice_node', 'manual_object')) or '',
             },
             'voice': dict(self.voice),
+            'gaze': self.gaze_state(time.monotonic()),
             'drive': dict(
                 zip(('topic', 'listening'), self._drive_output()[1:]),
                 max_linear=DRIVE_MAX_LINEAR, max_angular=DRIVE_MAX_ANGULAR,

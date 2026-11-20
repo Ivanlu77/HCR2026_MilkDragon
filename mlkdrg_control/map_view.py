@@ -20,7 +20,7 @@ from pathlib import Path
 import struct
 import zlib
 
-from mlkdrg_control.task_fsm import TASK_FLOWS
+from mlkdrg_control.task_fsm import LOCATION_STEPS, TABLE_WAYPOINTS, TASK_FLOWS
 import numpy as np
 import yaml
 
@@ -33,6 +33,8 @@ WAYPOINT_LABELS = {
     'user_delivery': 'In front of the user',
     'box': 'Box',
     'table': 'Table',
+    'table_left': 'Left table (gaze)',
+    'table_right': 'Right table (gaze)',
     'light_switch': 'Light switch',
     'rubbish_bin': 'Rubbish bin',
 }
@@ -45,6 +47,16 @@ HEADER = """\
 """
 
 
+def location_waypoints(pairs=TABLE_WAYPOINTS):
+    """Return {location: waypoint} from 'location:waypoint' pairs."""
+    found = {}
+    for pair in pairs:
+        location, _, waypoint = str(pair).partition(':')
+        if location.strip() and waypoint.strip():
+            found[location.strip()] = waypoint.strip()
+    return found
+
+
 def waypoint_table():
     """Return the page's waypoints: id, label and the tasks that use it."""
     used = {}
@@ -54,6 +66,13 @@ def waypoint_table():
                 used.setdefault(target, [])
                 if task not in used[target]:
                     used[target].append(task)
+    # A FETCH_TABLE at the table the user looked at drives to these.
+    for task, source in LOCATION_STEPS.items():
+        for waypoint in location_waypoints().values():
+            if waypoint != source:
+                used.setdefault(waypoint, [])
+                if task not in used[waypoint]:
+                    used[waypoint].append(task)
     names = list(WAYPOINT_LABELS) + sorted(set(used) - set(WAYPOINT_LABELS))
     return [
         {'id': name, 'label': WAYPOINT_LABELS.get(name, name),

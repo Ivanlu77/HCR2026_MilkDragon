@@ -497,3 +497,57 @@ def test_simulated_arm_needs_no_taught_motions():
     console.remote['task_manager', 'use_arm'] = False
     assert strip(value)['gaps'] == {'FETCH_BOX': [('reference', 'home')]}
     assert value['gaps'] == gaps    # the cached value is left alone
+
+
+def test_flows_tell_where_a_fetch_from_a_table_can_go():
+    """FETCH_TABLE's source step can drive to the table looked at."""
+    where = flows()['locations']['FETCH_TABLE']
+    assert where['step'] == 'go_to_source'
+    assert where['waypoints']['left'] == 'table_left'
+    assert where['waypoints']['middle'] == 'table'
+
+
+def test_gaze_and_table_lines_belong_to_the_command_just_heard():
+    """A new command drops the previous gaze and table lines."""
+    from mlkdrg_control.debug_console import note_voice
+    latest = {}
+    note_voice(latest, 'Heard: "bring me that"')
+    note_voice(latest, 'Gaze: left (70% of 20 frames)')
+    note_voice(latest, 'Table: left | gaze')
+    assert latest['gaze'] == 'left (70% of 20 frames)'
+    assert latest['table'] == 'left | gaze'
+    note_voice(latest, 'Heard: "turn off the light"')
+    assert 'gaze' not in latest and 'table' not in latest
+    note_voice(latest, 'Gaze unavailable: /gaze/decide is not available')
+    assert latest['gaze'].startswith('Gaze unavailable')
+
+
+def _gaze_console(nodes, report=None, use_gaze=None):
+    console = SimpleNamespace(
+        nodes=set(nodes), children={}, lock=threading.Lock(),
+        gaze=None if report is None else (time.monotonic(), report),
+        remote={('voice_node', 'use_gaze'): use_gaze})
+    console._owned = DebugConsole._owned.__get__(console)
+    return DebugConsole.gaze_state.__get__(console)(time.monotonic())
+
+
+def test_gaze_state_says_whether_the_camera_is_lent():
+    """Off, starting, watching, and a voice node that does not ask."""
+    assert _gaze_console([])['status'] == 'off'
+    assert _gaze_console(['gaze_node'])['detail'].startswith('starting')
+    watching = _gaze_console(
+        ['gaze_node', 'voice_node'],
+        {'session': 'running', 'table': 'right', 'page': 'http://x:8091'},
+        use_gaze=True)
+    assert watching['status'] == 'ok'
+    assert watching['table'] == 'right'
+    assert 'lent to gaze' in watching['detail']
+    unused = _gaze_console(['gaze_node', 'voice_node'],
+                           {'session': 'idle'}, use_gaze=False)
+    assert unused['status'] == 'warn'
+    broken = _gaze_console(['gaze_node'], {'session': 'error'})
+    assert broken['status'] == 'error'
+    exited = _gaze_console(['gaze_node'], {'session': 'idle',
+                                           'problem': 'gaze.py exited (1)'})
+    assert exited['status'] == 'error'
+    assert 'mediapipe' in exited['hint']

@@ -81,6 +81,22 @@ DRIVING_ACTIONS = ('/navigation/move_to', '/navigate_to_pose',
 VOICE_NICE = 10
 
 
+def table_line(text, location, gaze):
+    """
+    Return which table a FETCH_TABLE goes to and why, for the console.
+
+    ``<location> | <how>``: location is a table id of gaze/field.json
+    ('' for the usual table); how is ``words``, ``gaze`` or ``default``.
+    """
+    if not location:
+        how = 'default'
+    elif gaze_fusion.words_location(text) == location:
+        how = 'words'
+    else:
+        how = 'gaze'
+    return f'{location or "middle"} | {how}'
+
+
 class VoiceNode(Node):
     """Connect the voice loop to the Task Manager."""
 
@@ -472,14 +488,17 @@ class VoiceNode(Node):
             )
         parsed = task_parser.parse(text, waiting=waiting, trace=trace,
                                    preset=preset)
+        # Before the gaze line: the console starts a new command at "Heard".
+        self.report(f'Heard: "{text}"{where}' if text
+                    else 'Heard: no words')
         # Where the user looked while speaking (gaze_node) joins the words.
         gaze = None if waiting else self._gaze(spoken_at)
         parsed, location, gaze_note = gaze_fusion.fuse(parsed, text, gaze)
         self.log('command', text=text, parsed=vars(parsed), llm=trace,
                  state=self.state, user_after_turn_deg=after_deg,
                  gaze=gaze, location=location, gaze_note=gaze_note)
-        self.report(f'Heard: "{text}"{where}' if text
-                    else 'Heard: no words')
+        if parsed.kind == 'task' and parsed.task_type == 'FETCH_TABLE':
+            self.report('Table: ' + table_line(text, location, gaze))
         if parsed.kind == 'task':
             meaning = f'task {parsed.task_type}'
             if parsed.object_name:

@@ -110,6 +110,9 @@ FETCH_TASKS = ('FETCH_BOX', 'FETCH_TABLE')
 # Tasks that may name which of several places to go to (``location``):
 # the waypoint each task's source step drives to without one.
 LOCATION_STEPS = {'FETCH_TABLE': 'table'}
+# Where a FETCH_TABLE with a location goes by default, as
+# 'location:waypoint' (the Task Manager's ``table_waypoints``).
+TABLE_WAYPOINTS = ('left:table_left', 'middle:table', 'right:table_right')
 WAIT_STATES = ('WAIT_LOAD', 'WAIT_TAKE')
 
 
@@ -159,9 +162,7 @@ class FsmConfig:
     # Where a FETCH_TABLE with a location goes, as 'location:waypoint'.
     # The locations are the table ids of the gaze field model
     # (gaze/field.json): which table the user looked at while asking.
-    table_waypoints: tuple = (
-        'left:table_left', 'middle:table', 'right:table_right',
-    )
+    table_waypoints: tuple = TABLE_WAYPOINTS
 
 
 class TaskFsm:
