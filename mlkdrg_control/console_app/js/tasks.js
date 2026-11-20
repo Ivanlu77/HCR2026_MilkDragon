@@ -69,7 +69,7 @@ export function build() {
     choice.all = e.target.checked; save(); update();
     if (active()) pushBreakpoints().then(r => { if (!r.ok) explain(r); });
   });
-  $('t-start').addEventListener('click', () => startRun(choice.understand));
+  $('t-start').addEventListener('click', () => startRun());
   $('t-continue').addEventListener('click', () => control('CONTINUE'));
   $('t-confirm').addEventListener('click', () => control('CONFIRM'));
   $('t-reset').addEventListener('click', () => control('RESET'));
@@ -91,7 +91,7 @@ export function update() {
   for (const b of $('t-mode').children) { b.classList.toggle('on', (b.dataset.mode === 'manual') === manual()); b.disabled = running; }
   $('t-mode-hint').textContent = known ? T(`This run: ${taskName(t.task_type)}`, `本次任务：${taskName(t.task_type)}`) + (snap.voice && snap.voice.understood ? ` (${understood(snap.voice.understood)})` : '')
     : manual() ? T('The run does the task chosen below, whatever is said after the wake word. The LLM is not called.', '唤醒后不管说什么，都执行下面选中的任务，不调用 LLM。')
-    : T('The LLM chooses the task from what is said after the wake word (keyword rules without an API key). It is marked below once understood.', 'LLM 根据唤醒后说的话决定任务（没有 API 密钥时用关键词规则），听懂后会在下面标出。');
+    : T('Keywords in the spoken instruction choose the task.', '系统根据语音指令中的关键词选择任务。');
   draw('t-tasks', Object.keys(flows.tasks).map(k => {
     const r = taskReadiness(k);
     return `<button data-task="${k}" class="${k === task ? 'on' : ''}" ${running || !manual() ? 'disabled' : ''}>

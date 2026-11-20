@@ -26,14 +26,10 @@ hooks to the Task Manager:
 * A wake word the Task Manager refuses with ``NOT_STARTED`` (nobody has
   pressed Start) is ignored: no answer, no beep, nothing recorded.
 
-How a command is understood can be switched while running, which the
-debug console does when a run is started: ``understand`` is ``llm`` (the
-LLM, or keyword rules without one) or ``manual``. With ``manual`` the
-robot still turns and listens, but whatever is said, the task is
-``manual_task`` (with ``manual_object`` for the two fetch tasks). "Stop"
-and the hand-over confirmation always go by the words.
+Spoken commands are routed by keyword rules. The console's legacy
+understanding parameters remain accepted for compatibility with open pages.
 
-The wake word, audio, speech-to-text and LLM stay inside this module, as
+The wake word, audio and speech-to-text stay inside this module, as
 the spec requires. Every step is written to a JSON-lines log, including
 where the user was heard after the turn (near 0 deg when the microphone
 and the base are lined up).
@@ -97,7 +93,7 @@ class VoiceNode(Node):
         declare('threshold', 0.35)
         declare('llm', 'gemini')
         declare('use_llm', True)
-        # llm: understand the command. manual: always start manual_task.
+        # Legacy parameters accepted for existing console clients.
         declare('understand', 'llm')
         declare('manual_task', '')
         declare('manual_object', '')
@@ -125,7 +121,6 @@ class VoiceNode(Node):
         self.commands_path = log_dir / 'commands.log'
         self.turn_wait = float(self.get_parameter('turn_wait_s').value)
         self.interaction = 0
-        self.ask = None
         self.state = ''
         self.turning = False
         self.turn_over = threading.Event()
@@ -310,28 +305,11 @@ class VoiceNode(Node):
             self.log(name)
         elif name == 'no_command':
             self.log(name)
-            if self._preset() is not None and self.state == 'LISTENING':
-                # The task was chosen by hand: silence does not stop it.
-                self._on_command('', None)
-                return None
             self.report('Heard nothing: waiting for the wake word again')
             self._end_listening()
         elif name == 'command':
             return self._on_command(data['text'], data['user_direction'])
         return None
-
-    def _preset(self):
-        """Return the task chosen by hand, or None to understand speech."""
-        if str(self.get_parameter('understand').value) != 'manual':
-            return None
-        preset = task_parser.preset_task(
-            str(self.get_parameter('manual_task').value),
-            str(self.get_parameter('manual_object').value),
-        )
-        if preset is None:
-            self.report('understand is "manual" but manual_task is not a '
-                        'task: understanding the command instead', warn=True)
-        return preset
 
     def _on_wake(self, event, turn_to):
         """Report a wake word. Returns 'ignore' if it starts nothing."""
@@ -419,14 +397,13 @@ class VoiceNode(Node):
                   '(0 = facing them)')
         where = '' if after_deg is None else f' (voice from {after_deg:+.0f} deg)'
         waiting = self.state in WAIT_STATES
-        preset = None if waiting else self._preset()
-        if not text and preset is None:
+        if not text:
             # Sound, but no words: noise, or speech that was not recognised.
             self.log('command', text='', user_after_turn_deg=after_deg)
             self.report(f'Heard sound but no words{where}')
             return self._ask_or_end('unknown')
         trace = {}
-        parsed = task_parser.parse(text, self.ask, waiting, trace, preset)
+        parsed = task_parser.parse(text, waiting=waiting)
         self.log('command', text=text, parsed=vars(parsed), llm=trace,
                  state=self.state, user_after_turn_deg=after_deg)
         self.report(f'Heard: "{text}"{where}' if text
@@ -523,8 +500,7 @@ class VoiceNode(Node):
             return
 
         llm = str(param('llm').value)
-        if bool(param('use_llm').value):
-            self.ask = task_parser.make_asker(command_parser.PROVIDERS[llm])
+        self.get_logger().info('Spoken task routing: keyword rules')
 
         mode = str(param('mic_service').value)
         url = str(param('xvf_url').value)
