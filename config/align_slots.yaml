@@ -23,7 +23,11 @@ model: pill_bottle-cardboard_box-dragon_drawing_best.pt
 slots:
   box:                    # FETCH_BOX: pick from the box
     target: cardboard_box
-  table:                  # FETCH_TABLE: pick from the table
+  table:                  # FETCH_TABLE: pick from the table (the middle one)
+    target: pill_bottle
+  table_left:             # FETCH_TABLE at the table the user looked at
+    target: pill_bottle   # (gaze); waypoints table_left / table_right
+  table_right:
     target: pill_bottle
   light_switch:           # TURN_OFF_LIGHT: the 奶龙 drawing stands in for the switch
     target: dragon_drawing
