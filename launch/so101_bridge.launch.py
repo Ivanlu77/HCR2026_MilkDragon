@@ -5,7 +5,7 @@ from typing import List
 
 from ament_index_python.packages import get_package_prefix
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument, Shutdown
+from launch.actions import DeclareLaunchArgument
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
@@ -28,6 +28,7 @@ def generate_launch_description():
             'port': LaunchConfiguration('port'),
             'robot_id': LaunchConfiguration('robot_id'),
             'wrist_camera': LaunchConfiguration('wrist_camera'),
+            'prefer_oak': ParameterValue(LaunchConfiguration('prefer_oak'), value_type=bool),
             'head_camera_fallback': LaunchConfiguration(
                 'head_camera_fallback'),
             'wrist_camera_fallback': LaunchConfiguration(
@@ -58,7 +59,6 @@ def generate_launch_description():
             'max_gripper_torque': ParameterValue(
                 LaunchConfiguration('max_gripper_torque'), value_type=int),
         }],
-        on_exit=[Shutdown(reason='SO-101 bridge exited')],
     )
 
     return LaunchDescription([
@@ -70,6 +70,7 @@ def generate_launch_description():
                 '/dev/serial/by-id/'
                 'usb-1a86_USB_Single_Serial_58CD176748-if00')),
         DeclareLaunchArgument('robot_id', default_value='my_follower'),
+        DeclareLaunchArgument('prefer_oak', default_value='true'),
         DeclareLaunchArgument(
             'wrist_camera', default_value=(
                 '/dev/v4l/by-path/'

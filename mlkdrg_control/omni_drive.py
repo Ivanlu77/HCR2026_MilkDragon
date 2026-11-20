@@ -109,7 +109,10 @@ class OmniDrive(Node):
 
         if self.wheel_radius <= 0 or self.base_radius <= 0:
             raise ValueError('Wheel dimensions must be positive')
-        if self.max_raw <= 0 or self.max_raw > 2500:
+        # The STS3215 (12 V) turns at most 45 rpm, 3072 steps/s, unloaded.
+        # Above that a servo silently falls short while the others do not,
+        # so the wheels stop matching and the base drives off course.
+        if self.max_raw <= 0 or self.max_raw > 3000:
             raise ValueError('Invalid max_raw_speed')
         if self.timeout <= 0:
             raise ValueError('Timeout must be positive')

@@ -31,34 +31,31 @@ from launch.event_handlers import OnShutdown
 from launch.substitutions import (
     Command,
     LaunchConfiguration,
-    PathJoinSubstitution,
     PythonExpression,
 )
 from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
+from mlkdrg_control import odom_modes
 
 
 # odom:=<mode> -> the EKF file that fuses those sources. The mice and wheel
 # nodes run in every mode (so RViz can show each one's own track); the mode
 # only decides what the filter listens to.
-ODOM_MODES = {
-    'mice': 'ekf_mice.yaml',                    # two floor mice
-    'mouse_compass': 'ekf_mouse_compass.yaml',  # centre mouse + phone compass
-    'mouse_wheel': 'ekf_mouse_wheelyaw.yaml',   # centre mouse + wheel yaw
-    'wheel': 'ekf_wheel.yaml',                  # wheel encoders
-    'wheel_gyro': 'ekf_wheel_gyro.yaml',        # wheels + OAK-D gyro
-    'fused': 'ekf.yaml',                        # all of them
-}
+# The list itself is in mlkdrg_control/odom_modes.py, shared with the
+# odom_select node and the console.
+ODOM_MODES = odom_modes.FILES
 # Modes whose filter needs the phone compass node.
-COMPASS_MODES = ('mouse_compass', 'fused')
+COMPASS_MODES = odom_modes.COMPASS_MODES
 
 
 def check_odom_mode(context):
     mode = LaunchConfiguration('odom').perform(context)
-    if mode not in ODOM_MODES:
-        raise RuntimeError(
-            f"odom:={mode} is not one of {', '.join(ODOM_MODES)}"
-        )
+    # auto: navigation.launch.py picks by whether a map is being built;
+    # for the base on its own it is the wheels.
+    try:
+        odom_modes.resolve(mode)
+    except ValueError as problem:
+        raise RuntimeError(str(problem)) from None
     return []
 
 
@@ -151,21 +148,20 @@ def generate_launch_description():
     )
 
     # Fuses wheel/mouse translation, phone heading and the OAK-D gyro.
+    # odom_select runs robot_localization's ekf_node (as ekf_filter_node)
+    # with the file of the odom mode, and starts it again with another
+    # mode's file when the console asks on /odom/set_mode.
     ekf = Node(
-        package='robot_localization',
-        executable='ekf_node',
-        name='ekf_filter_node',
+        package='mlkdrg_control',
+        executable='odom_select',
         condition=IfCondition(LaunchConfiguration('use_ekf')),
         output='screen',
-        parameters=[PathJoinSubstitution([
-            str(share / 'config'),
+        parameters=[{
+            'mode': LaunchConfiguration('odom'),
             # A file named in ekf_config wins over the odom mode's own.
-            PythonExpression([
-                "'", LaunchConfiguration('ekf_config'), "' or ",
-                repr(ODOM_MODES), "['", LaunchConfiguration('odom'), "']",
-            ]),
-        ])],
-        remappings=[('odometry/filtered', '/odometry/filtered')],
+            'ekf_config': LaunchConfiguration('ekf_config'),
+            'config_dir': str(share / 'config'),
+        }],
     )
 
     # Optical floor mice: wheel-slip-free translation and yaw rate for the EKF.
@@ -251,7 +247,7 @@ def generate_launch_description():
         DeclareLaunchArgument('base_radius', default_value='0.12781'),
         DeclareLaunchArgument('base_height', default_value='0.05'),
         DeclareLaunchArgument('cam_pos_z', default_value='1.0'),
-        DeclareLaunchArgument('max_raw_speed', default_value='2500'),
+        DeclareLaunchArgument('max_raw_speed', default_value='3000'),
         DeclareLaunchArgument('control_rate_hz', default_value='50.0'),
         DeclareLaunchArgument('odom_source', default_value='encoder'),
         # false: skip robot_localization and let omni_drive publish

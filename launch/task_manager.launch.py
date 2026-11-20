@@ -136,6 +136,7 @@ def generate_launch_description():
         output='screen',
         parameters=[{
             'require_robot_state': flag('require_robot_state'),
+            'use_arm': flag('use_arm'),
             'wake_needs_start': flag('wait_for_start'),
             'realign_min_deg': ParameterValue(
                 LaunchConfiguration('realign_min_deg'), value_type=float
@@ -253,6 +254,7 @@ def generate_launch_description():
         DeclareLaunchArgument('console_host', default_value='127.0.0.1'),
         DeclareLaunchArgument('console_port', default_value='8090'),
         DeclareLaunchArgument('require_robot_state', default_value='false'),
+        DeclareLaunchArgument('use_arm', default_value='true'),
         # A second wake word from further off straight ahead than this
         # (degrees) turns the robot again. 0 switches that off.
         DeclareLaunchArgument('realign_min_deg', default_value='20.0'),

@@ -14,6 +14,9 @@ from mlkdrg_control.debug_console import (
     find_usb,
     flows,
     local_addresses,
+    nav_speed_percent,
+    NAV_SPEED_MAX_PERCENT,
+    NAV_SPEED_MIN_PERCENT,
     STEP_NEEDS,
 )
 from mlkdrg_control.task_fsm import TASK_FLOWS
@@ -116,7 +119,8 @@ def test_compass_disturbed_is_connected_but_flagged():
     assert (state['status'], state['connected']) == ('warn', True)
 
 
-def waiting_console(state='IDLE', nodes=('voice_node',), arm_error=''):
+def waiting_console(state='IDLE', nodes=('voice_node',), arm_error='',
+                    localized=True, simulated=False):
     """Return a stand-in console in ``state`` that records what it does."""
     import threading
 
@@ -125,6 +129,8 @@ def waiting_console(state='IDLE', nodes=('voice_node',), arm_error=''):
         status=SimpleNamespace(state=state) if state else None,
         notes=[], controls=[], debug=[], understanding=[],
         control_client=None,
+        localized_at=100.0 if localized else None,
+        remote={('move_to_server', 'simulate_navigation'): simulated},
     )
     console.set_debug = lambda pause_after, start_at: console.debug.append(
         (pause_after, start_at)
@@ -167,7 +173,6 @@ def test_start_with_the_llm_leaves_the_task_to_the_voice_node():
     assert console.understanding == [('llm', '', '')]
     assert console.controls == ['ARM']
 
-
 def test_legacy_manual_start_uses_spoken_keywords():
     console = waiting_console()
     reply = DebugConsole.start(console, {
@@ -175,6 +180,7 @@ def test_legacy_manual_start_uses_spoken_keywords():
     })
     assert reply == {'ok': True}
     assert console.understanding == [('llm', '', '')]
+
 
 
 def test_start_by_hand_needs_one_of_the_tasks():
@@ -203,6 +209,20 @@ def test_start_needs_the_voice_node():
     reply = DebugConsole.start(console, {'task_type': 'FETCH_BOX'})
     assert reply == {'ok': False, 'error': 'VOICE_NODE_UNAVAILABLE'}
     assert console.controls == []
+
+
+def test_start_waits_until_the_robot_is_localized():
+    """Localize first, then call: Start is refused until the map matched."""
+    console = waiting_console(localized=False)
+    reply = DebugConsole.start(console, {'task_type': 'FETCH_BOX'})
+    assert reply == {'ok': False, 'error': 'NOT_LOCALIZED_YET'}
+    assert console.controls == []
+    # Simulated navigation needs no map; force skips the check.
+    for console, body in (
+            (waiting_console(localized=False, simulated=True), {}),
+            (waiting_console(localized=False), {'force': True})):
+        reply = DebugConsole.start(console, {'task_type': 'FETCH_BOX', **body})
+        assert reply == {'ok': True}
 
 
 def test_start_reports_what_the_task_manager_refuses():
@@ -449,3 +469,31 @@ def test_teaching_refuses_what_it_cannot_save(tmp_path):
         'UNKNOWN_OPERATION')
     assert DebugConsole.arm_teach(
         console, {'what': 'forget'})['error'] == 'UNKNOWN_TEACH_COMMAND'
+
+
+def test_nav_speed_is_a_bounded_percentage():
+    """The page's navigation speed is clamped and must be a number."""
+    assert nav_speed_percent({'percent': 60}) == 60.0
+    assert nav_speed_percent({'percent': 0}) == NAV_SPEED_MIN_PERCENT
+    assert nav_speed_percent({'percent': 250}) == NAV_SPEED_MAX_PERCENT
+    for bad in ({}, {'percent': 'fast'}, {'percent': True},
+                {'percent': float('nan')}):
+        with pytest.raises(ValueError):
+            nav_speed_percent(bad)
+
+
+def test_simulated_arm_needs_no_taught_motions():
+    """With sim_robot, untaught arm poses are not listed as missing."""
+    from types import SimpleNamespace
+    gaps = {'FETCH_BOX': [('stow', ''), ('motion', 'PICK_TO_TRAY'),
+                          ('reference', 'home')]}
+    value = {'arm': {}, 'slots': [], 'gaps': gaps}
+    console = SimpleNamespace(nodes={'task_manager'}, remote={})
+    strip = DebugConsole._without_arm_gaps.__get__(console)
+    assert strip(value) is value
+    console.nodes.add('sim_robot')
+    assert strip(value)['gaps'] == {'FETCH_BOX': [('reference', 'home')]}
+    console.nodes.remove('sim_robot')
+    console.remote['task_manager', 'use_arm'] = False
+    assert strip(value)['gaps'] == {'FETCH_BOX': [('reference', 'home')]}
+    assert value['gaps'] == gaps    # the cached value is left alone

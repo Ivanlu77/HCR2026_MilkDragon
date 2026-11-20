@@ -13,7 +13,12 @@ Three kinds of goal, chosen by ``target_type``:
 ``WAYPOINT`` / ``POSE``
     Drive to a named waypoint or a map pose with Nav2's
     ``navigate_to_pose``, after RTAB-Map has confirmed where the robot
-    is. Needs ``navigation.launch.py``. With ``simulate_navigation:=true``
+    is. Needs ``navigation.launch.py``. Nav2 stops within its yaw goal
+    tolerance (about 11 degrees), so afterwards the heading is measured
+    in the map and, when it is off by more than
+    ``final_heading_tolerance_deg``, corrected with a ``TURN``-style
+    measured turn: the base ends facing the waypoint's own heading.
+    With ``simulate_navigation:=true``
     these goals succeed after a delay without moving, for testing task
     flows before the map and waypoints exist.
 
@@ -61,6 +66,12 @@ def yaw_of(orientation):
     return 2.0 * math.atan2(orientation.z, orientation.w)
 
 
+def heading_error(goal_degrees, yaw_radians):
+    """Return the turn (degrees, -180..180) from ``yaw`` to the goal."""
+    error = math.radians(goal_degrees) - yaw_radians
+    return math.degrees(math.atan2(math.sin(error), math.cos(error)))
+
+
 def stamp_seconds(stamp):
     """Return a message stamp as float seconds."""
     return stamp.sec + stamp.nanosec * 1e-9
@@ -97,6 +108,9 @@ class MoveToServer(Node):
         declare('turn_tolerance_deg', math.degrees(base_turn.TOLERANCE))
         declare('control_rate_hz', 50.0)
         declare('odom_timeout_s', 0.5)
+        # After Nav2: turn to the goal's heading if off by more than this
+        # (degrees, measured in the map). 0 switches the correction off.
+        declare('final_heading_tolerance_deg', 2.0)
 
         self.map_frame = str(self.get_parameter('map_frame').value)
         self.base_frame = str(self.get_parameter('base_frame').value)
@@ -184,7 +198,8 @@ class MoveToServer(Node):
         label = f'{goal.target_type} [{goal.command_id}]'
         try:
             if goal.target_type == 'TURN':
-                result.turned_degrees = await self._turn(handle)
+                result.turned_degrees = await self._turn(
+                    handle, goal.yaw_degrees, goal.timeout_s)
             elif goal.target_type in ('WAYPOINT', 'POSE'):
                 await self._navigate(handle)
             else:
@@ -220,16 +235,15 @@ class MoveToServer(Node):
 
     # ---- turning -----------------------------------------------------
 
-    async def _turn(self, handle):
-        """Turn in place by the goal's angle; return the measured turn."""
-        goal = handle.request
-        if not math.isfinite(goal.yaw_degrees):
+    async def _turn(self, handle, degrees, timeout_s=0.0):
+        """Turn in place by ``degrees``; return the measured turn."""
+        if not math.isfinite(degrees):
             raise GoalError('INVALID_TARGET')
         param = self.get_parameter
         max_rate = float(param('turn_max_rate').value)
         odom_timeout = float(param('odom_timeout_s').value)
-        target = math.radians(goal.yaw_degrees)
-        timeout = goal.timeout_s if goal.timeout_s > 0 else (
+        target = math.radians(degrees)
+        timeout = timeout_s if timeout_s > 0 else (
             base_turn.turn_timeout(target, max_rate)
         )
 
@@ -246,7 +260,7 @@ class MoveToServer(Node):
 
         source = self.estimator.source(self._now())
         self.get_logger().info(
-            f'Turning {goal.yaw_degrees:+.1f} deg, heading from {source}'
+            f'Turning {degrees:+.1f} deg, heading from {source}'
         )
         progress = base_turn.TurnProgress(heading, target)
         done = Future(executor=self.executor)
@@ -276,7 +290,7 @@ class MoveToServer(Node):
             progress.update(self.estimator.heading())
         turned = math.degrees(progress.turned)
         self.get_logger().info(
-            f'Turned {turned:+.1f} of {goal.yaw_degrees:+.1f} deg'
+            f'Turned {turned:+.1f} of {degrees:+.1f} deg'
         )
         if failure:
             problem = GoalError(failure)
@@ -439,6 +453,37 @@ class MoveToServer(Node):
             raise GoalError('CANCELED')
         if status != GoalStatus.STATUS_SUCCEEDED:
             raise GoalError('ABORTED')
+        await self._face(handle, yaw, feedback)
+
+    def _map_yaw(self):
+        """Return the base's heading in the map (radians), or None."""
+        try:
+            transform = self.buffer.lookup_transform(
+                self.map_frame, self.base_frame, Time())
+        except Exception:  # noqa: B902  no transform yet
+            return None
+        return yaw_of(transform.transform.rotation)
+
+    async def _face(self, handle, yaw_degrees, feedback):
+        """Turn to the goal's heading if Nav2 stopped short of it."""
+        tolerance = float(
+            self.get_parameter('final_heading_tolerance_deg').value)
+        if tolerance <= 0:
+            return
+        await self._wait(handle, 0.3)   # let the base come to rest
+        now = self._map_yaw()
+        if now is None:
+            self.get_logger().warn(
+                'No map heading after Nav2; heading not corrected')
+            return
+        error = heading_error(yaw_degrees, now)
+        if abs(error) <= tolerance:
+            return
+        self.get_logger().info(
+            f'Facing the goal heading: {error:+.1f} deg off after Nav2')
+        feedback.stage = 'TURNING'
+        handle.publish_feedback(feedback)
+        await self._turn(handle, error)
 
 
 def main(args=None):

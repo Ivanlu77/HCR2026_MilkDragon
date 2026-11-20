@@ -1,51 +1,17 @@
-// Manual: drive the base from the keyboard or the on-screen keys (W/S
-// forward and back, A/D slide, Q/E turn), turn it by an angle, line it
-// up with a detected object, and teach the arm its poses.
-//
-// The switch is off after every reload and whenever this workspace is
-// left, so a page left open cannot move the robot. While keys are held
-// their state is re-sent every 100 ms; the backend stops the base when
-// the repeats stop coming.
-import {$, T, active, checkIndex, choice, draw, esc, explain, operationName, placeLabel, post, save, store} from './core.js';
+// Manual: drive the base by hand (the panel of drive.js, which the Map
+// workspace shows too), line it up with a detected object, and teach the
+// arm its poses.
+import {$, T, active, choice, draw, esc, explain, notice, operationName, placeLabel, post, save, store} from './core.js';
 import * as camera from './camera.js';
+import * as drive from './drive.js';
 
-const DRIVE_KEYS = {KeyW: ['x', 1], KeyS: ['x', -1], KeyA: ['y', 1], KeyD: ['y', -1], KeyQ: ['turn', 1], KeyE: ['turn', -1]};
-const held = new Set();
-let driveOn = false, driveBusy = false, driveDirty = false, driveMoving = false, driveError = '', shown = false;
 let slot = '';      // the place whose object is being lined up with
+let shown = false, photoBusy = false, autoTimer = null, lastPhoto = '';
 
 export function build() {
   $('view-manual').innerHTML = `
   <div class="cols">
-    <div class="col">
-      <div class="card">
-        <div class="card-head"><h2>${T('Drive the base by hand', '手动开底盘')}</h2>
-          <button class="toggle" id="d-toggle" role="switch" aria-checked="false" aria-label="${T('Drive the base by hand', '手动开底盘')}"></button></div>
-        <div class="line off" id="d-line"><span class="dot"></span><span></span></div>
-        <div class="keys disabled" id="d-keys">
-          <button data-key="KeyQ">Q<small>${T('turn left', '左转')}</small></button>
-          <button data-key="KeyW">W<small>${T('forward', '前进')}</small></button>
-          <button data-key="KeyE">E<small>${T('turn right', '右转')}</small></button>
-          <button data-key="KeyA">A<small>${T('slide left', '左移')}</small></button>
-          <button data-key="KeyS">S<small>${T('back', '后退')}</small></button>
-          <button data-key="KeyD">D<small>${T('slide right', '右移')}</small></button>
-        </div>
-        <div class="speeds">
-          <label>${T('Speed', '直线速度')} <input type="number" id="d-linear" min="0.02" step="0.01"> m/s</label>
-          <label>${T('Turn rate', '转向速度')} <input type="number" id="d-angular" min="0.1" step="0.1"> rad/s</label>
-        </div>
-        <p class="fine">${T('Hold a key to move; release to stop. The base also stops if this page loses focus, is closed or loses the connection. A held key overrides navigation. The switch turns off when you leave this workspace.', '按住移动，松开就停。页面失去焦点、被关掉或断网时底盘也会停。按住按键时盖过导航。离开这个工作区后开关自动关掉。')}</p>
-        <div id="d-state"></div>
-      </div>
-      <div class="card">
-        <h2>${T('Turn on the spot', '原地转一个角度')}</h2>
-        <div class="btn-row first" id="d-turns">
-          <button class="btn" data-turn="90">${T('Left 90°', '左转 90°')}</button><button class="btn" data-turn="180">180°</button><button class="btn" data-turn="-90">${T('Right 90°', '右转 90°')}</button>
-        </div>
-        <div id="d-turn-state"></div>
-        <p class="fine">${T('A measured turn through the navigation module: within ±1.5°, no map needed, no obstacle avoidance.', '通过导航模块做闭环转向：误差 ±1.5°，不需要地图，不避障。')}</p>
-      </div>
-    </div>
+    <div class="col" id="manual-drive"></div>
     <div class="col mid">
       <div class="card">
         <div class="card-head"><h2>${T('Camera and lining up with an object', '相机与物体对准')}</h2><span class="fine" id="a-seen"></span></div>
@@ -57,6 +23,19 @@ export function build() {
     </div>
     <div class="col">
       <div class="card">
+        <div class="card-head"><h2>${T('Training photos', '训练照片')}</h2><b id="p-count"></b></div>
+        <label class="photo-name">${T('Object', '物体')} <input type="text" id="p-object" spellcheck="false" autocomplete="off"></label>
+        <div class="btn-row" id="p-picks"></div>
+        <div class="btn-row">
+          <button class="btn primary" id="p-take">${T('Take photo', '拍照')} <kbd>Space</kbd></button>
+          <button class="toggle" id="p-auto" role="switch" aria-checked="false" aria-label="${T('Take photos by themselves', '自动连拍')}"></button>
+          <span>${T('Auto every', '自动，每')} <input type="number" id="p-every" min="0.3" max="10" step="0.1"> ${T('s', '秒')}</span>
+        </div>
+        <div class="line off" id="p-line"><span class="dot"></span><span></span></div>
+        <div id="p-others"></div>
+        <p class="fine">${T('The picture in the middle (Camera view) is what is saved, at full size. Drive with the keys on the left and take 100-300 photos: near and far (0.5-3 m), from the sides, in different light. The folder name is the class name the model will learn.', '保存的是中间的相机画面（原始分辨率）。用左边的按键开车，拍 100-300 张：远近（0.5-3 米）、侧面、不同光线都要有。文件夹名就是模型要学的类别名。')}</p>
+      </div>
+      <div class="card">
         <h2>${T('Teach the arm', '机械臂示教')}</h2>
         <p class="fine first">${T('Put the arm where it should be, then record the pose. An operation moves through its poses in order and returns to the stow pose.', '把手臂摆到位，然后记下姿态。执行时按顺序经过这些姿态，最后回到收起姿态。')}</p>
         <div id="t-arm"></div>
@@ -65,13 +44,21 @@ export function build() {
     </div>
   </div>`;
   camera.mount('a-cam', ['detect', 'rgb']);
-  $('d-turns').addEventListener('click', async e => {
-    const b = e.target.closest('[data-turn]'); if (!b || b.disabled) return;
-    const degrees = Number(b.dataset.turn), snap = store.snap;
-    if (snap.hardware_enabled && !confirm(T(`Motors are live. The robot will turn ${Math.abs(degrees)}° now.\nMake sure nothing is in its way.`, `电机已上电，机器人将立即转 ${Math.abs(degrees)}°。\n请确认周围没有东西挡着。`))) return;
-    explain(await post('/api/go', {turn: degrees}));
+  choice.photoObject = choice.photoObject || 'dragon_drawing';
+  choice.photoEvery = choice.photoEvery || 1.0;
+  $('p-object').value = choice.photoObject; $('p-every').value = choice.photoEvery;
+  $('p-object').addEventListener('change', e => { choice.photoObject = e.target.value.trim().toLowerCase(); e.target.value = choice.photoObject; save(); update(); });
+  $('p-every').addEventListener('change', e => {
+    const v = parseFloat(e.target.value); if (v >= 0.3 && v <= 10) choice.photoEvery = v;
+    e.target.value = choice.photoEvery; save(); if (autoTimer) { setAuto(false); setAuto(true); }
   });
-  $('d-turn-state').addEventListener('click', async e => { if (e.target.closest('[data-halt]')) explain(await post('/api/go', {stop: true})); });
+  $('p-take').addEventListener('click', e => { takePhoto(); e.currentTarget.blur(); });
+  $('p-picks').addEventListener('click', e => {
+    const b = e.target.closest('[data-photo-object]'); if (!b) return;
+    choice.photoObject = b.dataset.photoObject; $('p-object').value = choice.photoObject; save(); update(); b.blur();
+  });
+  $('p-auto').addEventListener('click', e => { setAuto(!autoTimer); e.currentTarget.blur(); });
+  if (autoTimer) setAuto(false);
   $('a-acts').addEventListener('click', async e => {
     const b = e.target.closest('[data-align]'); if (!b || b.disabled) return;
     if (b.dataset.align === 'on') {
@@ -100,93 +87,58 @@ export function build() {
       explain(await post('/api/arm/teach', {what, operation}));
     }
   });
-  $('d-linear').value = choice.linear; $('d-angular').value = choice.angular;
-  $('d-toggle').addEventListener('click', e => { setDrive(!driveOn); e.currentTarget.blur(); });
-  $('d-keys').addEventListener('pointerdown', e => {
-    const b = e.target.closest('[data-key]'); if (!b || !driveOn) return;
-    e.preventDefault(); b.setPointerCapture(e.pointerId); driveKey(b.dataset.key, true);
-  });
-  for (const type of ['pointerup', 'pointercancel', 'lostpointercapture'])
-    $('d-keys').addEventListener(type, e => { const b = e.target.closest('[data-key]'); if (b) driveKey(b.dataset.key, false); });
-  $('d-keys').addEventListener('contextmenu', e => e.preventDefault());
-  for (const [id, key] of [['d-linear', 'linear'], ['d-angular', 'angular']])
-    $(id).addEventListener('change', e => {
-      const v = parseFloat(e.target.value), max = parseFloat(e.target.max) || Infinity;
-      if (v > 0) choice[key] = Math.min(v, max);
-      e.target.value = choice[key]; save(); e.target.blur();
-    });
-  // Rebuilt for another language: the new switch is drawn off, so be off.
-  if (driveOn) setDrive(false);
 }
 
-export function enter() { shown = true; }
-export function leave() { shown = false; setDrive(false); }
-// Let go of everything: the stop buttons call this.
-export function release() { if (driveOn) setDrive(false); }
+export function enter() { shown = true; drive.attach('manual-drive'); }
+export function leave() { shown = false; drive.detach(); setAuto(false); }
 
-function driveCommand() {
-  const c = {x: 0, y: 0, turn: 0, linear: choice.linear, angular: choice.angular};
-  if (driveOn) for (const k of held) c[DRIVE_KEYS[k][0]] += DRIVE_KEYS[k][1];
-  return c;
-}
-// One request at a time, always ending with the latest key state, so a
-// late "move" can never arrive after the "stop" that followed it.
-async function driveSend() {
-  if (driveBusy) { driveDirty = true; return; }
-  driveBusy = true;
-  do {
-    driveDirty = false;
-    const c = driveCommand();
-    driveMoving = !!(c.x || c.y || c.turn);
-    const r = await post('/api/drive', c);
-    driveError = r.ok ? '' : (r.error || 'Drive command failed');
-  } while (driveDirty);
-  driveBusy = false;
+// ---- training photos
+async function takePhoto() {
+  if (photoBusy) return;
+  // What is saved is the plain camera picture: show it first.
+  if (camera.showing('a-cam') !== 'rgb') {
+    camera.show('a-cam', 'rgb');
+    notice(T('Switched to the Camera view: take the photo again once the picture shows.', '已切换到相机画面：画面出来后再拍一次。'));
+    return;
+  }
+  photoBusy = true;
+  const reply = await post('/api/photo', {object: choice.photoObject});
+  photoBusy = false;
+  if (reply.ok) {
+    lastPhoto = reply.path.split('/').pop();
+    const counts = store.snap && store.snap.photos && store.snap.photos.counts;
+    if (counts) counts[reply.object] = (counts[reply.object] || 0) + 1;
+    const cam = $('a-cam').querySelector('.cam');
+    if (cam) { cam.classList.remove('flash'); void cam.offsetWidth; cam.classList.add('flash'); }
+  } else { explain(reply); if (autoTimer) setAuto(false); }
   if (store.snap) update();
 }
-function showKeys() { const keys = $('d-keys'); if (keys) for (const b of keys.children) b.classList.toggle('down', held.has(b.dataset.key)); }
-function driveKey(code, down) {
-  if (down === held.has(code)) return;
-  if (down) held.add(code); else held.delete(code);
-  showKeys(); driveSend();
-}
-function driveRelease() { for (const k of [...held]) driveKey(k, false); }
-function setDrive(on) {
-  const was = driveOn;
-  driveOn = on;
-  if (!on) { held.clear(); showKeys(); if (was || driveMoving) driveSend(); }
-  if (store.snap && $('d-toggle')) update();
+function setAuto(on) {
+  if (autoTimer) { clearInterval(autoTimer); autoTimer = null; }
+  if (on) { camera.show('a-cam', 'rgb'); autoTimer = setInterval(takePhoto, choice.photoEvery * 1000); }
+  const t = $('p-auto');
+  if (t) { t.classList.toggle('on', !!autoTimer); t.setAttribute('aria-checked', !!autoTimer); }
+  if (store.snap && $('p-line')) update();
 }
 
 export function update() {
-  const snap = store.snap, t = $('d-toggle'), d = snap && snap.drive;
-  t.classList.toggle('on', driveOn); t.setAttribute('aria-checked', driveOn);
-  t.title = driveOn ? T('Switch off', '关闭') : T('Switch on', '打开');
-  $('d-keys').classList.toggle('disabled', !driveOn);
-  let status = 'off', text = T('Off', '已关闭');
-  if (driveOn) {
-    if (driveError) { status = 'error'; text = driveError; }
-    else if (!d || !d.listening) { status = 'warn'; text = T('The base is not running: nothing listens to the drive commands', '底盘没有运行：没有节点在接收行驶指令'); }
-    else {
-      status = 'ok';
-      text = T('On', '已开启') + (d.topic === '/cmd_vel' ? '' : T(' · overrides navigation while a key is held', ' · 按住按键时盖过导航'))
-        + (snap.hardware_enabled ? '' : T(' · dry run, the motors stay off', ' · 演练，电机不动'));
-    }
-  }
-  const line = $('d-line');
-  line.className = 'line ' + status; line.firstElementChild.className = 'dot ' + status; line.lastElementChild.textContent = text;
-  if (d) { $('d-linear').max = d.max_linear; $('d-angular').max = d.max_angular; }
-  $('d-state').innerHTML = d ? `<div class="ready-row"><div>${T('Commands go to', '指令发往')}</div><b><code>${d.topic}</code></b></div>
-    <div class="ready-row"><div>${T('Limits', '上限')}</div><b>${d.max_linear} m/s · ${d.max_angular} rad/s</b></div>
-    <div class="ready-row"><div>${T('Motors', '电机')}</div><b class="${snap.hardware_enabled ? 'error' : ''}">${snap.hardware_enabled ? T('live: the robot really moves', '已上电：机器人会真的动') : T('off (dry run)', '不动（演练）')}</b></div>` : '';
+  const snap = store.snap;
+  drive.update();
+  const busy = active();
 
-  // ---- turning on the spot
-  const going = snap.map.going, moving = going && !going.done, busy = active();
-  const canMove = checkIndex().move_to && checkIndex().move_to.status === 'ok' && !moving && !busy;
-  for (const b of $('d-turns').children) b.disabled = !canMove;
-  const turning = going && going.name.startsWith('turn');
-  draw('d-turn-state', !turning ? '' : !going.done ? `<div class="callout busy"><b>${esc(T('Turning: ', '正在转：') + going.name.slice(5))}</b><button class="btn danger solid" data-halt="1">${T('Stop', '停下')}</button></div>`
-    : going.error ? `<div class="callout error"><b>${esc(T('The turn ended: ', '转向结束：') + going.error)}</b></div>` : `<div class="callout ok"><b>${T('Turn done', '转好了')}</b></div>`);
+  // ---- training photos
+  const photos = snap.photos || {counts: {}, root: ''}, name = choice.photoObject, n = photos.counts[name] || 0;
+  $('p-count').textContent = T(`${n} photos`, `${n} 张`);
+  const pl = $('p-line'), tone = autoTimer ? 'ok' : 'off';
+  pl.className = 'line ' + tone; pl.firstElementChild.className = 'dot ' + tone;
+  pl.lastElementChild.textContent = (autoTimer ? T(`Taking a photo every ${choice.photoEvery} s`, `每 ${choice.photoEvery} 秒自动拍一张`) : T('Saved in ', '保存在 ') + `${photos.root}/${name}/`)
+    + (lastPhoto ? T(' · last: ', ' · 最近：') + lastPhoto : '');
+  // One button per class the tasks look for (config/align_slots.yaml), so
+  // the folder names match the class names exactly.
+  const targets = [...new Set(((snap.prereq && snap.prereq.slots) || []).map(sl => sl.target).filter(Boolean))];
+  draw('p-picks', targets.map(t => `<button class="btn small ${t === name ? 'on' : ''}" data-photo-object="${esc(t)}">${esc(t)} · ${photos.counts[t] || 0}</button>`).join(''));
+  const others = Object.entries(photos.counts).filter(([k]) => k !== name && !targets.includes(k));
+  draw('p-others', others.length ? `<p class="fine">${T('Other objects: ', '其他物体：')}${others.map(([k, v]) => `<code>${esc(k)}</code> ${v}`).join(' · ')}</p>` : '');
 
   // ---- lining up with an object
   const align = snap.align || {}, slots = (snap.prereq && snap.prereq.slots) || [];
@@ -225,12 +177,10 @@ export function update() {
     : `<p class="fine">${T('No joint angles: the arm bridge is not running, so poses cannot be recorded.', '读不到关节角：机械臂桥没有运行，无法记录姿态。')}</p>`);
 }
 
-const typing = e => e.target instanceof HTMLElement && (e.target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName));
+// Space takes a photo while this workspace is shown (not while typing).
 window.addEventListener('keydown', e => {
-  if (!shown || !driveOn || !DRIVE_KEYS[e.code] || e.ctrlKey || e.metaKey || e.altKey || typing(e)) return;
-  e.preventDefault(); driveKey(e.code, true);
+  if (!shown || e.code !== 'Space' || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+  const t = e.target;
+  if (t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT|BUTTON)$/.test(t.tagName))) return;
+  e.preventDefault(); takePhoto();
 });
-window.addEventListener('keyup', e => { if (DRIVE_KEYS[e.code]) driveKey(e.code, false); });
-window.addEventListener('blur', driveRelease);
-document.addEventListener('visibilitychange', () => { if (document.hidden) driveRelease(); });
-setInterval(() => { if (driveOn && (held.size || driveMoving)) driveSend(); }, 100);

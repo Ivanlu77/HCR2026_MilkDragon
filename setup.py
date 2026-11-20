@@ -26,6 +26,7 @@ setup(
         (join('share', package_name, 'config'), glob('config/*.rviz')),
         (join('share', package_name, 'config'), glob('config/*.rules')),
         (join('share', package_name, 'config'), glob('config/*.json')),
+        (join('share', package_name, 'config'), glob('config/*.xml')),
         # Models for config/align_slots.yaml that are kept in the repository.
         (join('share', package_name, 'models'),
             glob('identification/models/*.pt')),
@@ -58,6 +59,7 @@ setup(
             'object_depth = mlkdrg_control.object_depth:main',
             'object_approach = mlkdrg_control.object_approach:main',
             'odom_paths = mlkdrg_control.odom_paths:main',
+            'odom_select = mlkdrg_control.odom_select:main',
             'phone_compass = mlkdrg_control.phone_compass:main',
             'mouse_distance_test = mlkdrg_control.mouse_distance_test:main',
             'mouse_rotation_calibrate = '

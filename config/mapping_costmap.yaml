@@ -22,7 +22,18 @@
     obstacle_layer:
       plugin: nav2_costmap_2d::ObstacleLayer
       enabled: true
-      observation_sources: obstacles
+      # ground: clearing only, so people who walk away are forgotten.
+      observation_sources: obstacles ground
+      ground:
+        topic: /mapping/ground
+        data_type: PointCloud2
+        marking: false
+        clearing: true
+        min_obstacle_height: -0.20
+        max_obstacle_height: 1.60
+        obstacle_max_range: 4.0
+        raytrace_max_range: 4.5
+        raytrace_min_range: 0.0
       obstacles:
         topic: /mapping/obstacles
         data_type: PointCloud2

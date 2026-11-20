@@ -30,6 +30,7 @@ export const STEP_TEXT = {
   switch_off: 'Arm turns off the light', return_home: 'Return home',
 };
 export const ERROR_TEXT = {
+  NO_COSTMAP: ['No costmap answers: start navigation (or mapping) first', '没有代价地图响应：请先启动导航（或建图）'],
   TASK_MANAGER_UNAVAILABLE: 'The Task Manager does not answer: start task_manager.launch.py first',
   BUSY: 'The Task Manager is busy (not idle)', FAILED_NEEDS_RESET: 'The last task failed: click Reset first',
   WAYPOINT_NOT_SET: 'This pose is not set yet', MOVE_TO_UNAVAILABLE: 'The MoveTo server is not running: start task_manager.launch.py',
@@ -45,6 +46,7 @@ export const ERROR_TEXT = {
   NO_JOINT_STATES: ['The arm reports no joint angles: is the arm bridge running?', '读不到机械臂关节角：机械臂桥在运行吗？'],
   ARM_SERVER_UNAVAILABLE: ['The arm server is not running (start with arm:=real or arm:=sim)', '机械臂服务没有运行（启动时加 arm:=real 或 arm:=sim）'],
   UNKNOWN_ODOM_MODE: ['No such odometry mode', '没有这种里程计模式'], NO_ODOM_SELECT: ['The odometry filter is not running under this launch, so it cannot be changed here', '这次启动里没有运行里程计滤波器，这里无法切换'],
+  ARM_MODE_DISABLED: ['Arm steps are disabled', '机械臂步骤已关闭'],
   ARM_BUSY: ['The arm is already doing an operation', '机械臂正在执行别的动作'], ALIGN_SERVER_UNAVAILABLE: ['Object alignment is not running (object_depth.launch.py)', '物体对准没有运行（object_depth.launch.py）'],
   TOOL_RUNNING: ['Another tool is running: stop it first', '有别的工具在运行，请先停掉'], UNKNOWN_TOOL: ['No such tool', '没有这个工具'], NO_RECORD_SCRIPT: ['No recording script is configured', '没有配置录制脚本'],
   NOT_LOCALIZED_YET: ['Localize first, then call the robot: it has not matched the map yet. Turn the camera towards a mapped part of the room (Manual), wait for "Localized" at the top, then press Start.', '先定位再叫：机器人还没和地图匹配上。到“手动”页让相机对着建图时看过的地方慢慢转，等顶部显示“已定位”后再点开始。'],
@@ -200,7 +202,8 @@ export function stepRows() {
   const missing = new Set();
   const rows = interaction.concat(steps).map((s, i) => {
     const isTask = i >= interaction.length;
-    const skipped = !running && isTask && i - interaction.length < startIndex;
+    const skipped = (s.kind === 'MANIPULATE' && snap?.arm?.use_arm === false)
+      || (!running && isTask && i - interaction.length < startIndex);
     let status = '';
     if (running && at >= 0) {
       if (i === at && s.name === 'listen') status = t.state === 'LISTENING' ? 'now' : 'done';
@@ -221,6 +224,7 @@ export function taskReadiness(task) {
   const {flows, snap} = store, index = checkIndex();
   const modules = new Set(), places = new Set();
   for (const s of flows.interaction.concat(flows.tasks[task] || [])) {
+    if (s.kind === 'MANIPULATE' && snap.arm?.use_arm === false) continue;
     for (const n of s.needs) if (index[n] && index[n].status !== 'ok') modules.add(index[n].name);
     if (s.kind === 'NAVIGATE' && s.target && !snap.map.waypoints[s.target]) places.add(s.target);
   }

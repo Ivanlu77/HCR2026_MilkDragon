@@ -7,7 +7,7 @@ import * as tools from './tools.js';
 // and the Run workspace can show the latest lines.
 const events = [];
 const filter = {problems: false, text: ''};
-let logDirty = true, envDrawn = '';
+let logDirty = true, envDrawn = '', odomDrawn = '';
 const ENV = {
   MLKDRG_MODE: [['Mode', '模式'], {task: ['Do tasks (saved map)', '做任务（用已存的地图）'], mapping: ['Build a map', '建图'], turn: ['Turn and listen only (no map)', '只转身听指令（不用地图）']}],
   MLKDRG_ARM: [['Arm', '机械臂'], {none: ['None', '不用'], real: ['Real (right arm)', '真实（右臂）'], sim: ['Simulated', '模拟']}],
@@ -35,6 +35,13 @@ export function build() {
       <div class="card">
         <h2>${T('Modules you can switch here', '可以在这里开关的模块')}</h2>
         <div id="s-switches"></div>
+      </div>
+      <div class="card">
+        <h2>${T('Odometry', '里程计')}</h2>
+        <p class="fine first">${T('Which sensors the robot works out its own movement from. Applies at once: the position filter restarts and keeps its pose, with about a second of no odometry. Change it with the robot standing still.', '机器人用哪些传感器推算自己的移动。立即生效：位置滤波器会重启并保留当前位姿，期间约一秒没有里程计。请在机器人静止时切换。')}</p>
+        <div id="s-odom-now"></div>
+        <div id="s-odom"></div>
+        <div class="btn-row"><button class="btn primary" id="s-odom-apply">${T('Apply', '应用')}</button></div>
       </div>
       <div class="card">
         <h2>${T('Running now', '现在的运行状态')}</h2>
@@ -72,7 +79,12 @@ export function build() {
   </div>`;
   $('s-search').value = filter.text;
   tools.mount('s-tools', ['direction', 'mouse_distance', 'mouse_rotation']);
-  envDrawn = '';
+  envDrawn = ''; odomDrawn = '';
+  $('s-odom-apply').addEventListener('click', async () => {
+    const field = $('s-odom').querySelector('select'); if (!field) return;
+    const reply = await post('/api/odom', {mode: field.value});
+    if (explain(reply)) { odomDrawn = ''; notice(reply.started_compass ? T('Odometry changed. The phone compass was switched on for it.', '里程计已切换，并为它打开了手机指南针。') : T('Odometry changed.', '里程计已切换。')); }
+  });
   const saveEnv = async restart => {
     const settings = {};
     for (const field of $('s-env').querySelectorAll('[data-env]')) settings[field.dataset.env] = field.type === 'checkbox' ? String(field.checked) : field.value;
@@ -125,6 +137,24 @@ export function update() {
     <div class="ready-row"><div>${T('Navigation', '导航')}</div><b>${snap.simulated_navigation ? T('simulated', '模拟') : T('real', '真实')}</b></div>
     <div class="ready-row"><div>${T('Start needed before the wake word', '唤醒词之前要先按“开始”')}</div><b>${snap.wake_needs_start ? T('yes', '是') : T('no', '否')}</b></div>
     <div class="ready-row"><div>${T('Safety stop node', '安全停止节点')}</div><b class="${safety.available ? 'ok' : 'warn'}">${safety.available ? T('running', '运行中') : T('not running', '没有运行')}</b></div>`);
+
+  // ---- the odometry mode: the list is drawn once per mode, so that a
+  // choice not yet applied is not lost
+  const odom = snap.odom;
+  if (odom) {
+    const name = id => { const m = odom.modes.find(x => x.id === id); return m ? T(...m.label) : id; };
+    draw('s-odom-now', !odom.available
+      ? `<div class="callout warn"><span>${T('The odometry filter is not running under this launch (no odom_select node), so it cannot be changed here.', '这次启动里没有运行里程计滤波器（没有 odom_select 节点），这里无法切换。')}</span></div>`
+      : `<div class="ready-row"><div>${T('In use now', '当前使用')}</div><b class="${odom.error || !odom.running ? 'error' : 'ok'}">${esc(name(odom.mode))}${odom.switching ? T(' (changing…)', '（切换中…）') : ''}</b></div>`
+        + (odom.error ? `<div class="callout error"><span>${esc(odom.error)}</span></div>` : ''));
+    const key = odom.mode + odom.available + document.documentElement.lang;
+    if (odomDrawn !== key) {
+      odomDrawn = key;
+      $('s-odom').innerHTML = `<label class="field">${T('Change to', '切换为')}<select>${odom.modes.map(m =>
+        `<option value="${m.id}" ${m.id === odom.mode ? 'selected' : ''}>${esc(T(...m.label))}${m.compass ? T(' (needs the phone)', '（需要手机）') : ''}</option>`).join('')}</select></label>`;
+    }
+    $('s-odom-apply').disabled = !odom.available || odom.switching || active();
+  }
 
   // ---- the launch settings: drawn once, so that edits are not lost
   const config = snap.config;

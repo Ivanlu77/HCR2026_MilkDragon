@@ -331,7 +331,7 @@ input:focus-visible, button:focus-visible { outline: 2px solid var(--accent); ou
         <div class="map-wrap">
           <canvas id="map"></canvas>
           <div class="banner" id="map-banner"></div>
-          <div class="tools"><label id="cost-label" title="Global costmap, in RViz's costmap colours"><input type="checkbox" id="cost-on"> Costmap</label><button id="map-fit" title="Show the whole map">Fit</button><button id="map-robot" title="Centre on the robot">Robot</button></div>
+          <div class="tools"><label id="cost-label" title="Global costmap, in RViz's costmap colours"><input type="checkbox" id="cost-on"> Costmap</label><button id="map-clear" title="Forget obstacles that are no longer there (e.g. a person who walked away)">Refresh map</button><button id="map-fit" title="Show the whole map">Fit</button><button id="map-robot" title="Centre on the robot">Robot</button></div>
         </div>
         <div class="cost-legend" id="cost-legend"></div>
       </div>
@@ -407,6 +407,7 @@ const STATE_TEXT = {
   COMPLETED: 'Task completed', FAILED: 'Task failed: clear the scene, then reset', CANCELED: 'Canceled',
 };
 const ERROR_TEXT = {
+  NO_COSTMAP: 'No costmap answers: start navigation (or mapping) first',
   TASK_MANAGER_UNAVAILABLE: 'The Task Manager does not answer: start task_manager.launch.py first',
   BUSY: 'The Task Manager is busy (not idle)', FAILED_NEEDS_RESET: 'The last task failed: click Reset first',
   WAYPOINT_NOT_SET: 'This pose is not set yet', MOVE_TO_UNAVAILABLE: 'The MoveTo server is not running: start task_manager.launch.py',
@@ -872,6 +873,13 @@ $('map-load').addEventListener('click', async () => {
   if (reply.ok) { view.fitted = false; mapVersion = costVersion = 0; costShown = null; mapImage.removeAttribute('src'); placing = ''; }
 });
 $('cost-on').addEventListener('change', e => { choice.costmap = e.target.checked; save(); if (snap) renderMap(); });
+$('map-clear').addEventListener('click', async () => {
+  $('map-clear').disabled = true;
+  const reply = await post('/api/clear_costmaps', {});
+  $('map-clear').disabled = false;
+  explain(reply);
+  if (reply.ok) notice(`Map refreshed (${reply.cleared.length} costmaps cleared)`);
+});
 $('map-fit').addEventListener('click', () => { fitMap(); drawMap(); });
 $('map-robot').addEventListener('click', () => { const r = snap && snap.map.robot; if (r) { view.x = r.x; view.y = r.y; drawMap(); } });
 

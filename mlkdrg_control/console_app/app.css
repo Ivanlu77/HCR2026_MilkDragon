@@ -267,6 +267,19 @@ input[type=checkbox] { width: 18px; height: 18px; margin: 0; accent-color: var(-
 #m-file { margin: 0 0 4px; word-break: break-all; }
 
 /* ---- Manual ---- */
+/* Training photos on the Manual workspace. */
+.photo-name { display: flex; align-items: center; gap: 10px; margin-top: 12px; }
+.photo-name input { flex: 1; min-width: 0; font-family: var(--mono, monospace); }
+#p-every { width: 64px; }
+#p-picks .btn.on { background: var(--accent); border-color: var(--accent-hi); color: var(--accent-ink); }
+kbd { margin-left: 6px; padding: 1px 6px; border: 1px solid currentColor; border-radius: 5px; font-size: 11px; opacity: .8; }
+.cam.flash { animation: cam-flash .35s ease-out; }
+@keyframes cam-flash { from { box-shadow: 0 0 0 4px #fff, 0 0 0 7px var(--accent); filter: brightness(1.6); } to { box-shadow: none; filter: none; } }
+/* Navigation speed slider on the Map workspace. */
+.speed-range { width: 100%; margin: 14px 0 4px; accent-color: var(--accent); }
+#m-speed-presets .btn.on { background: var(--accent); border-color: var(--accent-hi); color: var(--accent-ink); }
+/* The hand drive (js/drive.js): moves between Map and Manual. */
+.drive-panel { display: flex; flex-direction: column; gap: var(--gap); }
 .keys { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 14px; transition: opacity .15s; }
 .keys button { min-height: 64px; border: 1px solid var(--edge); border-bottom-width: 3px; border-radius: 12px; background: var(--panel); font-size: 18px; font-weight: 600; line-height: 1.2; padding: 0; touch-action: none; user-select: none; }
 .keys button small { display: block; font-size: 13px; font-weight: 400; color: var(--muted); }

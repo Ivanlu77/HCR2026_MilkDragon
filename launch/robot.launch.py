@@ -100,6 +100,7 @@ def generate_launch_description():
         # Before `arm`: arguments are set in order, and the one below
         # replaces `arm` for everything after it.
         require_robot_state=PythonExpression(["'", arm, "' == 'real'"]),
+        use_arm=PythonExpression(["'", arm, "' != 'none'"]),
         arm=PythonExpression(["'sim' if '", arm, "' == 'sim' else 'real'"]),
         nav=LaunchConfiguration('nav'),
         wait_for_start=LaunchConfiguration('wait_for_start'),
@@ -119,6 +120,9 @@ def generate_launch_description():
         condition=IfCondition(arm_real),
         enable_hardware=LaunchConfiguration('enable_hardware'),
         port=LaunchConfiguration('arm_port'),
+        venv_python=LaunchConfiguration('arm_python'),
+        robot_id=LaunchConfiguration('arm_robot_id'),
+        prefer_oak='false',
         wrist_camera=LaunchConfiguration('wrist_camera'),
         # The OAK-D belongs to navigation, so the bridge's "head" view is
         # the other arm's camera.
@@ -169,6 +173,12 @@ def generate_launch_description():
                 'usb-1a86_USB_Single_Serial_58CD176748-if00'
             ),
         ),
+        DeclareLaunchArgument(
+            'arm_python', default_value=str(
+                Path.home() / 'smolVLA' / 'lerobot' / '.venv' / 'bin' / 'python'
+            ),
+        ),
+        DeclareLaunchArgument('arm_robot_id', default_value='follower_arm1_right'),
         DeclareLaunchArgument('wrist_camera', default_value='/dev/video0'),
         DeclareLaunchArgument('second_camera', default_value='/dev/video2'),
         # Out of 1000. Low on purpose: enough to hold a pill bottle.

@@ -130,6 +130,10 @@ class TaskManager(Node):
 
     def _on_parameters(self, parameters):
         for parameter in parameters:
+            if parameter.name == 'use_arm' and parameter.value != self.config.use_arm:
+                if self.fsm.state not in ('IDLE', 'FAILED'):
+                    return SetParametersResult(successful=False, reason='BUSY')
+        for parameter in parameters:
             if hasattr(self.config, parameter.name):
                 self._apply(parameter.name, parameter.value)
                 self.get_logger().info(

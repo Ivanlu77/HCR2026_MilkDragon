@@ -145,6 +145,7 @@ class FsmConfig:
     # Check /robot/state before moving the base or the arm. Without a
     # publisher of /robot/state this must be false or no step can start.
     require_robot_state: bool = False
+    use_arm: bool = True
     max_state_age_s: float = 0.5
     # Breakpoints: step names after which to stop in PAUSED until
     # CONTINUE. 'all' pauses after every step. Empty: never pause.
@@ -394,6 +395,11 @@ class TaskFsm:
             return
         kind, target = self._step()
         self.step = self.task['steps'][self.task['index']][2]
+        if kind == 'MANIPULATE' and not self.config.use_arm:
+            self.io.log('step_skipped', step=self.step, reason='ARM_DISABLED')
+            self.task['index'] += 1
+            self._start_step()
+            return
         now = self.clock()
         if kind in WAIT_STATES:
             self.waiting = {
@@ -434,7 +440,7 @@ class TaskFsm:
                 return 'ALIGN_SERVER_UNAVAILABLE'
         elif not self.io.navigation_ready():
             return 'NAV_SERVER_UNAVAILABLE'
-        if not self.config.require_robot_state:
+        if not (self.config.use_arm and self.config.require_robot_state):
             return None
         state, problem = self._fresh_state()
         if problem:
@@ -629,6 +635,7 @@ class TaskFsm:
         carrying = (self.task is not None
                     and self.task['tray_loaded']
                     and active['kind'] == 'NAVIGATE'
+                    and self.config.use_arm
                     and self.config.require_robot_state)
         if carrying:
             state, _ = self._fresh_state()

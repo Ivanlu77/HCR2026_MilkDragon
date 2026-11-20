@@ -42,6 +42,7 @@ MAX_COMMAND = 10.0
 CUE_TAIL = 0.1        # seconds to stay deaf after the "speak now" beep; short so the first word isn't cut off
 TTS_DIR = VOICE_DIR / "models" / "vits-piper-en_US-amy-low"
 KWS_MODEL = VOICE_DIR / "models" / "sherpa-onnx-kws-zipformer-zh-en-3M-2025-12-20"
+HANDOVER_THRESHOLD = 0.35
 HANDOVER_WORDS = {"OKAY": "okay", "FINISH": "finish", "THANK_YOU": "thank you"}
 
 
@@ -184,7 +185,7 @@ def run(args, turner, on_event=None):
                        inference_framework="onnx")
     spotter = create_spotter(sherpa_onnx, argparse.Namespace(
         model_dir=KWS_MODEL, keywords=VOICE_DIR / "handover_keywords.txt",
-        score=1.0, threshold=args.threshold, trailing_blanks=1,
+        score=1.0, threshold=HANDOVER_THRESHOLD, trailing_blanks=1,
     ))
     stream = spotter.create_stream()
     recognizer = make_recognizer()

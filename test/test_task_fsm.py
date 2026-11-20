@@ -819,3 +819,22 @@ def test_breakpoint_after_the_drive_comes_after_its_align(aligning):
     finish(fsm, io)
     assert fsm.state == 'PAUSED'
     assert fsm.control('', 'CONTINUE') == (True, 'MANIPULATING', '')
+
+
+def test_skip_arm_without_hardware_preserves_navigation_and_handover():
+    io = FakeIo()
+    io.arm_up = False
+    fsm = TaskFsm(io, FsmConfig(require_robot_state=True, use_arm=False),
+                  FakeClock())
+    assert fsm.submit('FETCH_TABLE', 'vial')[0]
+    assert io.goals[-1][3] == 'table'
+    finish(fsm, io)
+    assert io.goals[-1][0] == 'nav'
+    finish(fsm, io)
+    finish(fsm, io)
+    assert fsm.state == 'WAIT_TAKE'
+    assert fsm.control('', 'CONFIRM')[0]
+    assert io.goals[-1][3] == 'home'
+    finish(fsm, io)
+    assert all(goal[0] == 'nav' for goal in io.goals)
+    assert ('step_skipped', {'step': 'pick', 'reason': 'ARM_DISABLED'}) in io.events

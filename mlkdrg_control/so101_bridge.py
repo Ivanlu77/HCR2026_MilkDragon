@@ -197,6 +197,7 @@ class SO101Bridge(Node):
             'port', '/dev/serial/by-id/'
             'usb-1a86_USB_Single_Serial_58CD176748-if00')
         self.declare_parameter('robot_id', 'my_follower')
+        self.declare_parameter('prefer_oak', True)
         self.declare_parameter(
             'wrist_camera', '/dev/v4l/by-path/'
             'pci-0000:04:00.3-usb-0:2.2:1.0-video-index0')
@@ -296,7 +297,7 @@ class SO101Bridge(Node):
             from lerobot.cameras.opencv import OpenCVCamera, OpenCVCameraConfig
 
             head_path, wrist_path = select_camera_sources(
-                bool(dai.Device.getAllAvailableDevices()),
+                bool(param('prefer_oak')) and bool(dai.Device.getAllAvailableDevices()),
                 str(param('wrist_camera')),
                 str(param('head_camera_fallback')),
                 str(param('wrist_camera_fallback')),
@@ -311,12 +312,21 @@ class SO101Bridge(Node):
                     SO101Follower, SO101FollowerConfig,
                 )
 
+                # Both the original follower and the ACT-patched follower
+                # expose a torque limit, under different config names.
+                from dataclasses import fields
+                config_fields = {field.name for field in fields(SO101FollowerConfig)}
+                torque_field = (
+                    'gripper_max_torque_limit'
+                    if 'gripper_max_torque_limit' in config_fields
+                    else 'max_gripper_torque'
+                )
                 config = SO101FollowerConfig(
                     port=str(param('port')),
                     id=str(param('robot_id')),
                     cameras={'wrist': wrist_config},
                     max_relative_target=self.max_step,
-                    max_gripper_torque=self.max_gripper_torque,
+                    **{torque_field: self.max_gripper_torque},
                 )
                 self.robot = SO101Follower(config)
                 if not self.robot.calibration_fpath.is_file():
@@ -494,6 +504,11 @@ class SO101Bridge(Node):
                               self.mock_joint_positions)
             self.state_pub.publish(state)
             self.cursor_pub.publish(self._cursor(stamp))
+        except TimeoutError as exc:
+            # Discard incomplete observations. The control loop will hold
+            # if fresh joint observations stop arriving.
+            self.get_logger().warn(f'Skipping delayed camera frame: {exc}',
+                                   throttle_duration_sec=3.0)
         except Exception as exc:
             self.get_logger().error(f'Bridge observation failed: {exc}')
             raise

@@ -90,7 +90,7 @@ class VoiceNode(Node):
         declare('xvf_url', 'http://127.0.0.1:8765')
         declare('mic', '')
         declare('speaker', '')
-        declare('threshold', 0.35)
+        declare('threshold', 0.20)
         declare('llm', 'gemini')
         declare('use_llm', True)
         # Legacy parameters accepted for existing console clients.

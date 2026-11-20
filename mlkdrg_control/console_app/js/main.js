@@ -9,6 +9,7 @@ import * as policy from './policy.js';
 import * as system from './system.js';
 import * as camera from './camera.js';
 import * as tools from './tools.js';
+import * as drive from './drive.js';
 import {ICONS} from './icons.js';
 
 const VIEWS = {run, tasks, map, manual, policy, system};
@@ -18,7 +19,7 @@ const TAB_NAMES = {
 // What each workspace is for, under its title.
 const TAB_SUBS = {
   run: ['One task, from the wake word to home', '一次任务，从唤醒词到回原点'], tasks: ['Choose the task, set breakpoints, start part-way', '指定任务、设暂停点、从中间开始'],
-  map: ['Map sets, places, driving there', '地图集、路点、开过去'], manual: ['Drive by hand, line up with an object, teach the arm', '手动开底盘、对准物体、示教机械臂'],
+  map: ['Map sets, places, driving there, driving by hand', '地图集、路点、开过去、手动开车'], manual: ['Drive by hand, line up with an object, teach the arm', '手动开底盘、对准物体、示教机械臂'],
   policy: ['The arm\'s learned policy and its training data', '机械臂的学习策略和训练数据'], system: ['What is running, launch settings, calibration, log', '运行状态、启动配置、校准、日志'],
 };
 let current = '', lastEvent = 0, adopted = false;
@@ -51,8 +52,11 @@ function words() {
   $('estop').textContent = T('E-stop', '急停');
   $('estop').title = T('Emergency stop: stays stopped until released here, and the arm driver must be restarted.', '急停：一直保持停止，直到在这里解除；机械臂驱动需要重启。');
   $('estop-release').textContent = T('Release', '解除急停');
+  drive.build();
   for (const view of Object.values(VIEWS)) view.build();
   redrawAll();
+  // The views were rebuilt empty: put the drive panel back in the shown one.
+  if (current && VIEWS[current].enter) VIEWS[current].enter();
 }
 
 function header() {
@@ -71,6 +75,11 @@ function header() {
   if (!base || base.status !== 'ok') { motors.textContent = S('Base not running'); motors.className = 'chip'; }
   else if (snap.hardware_enabled) { motors.textContent = T('Motors live', '电机已上电'); motors.className = 'chip armed'; }
   else { motors.textContent = T('Dry run: motors off', '演练：电机不动'); motors.className = 'chip'; }
+  // Localize first, then call the robot: Start waits for this.
+  const loc = $('chip-loc'), located = !!snap.localized;
+  loc.firstElementChild.className = 'dot ' + (located ? 'ok' : 'warn');
+  loc.lastElementChild.textContent = located ? T('Localized', '已定位') : T('Localizing…', '定位中…');
+  loc.title = located ? '' : T('Not yet matched against the map: turn the camera towards a mapped part of the room. Start waits for this.', '还没和地图匹配上：让相机对着建图时看过的地方慢慢转。定位好之前不能开始任务。');
   const state = snap.task.state, pill = $('chip-state');
   pill.firstElementChild.className = 'dot ' + ({error: 'error', warn: 'warn', ok: 'ok', busy: 'ok', idle: 'ok'}[stateTone(state)] || '');
   pill.lastElementChild.textContent = stateWords(state).short;
@@ -127,14 +136,14 @@ window.addEventListener('hashchange', () => show(location.hash.slice(1)));
 
 // ---- the two stop buttons: no confirmation, they act at once ----
 $('stop').addEventListener('click', async () => {
-  manual.release();
+  drive.release();
   const reply = await post('/api/stop');
   if (reply.ok) notice(reply.handled_by_safety_stop ? T('Stopped.', '已停止。')
     : T('Stop sent, but the safety stop node is not running: only the task and the drives started from this page were stopped.', '已发送停止，但安全停止节点没有运行：只停下了任务和从本页发起的行驶。'), !reply.handled_by_safety_stop);
   else explain(reply);
 });
 $('estop').addEventListener('click', async () => {
-  manual.release();
+  drive.release();
   const reply = await post('/api/estop', {on: true});
   if (reply.ok && !reply.handled_by_safety_stop) notice(T('Emergency stop sent, but the safety stop node is not running: cut the power if the robot is still moving.', '已发送急停，但安全停止节点没有运行：如果机器人还在动，请直接断电。'), true);
   else explain(reply);

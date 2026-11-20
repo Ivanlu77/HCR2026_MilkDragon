@@ -1,7 +1,7 @@
 // Run: one task from start to finish, for the person standing next to
 // the robot. What is happening, what they should do now, and the one
 // button that does it.
-import {$, S, STEP_TEXT, T, lacks, understood, active, choice, control, draw, esc, failure, manual, startRun, stateTone, stateWords, stepRows, store, taskName, taskReadiness} from './core.js';
+import {$, S, STEP_TEXT, T, lacks, understood, active, choice, control, draw, esc, failure, manual, post, explain, startRun, stateTone, stateWords, stepRows, store, taskName, taskReadiness} from './core.js';
 import {recentEvents} from './system.js';
 import * as camera from './camera.js';
 
@@ -40,6 +40,11 @@ export function build() {
         <div id="run-ready"></div>
       </div>
       <div class="card">
+        <h2>${T('Task arm', '任务机械臂')}</h2>
+        <button class="btn" id="run-arm-mode" aria-pressed="false"></button>
+        <p class="fine" id="run-arm-hint"></p>
+      </div>
+      <div class="card">
         <h2>${T('Safety', '安全状态')}</h2>
         <div id="run-safety"></div>
         <p class="fine">${T('While it moves, saying "stop" also stops it, with no wake word. The buttons on this page do not replace a power cut-off within reach.', '运动中说 “stop” 也会停，不需要唤醒词。屏幕上的按钮不能代替手边的断电开关。')}</p>
@@ -52,6 +57,15 @@ export function build() {
   </div>`;
   camera.mount('run-cam', ['detect', 'rgb']);
   $('run-start').addEventListener('click', () => startRun());
+  $('run-arm-mode').addEventListener('click', async () => {
+    const button = $('run-arm-mode');
+    const enabled = !store.snap.arm.use_arm;
+    if (!enabled && store.snap.arm.joints && !confirm(T(
+      'Stow the connected arm before running without arm steps.',
+      '如果机械臂仍连接，请先收好机械臂，再运行跳过机械臂的任务。'))) return;
+    button.disabled = true;
+    explain(await post('/api/arm/mode', {enabled}));
+  });
   $('run-continue').addEventListener('click', () => control('CONTINUE'));
   $('run-confirm').addEventListener('click', () => control('CONFIRM'));
   $('run-reset').addEventListener('click', () => control('RESET'));
@@ -64,6 +78,16 @@ const yesNo = value => value === null || value === undefined ? `<b class="off">$
 export function update() {
   const {snap, flows} = store, t = snap.task, s = t.state, up = !!s;
   const words = stateWords(s), tone = stateTone(s);
+  const arm = snap.arm;
+  const armButton = $('run-arm-mode');
+  const armKnown = typeof arm?.use_arm === 'boolean';
+  armButton.disabled = !armKnown || !['IDLE', 'FAILED'].includes(s) || !!(arm.job && !arm.job.done);
+  armButton.setAttribute('aria-pressed', String(arm?.use_arm === true));
+  armButton.textContent = !armKnown ? T('Reading arm mode…', '正在读取机械臂模式…')
+    : arm.use_arm ? T('Use arm: on', '使用机械臂：开') : T('Use arm: off', '使用机械臂：关');
+  $('run-arm-hint').textContent = !armKnown ? ''
+    : arm.use_arm ? T('Tasks run arm steps. Click to skip them.', '任务会执行机械臂步骤。点击可跳过。')
+    : T('Tasks skip arm steps. Navigation and handover confirmation still run.', '任务会跳过机械臂步骤，仍会导航并等待交接确认。');
   $('run-hero').className = 'card hero ' + tone;
   // ---- what is happening, and what to do now
   $('run-kicker').textContent = !up ? '' : active() && t.task_type ? `${taskName(t.task_type)} · ${t.task_id}`

@@ -188,7 +188,7 @@ def generate_launch_description():
         # Measured by the base-odometry branch's spin calibration.
         DeclareLaunchArgument('base_radius', default_value='0.12781'),
         DeclareLaunchArgument('base_height', default_value='0.05'),
-        DeclareLaunchArgument('max_raw_speed', default_value='2500'),
+        DeclareLaunchArgument('max_raw_speed', default_value='3000'),
         DeclareLaunchArgument('cam_pos_x', default_value='0.0'),
         DeclareLaunchArgument('cam_pos_y', default_value='0.0'),
         DeclareLaunchArgument('cam_pos_z', default_value='1.0'),

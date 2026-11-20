@@ -12,7 +12,7 @@ MODEL_PATHS = [VOICE_DIR / "MilkDragon.onnx", VOICE_DIR / "hey_nailong.onnx"]
 # Drop <model name>.wav here (e.g. sounds/MilkDragon.wav) to play it on wake;
 # otherwise a short beep is played.
 SOUND_DIR = VOICE_DIR / "sounds"
-THRESHOLD = 0.35
+THRESHOLD = 0.20
 SAMPLE_RATE = 16000
 BLOCK_SIZE = 1280
 DEVICE_HINT = "reSpeaker"
