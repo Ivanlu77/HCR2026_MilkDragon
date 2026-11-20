@@ -45,6 +45,34 @@ class Hub:
         self.calibrate_requested = False
         self.record_request = None  # (label, seconds)
         self.facing_request = None  # degrees, from POST /robot
+        # On demand (--on-demand) the camera is open only while a session is wanted (POST /session).
+        self.session = "idle"  # idle / starting / running / error
+        self.session_wanted = False
+        self.session_facing = None
+        self.set_session("idle")
+
+    def set_session(self, state, error=None):
+        """Report the camera session's state; outside a running session /pose holds only this."""
+        with self.cond:
+            self.session = state
+            if state != "running":
+                self.pose = json.dumps({"session": state, "error": error, "time": round(time.time(), 3)}).encode()
+            self.cond.notify_all()
+
+    def request_session(self, active, facing=None):
+        with self.cond:
+            self.session_wanted = bool(active)
+            if active:
+                self.session_facing = facing
+            self.cond.notify_all()
+
+    def wait_for_session(self):
+        """Block until a session is wanted; returns the robot facing it was asked with (or None)."""
+        with self.cond:
+            self.cond.wait_for(lambda: self.session_wanted)
+            self.session = "starting"
+            self.pose = json.dumps({"session": "starting", "time": round(time.time(), 3)}).encode()
+            return self.session_facing
 
     def publish(self, images, pose):
         jpgs = {name: cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 80])[1].tobytes() for name, img in images.items()}
@@ -81,6 +109,21 @@ def make_handler(hub, page):
                     return self.send_error(400)
                 hub.record_request = (label, seconds)
                 return self.reply(b"{}", "application/json")
+            if self.path == "/session":
+                # {"active": true, "facing_deg": d} opens the camera (facing_deg optional: which way the robot faces,
+                # clockwise from 12 o'clock); {"active": false} closes it so another program can use it. /pose's
+                # "session" says when it has happened: running, or idle again.
+                try:
+                    body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
+                    active = bool(body["active"])
+                    facing = body.get("facing_deg")
+                    facing = None if facing is None else float(facing)
+                except (ValueError, KeyError, TypeError):
+                    return self.send_error(400)
+                if facing is not None and not np.isfinite(facing):
+                    return self.send_error(400)
+                hub.request_session(active, facing)
+                return self.reply(json.dumps({"session": hub.session, "wanted": active}).encode(), "application/json")
             if self.path == "/robot":
                 # The robot (or the page's reset button) says which way it faces: {"facing_deg": clockwise from
                 # 12 o'clock}. The IMU then measures turns from there.
@@ -403,13 +446,18 @@ def main():
     ap.add_argument("--faces", type=int, default=1, help="how many people to track (eye gaze follows the first)")
     ap.add_argument("--no-mirror", dest="mirror", action="store_false", help="show the views unmirrored")
     ap.add_argument("--port", type=int, default=8080)
+    ap.add_argument("--host", default="127.0.0.1", help="address the web server listens on")
+    ap.add_argument("--on-demand", action="store_true",
+                    help="keep the camera closed until POST /session {\"active\": true} opens it (the robot's mode)")
+    ap.add_argument("--open-timeout", type=float, default=15.0,
+                    help="on demand: keep trying this long to open a camera another program is releasing")
     ap.add_argument("--fps", type=int, default=30)
     ap.add_argument("--field", default=str(FIELD_PATH), help="test field layout (tables, camera) for 'which table'")
     args = ap.parse_args()
 
     hub = Hub()
     page = (HERE / "page.html").read_text(encoding="utf-8").replace("{{MIRROR}}", "true" if args.mirror else "false")
-    server = ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(hub, page.encode()))
+    server = ThreadingHTTPServer((args.host, args.port), make_handler(hub, page.encode()))
     threading.Thread(target=server.serve_forever, daemon=True).start()
 
     landmarker = vision.FaceLandmarker.create_from_options(vision.FaceLandmarkerOptions(
@@ -417,10 +465,40 @@ def main():
         running_mode=vision.RunningMode.VIDEO,
         num_faces=args.faces,
     ))
+    recorder = Recorder(HERE / "data" / time.strftime("%Y%m%d-%H%M%S.jsonl"))
+
+    if not args.on_demand:
+        hub.set_session("starting")
+        run_session(args, hub, landmarker, recorder, None, lambda: True)
+        return
+    print(f"waiting for POST /session on http://{args.host}:{args.port}", flush=True)
+    while True:
+        facing = hub.wait_for_session()
+        deadline = time.monotonic() + args.open_timeout
+        while hub.session_wanted:
+            try:
+                run_session(args, hub, landmarker, recorder, facing, lambda: hub.session_wanted)
+                break
+            except RuntimeError as problem:  # no free camera yet: the ROS driver may still be letting go of it
+                if time.monotonic() > deadline:
+                    print(f"cannot open the camera: {problem}", flush=True)
+                    hub.set_session("error", str(problem))
+                    hub.session_wanted = False
+                    break
+                time.sleep(0.5)
+        if hub.session != "error":
+            hub.set_session("idle")
+        print("camera closed", flush=True)
+
+
+def run_session(args, hub, landmarker, recorder, facing, active):
+    """Open the camera and track until active() turns false; closing the pipeline releases the camera.
+    facing: which way the robot faces now (clockwise from 12 o'clock), or None for field.json's home facing."""
     smoothers = [PoseSmoother() for _ in range(args.faces)]
     ray_trail = deque(maxlen=20)
-    recorder = Recorder(HERE / "data" / time.strftime("%Y%m%d-%H%M%S.jsonl"))
     fld = Field.load(args.field)
+    if facing is not None:  # the robot says which way it faces as the session starts
+        fld.set_facing(facing, "set")
     targets = TargetTracker(fld)
     selector = RaySelector(fld.classifier)
     face_count = 0
@@ -438,13 +516,14 @@ def main():
         estimator = HeadPoseEstimator(CANONICAL, K, dist)
         eye_tracker = EyeTracker(K, crop_queue, eye_pitch=None if fld.classifier.get("use_eye_pitch", False) else 0.0)
         p.start()
+        hub.set_session("running")
         print(f"streaming on http://localhost:{args.port}", flush=True)
 
         last_ts, frame_dt, last_t, frame_count = 0, 1 / args.fps, time.monotonic(), 0
         host_ms = 0.0
         depth = None
         eye_panel = np.zeros((200, 640, 3), np.uint8)
-        while p.isRunning():
+        while p.isRunning() and active():
             group = queue.get()
             t_start = time.monotonic()
             rgb_msg, eye_msg = group["rgb"], group["eyes"]
@@ -580,6 +659,8 @@ def main():
                 "top": views.top_view(poses, K, w, args.mirror, gaze),
                 "field": views.field_view(fld, target, person, ray),
             }, {
+                "session": "running",
+                "time": round(time.time(), 3),  # unix seconds, to line frames up with speech
                 "fps": round(1 / frame_dt, 1),
                 "frame": frame_count,
                 "host_ms": round(host_ms, 1),

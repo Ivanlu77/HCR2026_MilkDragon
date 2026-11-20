@@ -234,7 +234,15 @@
   async function poll() {
     try {
       const r = await fetch("/pose", { cache: "no-store" });
-      render(await r.json());
+      const pose = await r.json();
+      // On the robot (--on-demand) the camera is open only while the robot listens to someone.
+      if (pose.session && pose.session !== "running") {
+        document.getElementById("status").textContent =
+          pose.session === "error" ? "Camera error: " + pose.error
+          : pose.session === "starting" ? "Opening the camera…" : "Camera closed (opens while the robot listens)";
+      } else {
+        render(pose);
+      }
     } catch (e) {
       document.getElementById("status").textContent = "Disconnected";
     }

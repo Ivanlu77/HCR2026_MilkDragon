@@ -96,6 +96,13 @@ python gaze.py --faces 2    # track up to two people
 | `--no-mirror` | off | show the views unmirrored (they are mirrored like a selfie by default) |
 | `--port` | 8080 | web page port; the server listens on localhost only |
 | `--fps` | 30 | camera frame rate |
+| `--host` | 127.0.0.1 | address the web server listens on |
+| `--on-demand` | off | keep the camera closed until `POST /session {"active": true}`; see below |
+
+On the MilkDragon robot the OAK-D also serves navigation, so `gaze_node` starts `gaze.py --on-demand`: the models load
+once, and the camera is opened only between `POST /session {"active": true, "facing_deg": d}` and
+`{"active": false}` (while the robot listens to someone). `/pose` then reports `session` (`idle`, `starting`,
+`running`, `error`) and `time` in unix seconds. See [docs/GAZE.md](../docs/GAZE.md).
 
 The page shows the camera image with the head axes and gaze ray, the full-resolution eye crop, the field from above
 with the table being looked at, where the head and eyes point as angles seen from the person's eyes (with each
