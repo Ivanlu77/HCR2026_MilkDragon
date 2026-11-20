@@ -1756,16 +1756,20 @@ class DebugConsole(Node):
         """
         Set up a run and wait for the wake word. Returns a reply dict.
 
-        ``understand`` is ``manual`` (the run does ``task_type``, whatever
+        ``understand`` is ``preset`` (the run does ``task_type``, whatever
         is said) or ``llm`` (the voice node understands the command).
         The page never wakes the robot: the run begins with the wake
         word heard by the microphone.
         """
-        mode = str(body.get('understand', 'manual'))
+        mode = str(body.get('understand', 'llm'))
+        # Legacy pages could send manual as a default. Only the current
+        # Tasks page sends the explicit preset request.
+        if mode == 'manual':
+            mode = 'llm'
         task_type = str(body.get('task_type', ''))
-        if mode not in ('manual', 'llm'):
+        if mode not in ('preset', 'llm'):
             return {'ok': False, 'error': 'INVALID_MODE'}
-        if mode == 'manual' and task_type not in TASK_FLOWS:
+        if mode == 'preset' and task_type not in TASK_FLOWS:
             return {'ok': False, 'error': 'INVALID_TASK'}
         with self.lock:
             state = self.status.state if self.status else ''
@@ -1778,7 +1782,7 @@ class DebugConsole(Node):
         if 'voice_node' not in self.nodes:
             # Nothing would hear the wake word or submit the task.
             return {'ok': False, 'error': 'VOICE_NODE_UNAVAILABLE'}
-        manual = mode == 'manual'
+        manual = mode == 'preset'
         error = self.set_debug(
             body.get('pause_after', []),
             # The LLM may choose a task that does not have this step.
@@ -1797,7 +1801,7 @@ class DebugConsole(Node):
         if not response.success:
             return {'ok': False, 'error': response.error}
         self._note('INFO', 'Ready: say the wake word. The task will be ' + (
-            task_type if manual else 'what the LLM understands'
+            task_type if manual else 'matched from spoken keywords'
         ))
         return {'ok': True}
 

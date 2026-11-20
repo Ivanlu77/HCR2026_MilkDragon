@@ -26,8 +26,8 @@ hooks to the Task Manager:
 * A wake word the Task Manager refuses with ``NOT_STARTED`` (nobody has
   pressed Start) is ignored: no answer, no beep, nothing recorded.
 
-Spoken commands are routed by keyword rules. The console's legacy
-understanding parameters remain accepted for compatibility with open pages.
+Spoken commands use keyword rules by default. An explicit preset from
+the Tasks page selects a fixed task after speech.
 
 The wake word, audio and speech-to-text stay inside this module, as
 the spec requires. Every step is written to a JSON-lines log, including
@@ -403,7 +403,13 @@ class VoiceNode(Node):
             self.report(f'Heard sound but no words{where}')
             return self._ask_or_end('unknown')
         trace = {}
-        parsed = task_parser.parse(text, waiting=waiting)
+        preset = None
+        if not waiting and self.get_parameter('understand').value == 'preset':
+            preset = task_parser.preset_task(
+                self.get_parameter('manual_task').value,
+                self.get_parameter('manual_object').value,
+            )
+        parsed = task_parser.parse(text, waiting=waiting, preset=preset)
         self.log('command', text=text, parsed=vars(parsed), llm=trace,
                  state=self.state, user_after_turn_deg=after_deg)
         self.report(f'Heard: "{text}"{where}' if text

@@ -143,14 +143,14 @@ def test_start_arms_the_wake_word_and_never_wakes_the_robot():
     """Start sends ARM and the chosen task; the robot is not woken."""
     console = waiting_console()
     reply = DebugConsole.start(console, {
-        'understand': 'manual', 'task_type': 'FETCH_BOX',
+        'understand': 'preset', 'task_type': 'FETCH_BOX',
         'object_name': 'cup', 'pause_after': ['pick'],
         'start_at': 'pick',
     })
     assert reply == {'ok': True}
     assert console.controls == ['ARM']
     assert console.debug == [(['pick'], 'pick')]
-    assert console.understanding == [('manual', 'FETCH_BOX', 'cup')]
+    assert console.understanding == [('preset', 'FETCH_BOX', 'cup')]
     assert not hasattr(DebugConsole, 'wake_client')
     assert not hasattr(DebugConsole, '_submit_later')
 
@@ -168,9 +168,18 @@ def test_start_with_the_llm_leaves_the_task_to_the_voice_node():
     assert console.controls == ['ARM']
 
 
+def test_legacy_manual_start_uses_spoken_keywords():
+    console = waiting_console()
+    reply = DebugConsole.start(console, {
+        'understand': 'manual', 'task_type': 'FETCH_BOX',
+    })
+    assert reply == {'ok': True}
+    assert console.understanding == [('llm', '', '')]
+
+
 def test_start_by_hand_needs_one_of_the_tasks():
     console = waiting_console()
-    reply = DebugConsole.start(console, {'understand': 'manual'})
+    reply = DebugConsole.start(console, {'understand': 'preset'})
     assert reply == {'ok': False, 'error': 'INVALID_TASK'}
     reply = DebugConsole.start(console, {'understand': 'guess'})
     assert reply == {'ok': False, 'error': 'INVALID_MODE'}

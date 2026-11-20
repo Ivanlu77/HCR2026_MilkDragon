@@ -9,7 +9,8 @@ export function build() {
       <div class="card">
         <h2>${T('How the command is decided', '指令怎么定')}</h2>
         <div class="seg block" id="t-mode" role="group">
-          <button data-mode="llm">${T('Follow spoken command', '按语音指令')}</button>
+          <button data-mode="manual">${T('Preset', '预设')}</button>
+          <button data-mode="llm">${T('Auto (keywords)', '自动（关键词）')}</button>
         </div>
         <p class="fine" id="t-mode-hint"></p>
         <div class="choices" id="t-tasks"></div>
@@ -69,7 +70,7 @@ export function build() {
     choice.all = e.target.checked; save(); update();
     if (active()) pushBreakpoints().then(r => { if (!r.ok) explain(r); });
   });
-  $('t-start').addEventListener('click', () => startRun());
+  $('t-start').addEventListener('click', () => startRun(choice.understand === 'manual' ? 'preset' : 'llm'));
   $('t-continue').addEventListener('click', () => control('CONTINUE'));
   $('t-confirm').addEventListener('click', () => control('CONFIRM'));
   $('t-reset').addEventListener('click', () => control('RESET'));
@@ -90,7 +91,7 @@ export function update() {
 
   for (const b of $('t-mode').children) { b.classList.toggle('on', (b.dataset.mode === 'manual') === manual()); b.disabled = running; }
   $('t-mode-hint').textContent = known ? T(`This run: ${taskName(t.task_type)}`, `本次任务：${taskName(t.task_type)}`) + (snap.voice && snap.voice.understood ? ` (${understood(snap.voice.understood)})` : '')
-    : manual() ? T('The run does the task chosen below, whatever is said after the wake word. The LLM is not called.', '唤醒后不管说什么，都执行下面选中的任务，不调用 LLM。')
+    : manual() ? T('After waking, speak to run the task selected below.', '唤醒后说一句话，即可执行下方选定的任务。')
     : T('Keywords in the spoken instruction choose the task.', '系统根据语音指令中的关键词选择任务。');
   draw('t-tasks', Object.keys(flows.tasks).map(k => {
     const r = taskReadiness(k);

@@ -172,7 +172,7 @@ export async function startRun(mode = "llm") {
     'Motors are live. The robot will move after the wake word.\nMake sure the area is clear and someone is watching.',
     '电机已上电，唤醒后机器人会真的移动。\n请确认周围没有障碍，并且有人看着它。'))) return;
   notice('');
-  const preset = mode === 'manual';
+  const preset = mode === 'preset';
   const reply = await post('/api/start', {
     understand: mode,
     task_type: preset ? choice.task : '',
@@ -180,7 +180,7 @@ export async function startRun(mode = "llm") {
     pause_after: pauseList(),
     start_at: preset ? startAt() : '',
   });
-  if (explain(reply)) choice.understand = mode;
+  if (explain(reply)) choice.understand = preset ? 'manual' : 'llm';
 }
 export const control = async operation => explain(await post('/api/control', {operation}));
 
