@@ -3,6 +3,7 @@
 string task_type       # FETCH_BOX / FETCH_TABLE / TURN_OFF_LIGHT / THROW_TRASH
 string object_name     # fetch tasks: what to fetch; otherwise ""
 string description     # features of the object the user gave; may be ""
+string location        # FETCH_TABLE: which table (left / middle / right, from gaze); "" for the usual one
 ---
 bool accepted
 string task_id

@@ -6,8 +6,8 @@ that runs the filter, and the console that offers the choice. No ROS
 imports.
 """
 
-# mode -> EKF file in config/, whether its filter needs the phone compass,
-# and what the console calls it (English, Chinese).
+# mode -> EKF file in config/, whether its filter needs the phone compass
+# or the BNO08x board, and what the console calls it (English, Chinese).
 MODES = {
     'mice': {
         'file': 'ekf_mice.yaml', 'compass': False,
@@ -16,6 +16,10 @@ MODES = {
     'mouse_compass': {
         'file': 'ekf_mouse_compass.yaml', 'compass': True,
         'label': ('Centre mouse + phone compass', '中心鼠标 + 手机指南针'),
+    },
+    'mouse_bno': {
+        'file': 'ekf_mouse_bno.yaml', 'compass': False, 'bno': True,
+        'label': ('Centre mouse + BNO08x board', '中心鼠标 + BNO08x 板'),
     },
     'mouse_wheel': {
         'file': 'ekf_mouse_wheelyaw.yaml', 'compass': False,
@@ -29,6 +33,10 @@ MODES = {
         'file': 'ekf_wheel_gyro.yaml', 'compass': False,
         'label': ('Wheels + camera gyro', '轮子 + 相机陀螺仪'),
     },
+    'wheel_bno': {
+        'file': 'ekf_wheel_bno.yaml', 'compass': False, 'bno': True,
+        'label': ('Wheels + BNO08x board', '轮子 + BNO08x 板'),
+    },
     'fused': {
         'file': 'ekf.yaml', 'compass': True,
         'label': ('Everything fused', '全部融合'),
@@ -36,6 +44,7 @@ MODES = {
 }
 FILES = {mode: entry['file'] for mode, entry in MODES.items()}
 COMPASS_MODES = tuple(mode for mode, entry in MODES.items() if entry['compass'])
+BNO_MODES = tuple(mode for mode, entry in MODES.items() if entry.get('bno'))
 # What ``auto`` means where nothing more specific is known (the base on
 # its own): navigation.launch.py picks by whether a map is being built.
 AUTO_DEFAULT = 'wheel'

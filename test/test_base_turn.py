@@ -124,3 +124,17 @@ def test_estimator_falls_back_when_the_compass_stops():
     estimator.add_compass(5.0, 2.0, now=5.0)
     assert estimator.heading() == pytest.approx(2.0)
     assert estimator.epoch == 2
+
+
+def test_estimator_takes_another_compass_outright():
+    """After forget_compass the next reading sets the offset, no blend."""
+    estimator = base_turn.HeadingEstimator(blend=0.3)
+    estimator.add_wheel(0.0, 0.0)
+    estimator.add_compass(0.0, 1.0, now=0.0)
+    estimator.forget_compass()
+    assert estimator.source(0.0) == 'wheels'
+    # The heading keeps the old offset until the new compass speaks.
+    assert estimator.heading() == pytest.approx(1.0)
+    estimator.add_compass(0.1, -0.5, now=0.1)
+    assert estimator.heading() == pytest.approx(-0.5)
+    assert estimator.epoch == 2

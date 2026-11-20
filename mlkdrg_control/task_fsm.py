@@ -107,6 +107,9 @@ TASK_FLOWS = {
 INTERACTION_STEPS = ('turn_to_user', 'listen')
 PAUSE_ALL = 'all'
 FETCH_TASKS = ('FETCH_BOX', 'FETCH_TABLE')
+# Tasks that may name which of several places to go to (``location``):
+# the waypoint each task's source step drives to without one.
+LOCATION_STEPS = {'FETCH_TABLE': 'table'}
 WAIT_STATES = ('WAIT_LOAD', 'WAIT_TAKE')
 
 
@@ -153,6 +156,12 @@ class FsmConfig:
     # Start tasks at this step, skipping the earlier ones. '' : from the
     # first step. The robot must already be where that step expects.
     debug_start_at: str = ''
+    # Where a FETCH_TABLE with a location goes, as 'location:waypoint'.
+    # The locations are the table ids of the gaze field model
+    # (gaze/field.json): which table the user looked at while asking.
+    table_waypoints: tuple = (
+        'left:table_left', 'middle:table', 'right:table_right',
+    )
 
 
 class TaskFsm:
@@ -204,12 +213,21 @@ class TaskFsm:
 
     # ---- submitting --------------------------------------------------
 
-    def submit(self, task_type, object_name='', description=''):
+    def location_waypoints(self):
+        """Return {location: waypoint} from ``table_waypoints``."""
+        pairs = (item.split(':', 1) for item in self.config.table_waypoints
+                 if ':' in item)
+        return {key.strip(): value.strip() for key, value in pairs
+                if key.strip() and value.strip()}
+
+    def submit(self, task_type, object_name='', description='',
+               location=''):
         """
         Start a task. Returns ``(accepted, task_id, error)``.
 
         Accepted while IDLE or WAIT_WAKE, and while LISTENING after a
-        wake word.
+        wake word. ``location`` (FETCH_TABLE only) picks the table, one of
+        ``table_waypoints``; '' keeps the task's usual waypoint.
         """
         if self.state == 'FAILED':
             return False, '', 'FAILED_NEEDS_RESET'
@@ -221,6 +239,17 @@ class TaskFsm:
             return False, '', 'INVALID_TASK'
 
         steps = TASK_FLOWS[task_type]
+        location = (location or '').strip()
+        if location:
+            default = LOCATION_STEPS.get(task_type)
+            waypoint = self.location_waypoints().get(location)
+            if default is None or waypoint is None:
+                return False, '', 'INVALID_LOCATION'
+            steps = [
+                (kind, waypoint if (kind, target) == ('NAVIGATE', default)
+                 else target, name)
+                for kind, target, name in steps
+            ]
         start = 0
         if self.config.debug_start_at:
             names = [name for _, _, name in steps]
@@ -237,6 +266,7 @@ class TaskFsm:
             'type': task_type,
             'object_name': object_name,
             'description': description,
+            'location': location,
             'steps': steps,
             'index': start,
             'target': '',
@@ -249,7 +279,7 @@ class TaskFsm:
         self.last_task = (self.task['id'], task_type)
         self.io.log('task_accepted', task_id=self.task['id'],
                     task_type=task_type, object_name=object_name,
-                    description=description)
+                    description=description, location=location)
         task_id = self.task['id']
         if start:
             self.io.log('steps_skipped', start_at=steps[start][2])

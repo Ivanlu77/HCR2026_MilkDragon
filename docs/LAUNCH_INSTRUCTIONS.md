@@ -50,6 +50,7 @@ For `task_manager.launch.py`, directly or through `start.sh`:
 | `arm` | `real` | `sim`: simulated arm server and `/robot/state`: arm steps succeed after 2 s and nothing moves. Use it to run everything else without the arm (`start.sh arm:=sim`) |
 | `align_waypoints` | `auto` | After driving to these waypoints, position the base on the object seen there. `auto`: every filled slot of `config/align_slots.yaml` ([ROBOT_STACK.md](ROBOT_STACK.md)); `"['']"`: never |
 | `voice` | `false` | Start the voice node |
+| `gaze` | `false` | Lend the OAK-D to gaze while listening, to see which table the user looks at (`start.sh --gaze`; [GAZE.md](GAZE.md)). `gaze_python`: the Python with DepthAI and MediaPipe (default: the venv) |
 | `llm` | `gemini` | `gemini`, `deepseek` or `openai` (keys: [SETUP.md](SETUP.md)) |
 | `mic_service` | `inprocess` | `inprocess`: read the sound direction in the voice node. `external`: use a running `sound_localization/server.py`. `none`: plain microphone, no turn |
 | `console` | `true` | Start the browser console |

@@ -43,7 +43,7 @@ from xlerobot_interfaces.srv import SubmitTask, TaskControl, Wake
 
 # Tuple settings: ROS has no type for an empty list, so these are
 # declared without a default, and [''] clears one from the command line.
-LIST_SETTINGS = ('debug_pause_after', 'align_waypoints')
+LIST_SETTINGS = ('debug_pause_after', 'align_waypoints', 'table_waypoints')
 
 ROBOT_STATE_FIELDS = (
     'tray_state', 'empty_stable_seconds',
@@ -315,7 +315,8 @@ class TaskManager(Node):
 
     def _on_submit(self, request, response):
         accepted, task_id, error = self.fsm.submit(
-            request.task_type, request.object_name, request.description
+            request.task_type, request.object_name, request.description,
+            request.location,
         )
         response.accepted = accepted
         response.task_id = task_id

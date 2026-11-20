@@ -46,6 +46,8 @@ from mlkdrg_control import odom_modes
 ODOM_MODES = odom_modes.FILES
 # Modes whose filter needs the phone compass node.
 COMPASS_MODES = odom_modes.COMPASS_MODES
+# Modes whose filter needs the BNO08x board's node.
+BNO_MODES = odom_modes.BNO_MODES
 
 
 def check_odom_mode(context):
@@ -195,6 +197,21 @@ def generate_launch_description():
         ],
     )
 
+    # BNO08x board on a USB Nano: gyro-fused, drift-free heading.
+    bno = Node(
+        package='mlkdrg_control',
+        executable='bno_compass',
+        # auto: only in the odometry modes that fuse the board.
+        condition=IfCondition(PythonExpression([
+            "'", LaunchConfiguration('use_bno'),
+            "'.lower() in ('true', '1') or ('",
+            LaunchConfiguration('use_bno'), "'.lower() == 'auto' and '",
+            LaunchConfiguration('odom'), "' in ", repr(BNO_MODES), ')',
+        ])),
+        output='screen',
+        parameters=[str(share / 'config' / 'odometry_sensors.yaml')],
+    )
+
     # One line per odometry source for RViz: where each would put the
     # robot on its own.
     paths = Node(
@@ -271,9 +288,11 @@ def generate_launch_description():
         # Which sources the EKF fuses into /odometry/filtered:
         #   mice           the two floor mice
         #   mouse_compass  centre mouse + phone compass
+        #   mouse_bno      centre mouse + BNO08x board
         #   mouse_wheel    centre mouse (translation) + wheel yaw rate
         #   wheel          wheel encoders
         #   wheel_gyro     wheel encoders + OAK-D gyro
+        #   wheel_bno      wheel encoders + BNO08x board
         #   fused          wheels, mice, gyro and compass together
         DeclareLaunchArgument('odom', default_value='mice'),
         # Empty: the file of the odom mode. A file name from config/ here
@@ -281,6 +300,8 @@ def generate_launch_description():
         DeclareLaunchArgument('ekf_config', default_value=''),
         # auto: on in the odom modes that fuse the compass.
         DeclareLaunchArgument('use_compass', default_value='auto'),
+        # auto: on in the odom modes that fuse the BNO08x board.
+        DeclareLaunchArgument('use_bno', default_value='auto'),
         DeclareLaunchArgument('odom_paths', default_value='true'),
         OpaqueFunction(function=check_odom_mode),
         # Empty accepts compass packets from any sender.
@@ -298,6 +319,7 @@ def generate_launch_description():
         ekf,
         mouse,
         compass,
+        bno,
         paths,
         keyboard,
     ])

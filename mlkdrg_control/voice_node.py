@@ -25,6 +25,12 @@ hooks to the Task Manager:
   model is installed: the confirmation, the question back, or a refusal.
 * A wake word the Task Manager refuses with ``NOT_STARTED`` (nobody has
   pressed Start) is ignored: no answer, no beep, nothing recorded.
+* With ``use_gaze`` (``gaze_node`` running), where the user looked while
+  speaking joins the words (see ``gaze_fusion``): it is told to the LLM,
+  picks the table of a ``FETCH_TABLE``, and makes a fetch that does not
+  say where ("bring me that") a ``FETCH_TABLE`` at the table looked at.
+  Before a task is submitted the camera is given back to navigation
+  (``/gaze/release``), so the task does not start driving without it.
 
 Spoken commands use keyword rules by default. An explicit preset from
 the Tasks page selects a fixed task after speech.
@@ -51,15 +57,16 @@ from urllib.parse import urlparse
 
 from action_msgs.msg import GoalStatus, GoalStatusArray
 from geometry_msgs.msg import Twist
-from mlkdrg_control import direction_calibration, task_parser
+from mlkdrg_control import direction_calibration, gaze_fusion, task_parser
 from mlkdrg_control.xvf_service import default_repo_dir, MicService
 import rclpy
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 from std_msgs.msg import Bool
+from std_srvs.srv import Trigger
 from xlerobot_interfaces.msg import TaskStatus
-from xlerobot_interfaces.srv import SubmitTask, TaskControl, Wake
+from xlerobot_interfaces.srv import GazeDecision, SubmitTask, TaskControl, Wake
 
 WAIT_STATES = ('WAIT_LOAD', 'WAIT_TAKE')
 # Suppress new wake interactions while navigation owns the base.
@@ -113,6 +120,14 @@ class VoiceNode(Node):
         declare('wiggle_seconds', 0.35)   # each way from the middle
         declare('cmd_vel_topic', '/cmd_vel')
         declare('log_dir', str(Path.home() / '.ros' / 'mlkdrg_voice_logs'))
+        # Where the user looked while speaking (gaze_node).
+        declare('use_gaze', False)
+        # Gaze is judged from this long before the words to this long
+        # after them (people look before and while they speak), and with
+        # no clear answer, waits this long for one.
+        declare('gaze_before_s', 0.5)
+        declare('gaze_after_s', 1.0)
+        declare('gaze_wait_s', 1.5)
 
         log_dir = Path(str(self.get_parameter('log_dir').value))
         log_dir.mkdir(parents=True, exist_ok=True)
@@ -137,6 +152,8 @@ class VoiceNode(Node):
         self.control_client = self.create_client(
             TaskControl, '/task/control'
         )
+        self.gaze_client = self.create_client(GazeDecision, '/gaze/decide')
+        self.release_client = self.create_client(Trigger, '/gaze/release')
         self.create_subscription(
             TaskStatus, '/task/status', self._on_status,
             QoSProfile(
@@ -308,7 +325,8 @@ class VoiceNode(Node):
             self.report('Heard nothing: waiting for the wake word again')
             self._end_listening()
         elif name == 'command':
-            return self._on_command(data['text'], data['user_direction'])
+            return self._on_command(data['text'], data['user_direction'],
+                                    data.get('spoken_at'))
         return None
 
     def _on_wake(self, event, turn_to):
@@ -387,7 +405,50 @@ class VoiceNode(Node):
         except RuntimeError as problem:
             self.log('task_manager_error', error=str(problem))
 
-    def _on_command(self, text, direction):
+    def _gaze(self, spoken_at):
+        """Ask gaze_node where the user looked; None without gaze."""
+        if not bool(self.get_parameter('use_gaze').value):
+            return None
+        request = GazeDecision.Request()
+        if spoken_at is not None:
+            request.start_time = spoken_at[0] - float(
+                self.get_parameter('gaze_before_s').value)
+            request.end_time = spoken_at[1] + float(
+                self.get_parameter('gaze_after_s').value)
+        request.wait_s = float(self.get_parameter('gaze_wait_s').value)
+        try:
+            answer = self._call(self.gaze_client, request,
+                                timeout=request.wait_s + 3.0)
+        except RuntimeError as problem:
+            self.report(f'Gaze unavailable: {problem}', warn=True)
+            return None
+        gaze = {'found': answer.found, 'table': answer.table,
+                'share': round(answer.share, 2), 'frames': answer.frames,
+                'via_robot': answer.via_robot, 'error': answer.error}
+        self.report(
+            f'Gaze: {answer.table or "no table"}'
+            + (f' ({answer.share:.0%} of {answer.frames} frames'
+               f'{", through the robot" if answer.via_robot else ""})'
+               if answer.frames else '')
+            + (f' [{answer.error}]' if answer.error else ''))
+        return gaze
+
+    def _release_camera(self):
+        """Give the OAK-D back to navigation before a task drives."""
+        if not bool(self.get_parameter('use_gaze').value):
+            return
+        try:
+            answer = self._call(self.release_client, Trigger.Request(),
+                                timeout=45.0)
+        except RuntimeError as problem:
+            self.report(f'Camera release: {problem}', warn=True)
+            return
+        self.log('camera_released', success=answer.success,
+                 message=answer.message)
+        if not answer.success:
+            self.report(f'Camera release: {answer.message}', warn=True)
+
+    def _on_command(self, text, direction, spoken_at=None):
         after_deg = None
         if direction is not None:
             # Where the user was while speaking: about 0 if the turn
@@ -409,9 +470,14 @@ class VoiceNode(Node):
                 self.get_parameter('manual_task').value,
                 self.get_parameter('manual_object').value,
             )
-        parsed = task_parser.parse(text, waiting=waiting, preset=preset)
+        parsed = task_parser.parse(text, waiting=waiting, trace=trace,
+                                   preset=preset)
+        # Where the user looked while speaking (gaze_node) joins the words.
+        gaze = None if waiting else self._gaze(spoken_at)
+        parsed, location, gaze_note = gaze_fusion.fuse(parsed, text, gaze)
         self.log('command', text=text, parsed=vars(parsed), llm=trace,
-                 state=self.state, user_after_turn_deg=after_deg)
+                 state=self.state, user_after_turn_deg=after_deg,
+                 gaze=gaze, location=location, gaze_note=gaze_note)
         self.report(f'Heard: "{text}"{where}' if text
                     else 'Heard: no words')
         if parsed.kind == 'task':
@@ -420,6 +486,8 @@ class VoiceNode(Node):
                 meaning += f', object "{parsed.object_name}"'
             if parsed.description:
                 meaning += f', description "{parsed.description}"'
+            if location:
+                meaning += f', {location} table ({gaze_note})'
         elif parsed.kind == 'stop':
             meaning = 'STOP (cancel the task)'
         elif parsed.kind == 'confirm':
@@ -453,10 +521,13 @@ class VoiceNode(Node):
                 self.log('confirm', success=response.success,
                          error=response.error)
             elif parsed.kind == 'task':
+                # The task drives at once: navigation needs its camera.
+                self._release_camera()
                 request = SubmitTask.Request(
                     task_type=parsed.task_type,
                     object_name=parsed.object_name,
                     description=parsed.description,
+                    location=location,
                 )
                 response = self._call(self.submit_client, request)
                 outcome = (f'accepted as {response.task_id}'

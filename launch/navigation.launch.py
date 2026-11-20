@@ -80,6 +80,7 @@ def generate_launch_description():
         ]),
         'ekf_config': LaunchConfiguration('ekf_config'),
         'use_compass': LaunchConfiguration('use_compass'),
+        'use_bno': LaunchConfiguration('use_bno'),
         'phone_ip': LaunchConfiguration('phone_ip'),
         'linear_speed': LaunchConfiguration('linear_speed'),
         'angular_speed': LaunchConfiguration('angular_speed'),
@@ -210,12 +211,15 @@ def generate_launch_description():
         ),
         # Keyboard window; keys override Nav2 while pressed.
         DeclareLaunchArgument('teleop', default_value='false'),
-        # Odometry sources for the EKF: mice, mouse_compass, mouse_wheel,
-        # wheel, wheel_gyro or fused (see base.launch.py). auto: wheel,
+        # Odometry sources for the EKF: mice, mouse_compass, mouse_bno,
+        # mouse_wheel, wheel, wheel_gyro, wheel_bno or fused (see
+        # base.launch.py). auto: wheel,
         # or mouse_compass with mapping:=true.
         DeclareLaunchArgument('odom', default_value='auto'),
         DeclareLaunchArgument('ekf_config', default_value=''),
         DeclareLaunchArgument('use_compass', default_value='auto'),
+        # The BNO08x board's node; auto: in the odom modes that fuse it.
+        DeclareLaunchArgument('use_bno', default_value='auto'),
         DeclareLaunchArgument('phone_ip', default_value=''),
         DeclareLaunchArgument('linear_speed', default_value='0.06'),
         DeclareLaunchArgument('angular_speed', default_value='0.3'),

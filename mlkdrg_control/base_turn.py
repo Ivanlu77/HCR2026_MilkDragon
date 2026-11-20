@@ -138,6 +138,15 @@ class HeadingEstimator:
             self.offset += self.blend * wrap(offset - self.offset)
         self.compass_time = now
 
+    def forget_compass(self):
+        """
+        Stop following the compass, as when switching to another one.
+
+        The offset is kept, so the heading does not jump; the next
+        reading (of whichever compass) is taken outright, as after a gap.
+        """
+        self.compass_time = None
+
     def compass_active(self, now):
         """Return whether a compass reading arrived recently."""
         return (self.compass_time is not None

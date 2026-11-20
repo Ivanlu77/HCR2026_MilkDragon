@@ -22,6 +22,8 @@ def test_shipped_file_has_one_class_per_task_on_one_model():
     assert {name: slot['target'] for name, slot in slots.items()} == {
         'box': 'cardboard_box',
         'table': 'pill_bottle',
+        'table_left': 'pill_bottle',
+        'table_right': 'pill_bottle',
         'light_switch': 'dragon_drawing',
         'rubbish_bin': 'trash_bin',
         'home': 'cardboard_box',
@@ -108,4 +110,5 @@ def test_slot_needs_its_class_to_be_in_the_model(tmp_path):
 def test_shipped_model_fills_every_slot_but_the_bin():
     models = CONFIG.parent.parent / 'identification' / 'models'
     ready = ready_slots(load_slots(CONFIG), [models])
-    assert list(ready) == ['box', 'table', 'light_switch', 'home']
+    assert list(ready) == ['box', 'table', 'table_left', 'table_right',
+                           'light_switch', 'home']

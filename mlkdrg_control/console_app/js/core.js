@@ -40,6 +40,7 @@ export const ERROR_TEXT = {
   UNKNOWN_WAYPOINT: 'No such waypoint', BAD_WAYPOINT_VALUE: 'The pose is not a number',
   UNKNOWN_START_STEP: 'The start step is not part of this task', NOT_PAUSED: 'Not at a breakpoint',
   NOT_OWNED: 'Started by the launch file; cannot be switched off here', UNKNOWN_SWITCH: 'No such switch',
+  UNKNOWN_TURN_HEADING: ['No such heading source', '没有这个朝向来源'],
   VOICE_NODE_UNAVAILABLE: 'The voice node is not running: it hears the wake word and submits the task. Start with --voice (voice:=true)',
   INVALID_TASK: 'Choose one of the four tasks first', NOT_STARTED: 'No run was started',
   UNKNOWN_OPERATION: ['The arm has no such operation', '机械臂没有这个动作'], UNKNOWN_TEACH_COMMAND: ['Unknown teaching command', '未知的示教指令'],

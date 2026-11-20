@@ -1,5 +1,5 @@
-// System: what is plugged in and running, the modules that can be
-// switched from the page, and the log.
+// System: what is plugged in and running, what corrects the heading in
+// turns, the modules that can be switched from the page, and the log.
 import {$, S, T, active, draw, esc, explain, forget, notice, post, store} from './core.js';
 import * as tools from './tools.js';
 
@@ -8,6 +8,12 @@ import * as tools from './tools.js';
 const events = [];
 const filter = {problems: false, text: ''};
 let logDirty = true, envDrawn = '', odomDrawn = '';
+// What corrects the wheel heading when the base turns in place.
+const HEADINGS = {
+  wheel: [['Wheels', '轮子'], ['The wheel encoders alone: no compass. Slips add up as heading error.', '只用轮式编码器，不用指南针。打滑会累积成朝向误差。']],
+  phone: [['Phone IMU', '手机 IMU'], ['Wheels corrected by the phone compass over Wi-Fi (50–250 ms late).', '轮子 + 手机指南针（Wi-Fi，延迟 50–250 毫秒）校正。']],
+  bno: [['BNO08x', 'BNO08x'], ['Wheels corrected by the BNO08x board on USB: gyro-fused, no Wi-Fi lag.', '轮子 + BNO08x 板（USB，陀螺仪融合，无 Wi-Fi 延迟）校正。']],
+};
 const ENV = {
   MLKDRG_MODE: [['Mode', '模式'], {task: ['Do tasks (saved map)', '做任务（用已存的地图）'], mapping: ['Build a map', '建图'], turn: ['Turn and listen only (no map)', '只转身听指令（不用地图）']}],
   MLKDRG_ARM: [['Arm', '机械臂'], {none: ['None', '不用'], real: ['Real (right arm)', '真实（右臂）'], sim: ['Simulated', '模拟']}],
@@ -31,6 +37,12 @@ export function build() {
       <div class="card">
         <h2 id="s-headline"></h2>
         <div id="s-problems"></div>
+      </div>
+      <div class="card">
+        <h2>${T('Heading for turns', '转向用的朝向来源')}</h2>
+        <p class="fine first">${T('What corrects the wheel heading when the base turns in place (turn towards the speaker, Turn on the Manual page, the last turn after Nav2). Can only be changed while the robot is idle; a compass is switched on when chosen.', '原地转向时（转向说话人、手动页的转向、导航到点后的最后一转）用什么来校正轮子的朝向。只能在机器人闲置时切换；选指南针时会自动打开它。')}</p>
+        <span class="seg block" id="s-heading" role="radiogroup" aria-label="${T('Heading for turns', '转向用的朝向来源')}"></span>
+        <p class="fine" id="s-heading-note"></p>
       </div>
       <div class="card">
         <h2>${T('Modules you can switch here', '可以在这里开关的模块')}</h2>
@@ -95,6 +107,12 @@ export function build() {
   };
   $('s-env-save').addEventListener('click', () => saveEnv(false));
   $('s-env-restart').addEventListener('click', () => saveEnv(true));
+  $('s-heading').addEventListener('click', async e => {
+    const b = e.target.closest('[data-heading]'); if (!b || b.disabled || b.classList.contains('on')) return;
+    for (const other of $('s-heading').children) other.disabled = true;
+    if (explain(await post('/api/turn_heading', {source: b.dataset.heading}))) notice(T('Turn heading: ', '转向朝向来源：') + T(...HEADINGS[b.dataset.heading][0]));
+    forget('s-heading');
+  });
   $('s-switches').addEventListener('click', async e => {
     const b = e.target.closest('[data-switch]'); if (!b || b.disabled) return;
     b.disabled = true;
@@ -124,6 +142,13 @@ export function update() {
     draw('s-' + group, list.map(row).join(''));
     $(sum).textContent = T(`${list.filter(c => c.status === 'ok').length} / ${list.length} ready`, `${list.filter(c => c.status === 'ok').length} / ${list.length} 就绪`);
   }
+  const heading = snap.turn_heading || {choices: []};
+  const canChange = heading.available && heading.idle;
+  draw('s-heading', heading.choices.map(c => `<button data-heading="${esc(c.id)}" class="${c.id === heading.current ? 'on' : ''}" role="radio" aria-checked="${c.id === heading.current}"
+      title="${esc(T(...(HEADINGS[c.id] || [[c.name, c.name], ['', '']])[1]))}" ${canChange ? '' : 'disabled'}>${esc(T(...(HEADINGS[c.id] || [[c.name, c.name]])[0]))}</button>`).join(''));
+  $('s-heading-note').textContent = !heading.available ? T('The MoveTo server is not running, so nothing turns.', 'MoveTo 服务没有运行，现在不会原地转。')
+    : !heading.idle ? T('Busy: change it when the task or drive has finished.', '忙碌中：等任务或行驶结束后再切换。')
+    : heading.current && HEADINGS[heading.current] ? T(...HEADINGS[heading.current][1]) : '';
   draw('s-switches', (snap.switches || []).map(s => `<div class="switch-card">
     <div class="top"><b>${esc(S(s.name))}</b>
       <button class="toggle ${s.on ? 'on' : ''}" data-switch="${esc(s.id)}" data-on="${s.on ? 1 : 0}" role="switch" aria-checked="${s.on}"

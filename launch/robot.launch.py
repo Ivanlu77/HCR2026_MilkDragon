@@ -84,6 +84,11 @@ def generate_launch_description():
         wheel_ids=LaunchConfiguration('wheel_ids'),
         map=LaunchConfiguration('map'),
         odom=LaunchConfiguration('odom'),
+        # The board's node, for the turns below.
+        use_bno=PythonExpression([
+            "'true' if '", LaunchConfiguration('turn_heading'),
+            "' == 'bno' else 'auto'",
+        ]),
         rtabmap_viz='false',
         nav_rviz='false',
     )
@@ -97,6 +102,7 @@ def generate_launch_description():
         ]),
         enable_hardware=LaunchConfiguration('enable_hardware'),
         wheel_ids=LaunchConfiguration('wheel_ids'),
+        turn_heading=LaunchConfiguration('turn_heading'),
         # Before `arm`: arguments are set in order, and the one below
         # replaces `arm` for everything after it.
         require_robot_state=PythonExpression(["'", arm, "' == 'real'"]),
@@ -153,10 +159,16 @@ def generate_launch_description():
         DeclareLaunchArgument('enable_hardware', default_value='false'),
         DeclareLaunchArgument('wheel_ids', default_value='[7, 8, 9]'),
         DeclareLaunchArgument('voice', default_value='true'),
-        # Odometry sources: mice, mouse_compass, mouse_wheel, wheel,
-        # wheel_gyro or fused (see base.launch.py). auto: wheel in task
-        # mode, mouse_compass in mapping mode.
+        # Odometry sources: mice, mouse_compass, mouse_bno, mouse_wheel,
+        # wheel, wheel_gyro, wheel_bno or fused (see base.launch.py).
+        # auto: wheel in task mode, mouse_compass in mapping mode.
         DeclareLaunchArgument('odom', default_value='auto'),
+        # What corrects the wheel heading in turns: wheel, phone or bno
+        # (the BNO08x board). The console can change it while idle.
+        DeclareLaunchArgument(
+            'turn_heading', default_value='phone',
+            choices=['wheel', 'phone', 'bno'],
+        ),
         # false: a wake word is taken without pressing Start in the console.
         DeclareLaunchArgument('wait_for_start', default_value='true'),
         DeclareLaunchArgument('speaker', default_value='default'),

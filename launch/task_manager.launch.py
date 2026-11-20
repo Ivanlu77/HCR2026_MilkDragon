@@ -43,6 +43,19 @@ Options:
     already running it. Then also pass ``cmd_vel_topic:=/cmd_vel_turn``
     so turns go through twist_mux instead of straight to the wheels.
 
+``turn_heading:=bno``
+    What corrects the wheel heading in turns: ``wheel`` (nothing),
+    ``phone`` (the phone compass, default) or ``bno`` (the BNO08x board,
+    whose node the base then starts). The console can change it while
+    the robot is idle.
+
+``gaze:=true``
+    Add the gaze node: while the robot listens, the OAK-D is lent to
+    gaze (``gaze/gaze.py``) to see which table the user looks at, and
+    given back to navigation before the task drives. The voice node
+    joins it with the command. ``gaze_python`` is the Python with
+    DepthAI and MediaPipe (default: the workspace venv); the gaze page
+    is at http://127.0.0.1:8091.
 ``map:=<name>``
     The map set whose waypoints the tasks drive to (see
     ``config/map_sets.yaml``). Give ``navigation.launch.py`` the same.
@@ -113,7 +126,10 @@ def generate_launch_description():
                 'enable_hardware', 'port', 'wheel_ids', 'wheel_signs',
                 'encoder_signs', 'use_mouse', 'use_compass', 'phone_ip',
             )
-        }.items(),
+        } | {'use_bno': PythonExpression([
+            "'true' if '", LaunchConfiguration('turn_heading'),
+            "' == 'bno' else 'auto'",
+        ])}.items(),
     )
 
     move_to = Node(
@@ -124,6 +140,7 @@ def generate_launch_description():
             'cmd_vel_topic': LaunchConfiguration('cmd_vel_topic'),
             'waypoint_file': LaunchConfiguration('waypoint_file'),
             'use_compass': flag('use_compass'),
+            'turn_heading': LaunchConfiguration('turn_heading'),
             'simulate_navigation': ParameterValue(
                 chosen('nav', 'sim'), value_type=bool
             ),
@@ -201,6 +218,18 @@ def generate_launch_description():
             'cmd_vel_topic': LaunchConfiguration('cmd_vel_topic'),
             'llm': LaunchConfiguration('llm'),
             'mic_service': LaunchConfiguration('mic_service'),
+            'use_gaze': flag('gaze'),
+        }],
+    )
+    gaze = Node(
+        package='mlkdrg_control',
+        executable='gaze_node',
+        condition=IfCondition(LaunchConfiguration('gaze')),
+        output='screen',
+        emulate_tty=True,
+        parameters=[{
+            'gaze_python': LaunchConfiguration('gaze_python'),
+            'waypoint_file': LaunchConfiguration('waypoint_file'),
         }],
     )
 
@@ -232,6 +261,11 @@ def generate_launch_description():
         # Phone compass: corrects the wheel heading during turns.
         DeclareLaunchArgument('use_compass', default_value='true'),
         DeclareLaunchArgument('phone_ip', default_value=''),
+        # What corrects the wheel heading in turns.
+        DeclareLaunchArgument(
+            'turn_heading', default_value='phone',
+            choices=['wheel', 'phone', 'bno'],
+        ),
         DeclareLaunchArgument('cmd_vel_topic', default_value='/cmd_vel'),
         DeclareLaunchArgument(
             'nav', default_value='real', choices=['real', 'sim']
@@ -262,6 +296,10 @@ def generate_launch_description():
         DeclareLaunchArgument('speaker', default_value=''),
         DeclareLaunchArgument('llm', default_value='gemini'),
         DeclareLaunchArgument('mic_service', default_value='inprocess'),
+        DeclareLaunchArgument('gaze', default_value='false'),
+        DeclareLaunchArgument(
+            'gaze_python', default_value=LaunchConfiguration('venv_python')
+        ),
         # Which map set's waypoints to use; empty: the active one.
         DeclareLaunchArgument('map', default_value=''),
         OpaqueFunction(function=map_sets.launch_actions),
@@ -273,4 +311,5 @@ def generate_launch_description():
         sim,
         console,
         voice,
+        gaze,
     ])

@@ -6,9 +6,18 @@ Three kinds of goal, chosen by ``target_type``:
 ``TURN``
     Turn in place by ``yaw_degrees`` (counter-clockwise positive), closed
     loop on the heading. Needs only the base (``base.launch.py``): no map
-    and no Nav2. Heading is the wheel encoders corrected by the phone
-    compass when the ``phone_compass`` node is publishing; see
-    ``base_turn.HeadingEstimator``.
+    and no Nav2. Heading is the wheel encoders, corrected by the compass
+    that ``turn_heading`` names while it is publishing; see
+    ``base_turn.HeadingEstimator``:
+
+    * ``wheel``: the wheel encoders alone.
+    * ``phone``: corrected by the phone compass (``phone_compass``,
+      ``/phone/imu``).
+    * ``bno``: corrected by the BNO08x board (``bno_compass``,
+      ``/bno/imu``).
+
+    ``turn_heading`` may be changed at run time (the debug console does),
+    but not while a goal runs.
 
 ``WAYPOINT`` / ``POSE``
     Drive to a named waypoint or a map pose with Nav2's
@@ -46,12 +55,14 @@ from mlkdrg_control.nav_goal import (
 )
 from nav2_msgs.action import NavigateToPose
 from nav_msgs.msg import Odometry
+from rcl_interfaces.msg import SetParametersResult
 import rclpy
 from rclpy.action import ActionClient, ActionServer
 from rclpy.action import CancelResponse, GoalResponse
 from rclpy.callback_groups import ReentrantCallbackGroup
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
+from rclpy.parameter import Parameter
 from rclpy.qos import qos_profile_sensor_data
 from rclpy.task import Future
 from rclpy.time import Time
@@ -75,6 +86,14 @@ def heading_error(goal_degrees, yaw_radians):
 def stamp_seconds(stamp):
     """Return a message stamp as float seconds."""
     return stamp.sec + stamp.nanosec * 1e-9
+
+
+# turn_heading -> how the log names it.
+TURN_HEADINGS = {
+    'wheel': 'wheel encoders',
+    'phone': 'wheels + phone compass',
+    'bno': 'wheels + BNO08x compass',
+}
 
 
 class GoalError(Exception):
@@ -101,6 +120,10 @@ class MoveToServer(Node):
         declare('cmd_vel_topic', '/cmd_vel')
         declare('wheel_odom_topic', '/wheel/odom')
         declare('compass_topic', '/phone/imu')
+        declare('bno_topic', '/bno/imu')
+        # Which compass corrects the wheel heading in turns: wheel (none),
+        # phone or bno. use_compass:=false is the old way to say wheel.
+        declare('turn_heading', 'phone')
         declare('use_compass', True)
         declare('turn_max_rate', base_turn.MAX_RATE)
         declare('turn_min_rate', base_turn.MIN_RATE)
@@ -119,6 +142,16 @@ class MoveToServer(Node):
         self.turn = None      # the turn in progress, run by _turn_tick
         self.estimator = base_turn.HeadingEstimator()
         self.matched = False
+        heading = str(self.get_parameter('turn_heading').value)
+        if heading not in TURN_HEADINGS:
+            raise ValueError(
+                f"turn_heading must be one of {', '.join(TURN_HEADINGS)}")
+        if not bool(self.get_parameter('use_compass').value):
+            heading = 'wheel'
+            self.set_parameters([Parameter(
+                'turn_heading', Parameter.Type.STRING, heading)])
+        self.turn_heading = heading
+        self.add_on_set_parameters_callback(self._on_parameters)
 
         self.cmd_pub = self.create_publisher(
             Twist, str(self.get_parameter('cmd_vel_topic').value), 10
@@ -127,10 +160,15 @@ class MoveToServer(Node):
             Odometry, str(self.get_parameter('wheel_odom_topic').value),
             self._on_wheel_odom, 50, callback_group=self.group,
         )
-        if bool(self.get_parameter('use_compass').value):
+        # Both compasses, so that either can be chosen at run time; only
+        # the chosen one is used.
+        for source, topic in (('phone', 'compass_topic'),
+                              ('bno', 'bno_topic')):
             self.create_subscription(
-                Imu, str(self.get_parameter('compass_topic').value),
-                self._on_compass, 50, callback_group=self.group,
+                Imu, str(self.get_parameter(topic).value),
+                lambda message, source=source:
+                self._on_compass(message, source),
+                50, callback_group=self.group,
             )
         self.create_subscription(
             Info, RTABMAP_INFO, self._on_info, qos_profile_sensor_data,
@@ -157,7 +195,35 @@ class MoveToServer(Node):
             1.0 / float(self.get_parameter('control_rate_hz').value),
             self._turn_tick, callback_group=self.group,
         )
-        self.get_logger().info('MoveTo server ready on /navigation/move_to')
+        self.get_logger().info(
+            'MoveTo server ready on /navigation/move_to; turn heading: '
+            + TURN_HEADINGS[self.turn_heading]
+        )
+
+    def _on_parameters(self, parameters):
+        for parameter in parameters:
+            if parameter.name != 'turn_heading':
+                continue
+            value = str(parameter.value)
+            if value not in TURN_HEADINGS:
+                return SetParametersResult(
+                    successful=False,
+                    reason='turn_heading must be one of '
+                           f"{', '.join(TURN_HEADINGS)}",
+                )
+            if value == self.turn_heading:
+                continue
+            if self.busy:
+                return SetParametersResult(
+                    successful=False,
+                    reason='a goal is running; change it when idle',
+                )
+            # The new compass's first reading sets the offset outright.
+            self.estimator.forget_compass()
+            self.turn_heading = value
+            self.get_logger().info(
+                f'Turn heading: {TURN_HEADINGS[value]}')
+        return SetParametersResult(successful=True)
 
     # ---- sensors -----------------------------------------------------
 
@@ -170,7 +236,9 @@ class MoveToServer(Node):
             yaw_of(message.pose.pose.orientation),
         )
 
-    def _on_compass(self, message):
+    def _on_compass(self, message, source):
+        if source != self.turn_heading:
+            return
         self.estimator.add_compass(
             stamp_seconds(message.header.stamp),
             yaw_of(message.orientation), self._now(),
@@ -259,6 +327,10 @@ class MoveToServer(Node):
             await self._sleep(0.05)
 
         source = self.estimator.source(self._now())
+        if self.turn_heading != 'wheel':
+            source = (f'{self.turn_heading} compass + wheels'
+                      if source != 'wheels' else
+                      f'wheels ({self.turn_heading} compass silent)')
         self.get_logger().info(
             f'Turning {degrees:+.1f} deg, heading from {source}'
         )
