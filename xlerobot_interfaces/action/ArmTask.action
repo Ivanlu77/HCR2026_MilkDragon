@@ -1,0 +1,15 @@
+# Run one arm operation (/manipulation/execute).
+string task_id
+string command_id
+string operation       # PICK_TO_TRAY / TURN_OFF_LIGHT / DROP_TRASH
+string target_id
+string object_name
+string description
+string instruction    # the sentence the arm's policy is given (from config/arm_instructions.yaml)
+float32 timeout_s
+---
+bool success
+bool arms_stowed
+string error
+---
+string stage           # CHECKING / ACTING / VERIFYING / STOWING

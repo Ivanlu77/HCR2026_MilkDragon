@@ -1,0 +1,258 @@
+"""Tests for the arm station's ROS-free parts."""
+
+import base64
+import json
+from pathlib import Path
+import sys
+import textwrap
+import time
+
+from arm_station import config as settings
+from arm_station import head_relay
+from arm_station.supervisor import (
+    check_problem, Inputs, PolicyProcess, run_json, start_problem,
+    stop_reason,
+)
+import pytest
+
+PACKAGED = Path(__file__).resolve().parents[1] / 'config' / (
+    'arm_station.yaml')
+STOW = {side: {joint: 0.0 for joint in settings.JOINTS}
+        for side in settings.SIDES}
+
+
+def checkpoint(folder, kind):
+    folder.mkdir(parents=True)
+    (folder / 'config.json').write_text(json.dumps({'type': kind}))
+    return folder
+
+
+def make_config(tmp_path):
+    config = settings.Config(
+        left_port=str(tmp_path / 'left'), right_port=str(tmp_path / 'right'),
+        left_wrist_camera=str(tmp_path / 'lw'),
+        right_wrist_camera='2', lerobot_python='/venv/bin/python')
+    config.policies['PICK_TO_TRAY'] = settings.Policy(
+        path=str(checkpoint(tmp_path / 'act', 'act')), duration_s=60,
+        instruction='Pick it.', extra_args=['--policy.n_action_steps=50'])
+    config.policies['DROP_TRASH'] = settings.Policy(path='')
+    return config
+
+
+def good_inputs(config):
+    return Inputs(
+        main_age_s=0.1, base_stopped=True, head_age_s=0.05,
+        devices={name: True for name in (
+            'left_arm', 'right_arm', 'left_wrist', 'right_wrist')},
+        ready=settings.ready_operations(config), stow_set=True)
+
+
+# ---- config --------------------------------------------------------------
+
+def test_the_packaged_settings_load():
+    config = settings.load(PACKAGED)
+    assert set(config.policies) == set(settings.OPERATIONS)
+    assert config.policies['PICK_TO_TRAY'].duration_s == 60
+    assert not config.lerobot_python.startswith('~')
+
+
+def test_settings_refuse_typos(tmp_path):
+    path = tmp_path / 'a.yaml'
+    path.write_text('left_prot: /dev/x\n')
+    with pytest.raises(ValueError):
+        settings.load(path)
+    path.write_text('policies:\n  PICK: {path: x}\n')
+    with pytest.raises(ValueError):
+        settings.load(path)
+    path.write_text('policies:\n  PICK_TO_TRAY: {pth: x}\n')
+    with pytest.raises(ValueError):
+        settings.load(path)
+
+
+def test_only_checkpoints_that_exist_are_ready(tmp_path):
+    config = make_config(tmp_path)
+    config.policies['TURN_OFF_LIGHT'] = settings.Policy(
+        path=str(tmp_path / 'missing'))
+    assert settings.ready_operations(config) == {'PICK_TO_TRAY': 'act'}
+
+
+def test_devices_are_there_when_their_nodes_exist(tmp_path):
+    config = make_config(tmp_path)
+    (tmp_path / 'left').write_text('')
+    found = settings.devices(config)
+    assert found['left_arm'] and not found['right_arm']
+    assert not found['left_wrist']
+
+
+def test_the_policy_fits_in_the_goal_timeout(tmp_path):
+    config = make_config(tmp_path)
+    assert settings.duration(config, 'PICK_TO_TRAY', 0.0) == 60.0
+    assert settings.duration(config, 'PICK_TO_TRAY', 200.0) == 60.0
+    # 45 s to load and 10 s to come back: 80 s leave 25 s to act.
+    assert settings.duration(config, 'PICK_TO_TRAY', 80.0) == 25.0
+    assert settings.duration(config, 'PICK_TO_TRAY', 30.0) == 0.0
+
+
+def test_the_rollout_command_is_the_dual_arm_one(tmp_path):
+    config = make_config(tmp_path)
+    command = settings.rollout_command(
+        config, 'PICK_TO_TRAY', 'Pick the vial.', 25.0)
+    assert command[:3] == ['/venv/bin/python', '-m', 'commands.mixed_rollout']
+    assert '--robot.type=mixed_so_follower' in command
+    assert f'--robot.left_arm_config.port={tmp_path / "left"}' in command
+    assert '--task=Pick the vial.' in command
+    assert '--duration=25.0' in command
+    assert command[-1] == '--policy.n_action_steps=50'
+    left = next(arg for arg in command
+                if arg.startswith('--robot.left_arm_config.cameras='))
+    right = next(arg for arg in command
+                 if arg.startswith('--robot.right_arm_config.cameras='))
+    assert f"index_or_path: '{tmp_path / 'lw'}'" in left
+    assert 'index_or_path: 2,' in right       # a number stays a number
+    head = next(arg for arg in command if arg.startswith('--robot.cameras='))
+    assert 'type: zmq' in head and 'port: 5555' in head
+    assert 'camera_name: head' in head
+    # No instruction from the main Jetson: the policy's own.
+    assert '--task=Pick it.' in settings.rollout_command(
+        config, 'PICK_TO_TRAY', '', 25.0)
+
+
+def test_stow_pose_is_saved_and_compared(tmp_path):
+    path = tmp_path / 'stow.yaml'
+    assert settings.load_stow(path) is None
+    settings.save_stow(path, STOW)
+    assert settings.load_stow(path) == STOW
+    near = {side: {'responding': True, 'joints': {
+        joint: 5.0 for joint in settings.JOINTS}} for side in settings.SIDES}
+    assert settings.stowed(near, STOW, 8.0) is True
+    near['right']['joints']['elbow_flex'] = 30.0
+    assert settings.stowed(near, STOW, 8.0) is False
+    near['right'] = {'responding': False, 'joints': None}
+    assert settings.stowed(near, STOW, 8.0) is None
+    assert settings.stowed(None, STOW, 8.0) is None
+    assert settings.stowed(near, None, 8.0) is None
+
+
+# ---- when to start, when to stop --------------------------------------
+
+def test_start_is_refused_for_each_missing_piece(tmp_path):
+    config = make_config(tmp_path)
+    assert start_problem(good_inputs(config), 'PICK_TO_TRAY', config) == ''
+    cases = [
+        ({'busy': True}, 'ARM_BUSY'),
+        ({'estop_latched': True}, 'ESTOP_LATCHED'),
+        ({'estop_latched': True, 'busy': True}, 'ESTOP_LATCHED'),
+        ({'stop_active': True}, 'SAFETY_STOP'),
+        ({'main_age_s': None}, 'MAIN_JETSON_SILENT'),
+        ({'main_age_s': 3.0}, 'MAIN_JETSON_SILENT'),
+        ({'base_stopped': False}, 'BASE_NOT_STOPPED'),
+        ({'devices': {'left_arm': True, 'right_arm': False}},
+         'ARM_NOT_CONNECTED'),
+        ({'devices': {'left_arm': True, 'right_arm': True,
+                      'left_wrist': True}}, 'WRIST_CAMERA_MISSING'),
+        ({'head_age_s': 2.0}, 'NO_HEAD_IMAGES'),
+        ({'stow_set': False}, 'NO_STOW_POSE'),
+    ]
+    for change, expected in cases:
+        inputs = good_inputs(config)
+        for name, value in change.items():
+            setattr(inputs, name, value)
+        assert start_problem(inputs, 'PICK_TO_TRAY', config) == expected
+    assert start_problem(good_inputs(config), 'DROP_TRASH', config) == (
+        'NO_POLICY')
+
+
+def test_the_arms_must_answer_and_start_stowed():
+    reading = {side: {'responding': True} for side in settings.SIDES}
+    assert check_problem(reading, True) == ''
+    assert check_problem(reading, False) == 'NOT_STOWED_AT_START'
+    assert check_problem(reading, None) == 'NOT_STOWED_AT_START'
+    reading['left']['responding'] = False
+    assert check_problem(reading, True) == 'ARM_NOT_RESPONDING'
+    assert check_problem(None, True) == 'ARM_NOT_RESPONDING'
+
+
+def test_a_running_policy_stops_for_the_right_reason(tmp_path):
+    config = make_config(tmp_path)
+    inputs = good_inputs(config)
+    assert stop_reason(inputs, config, False, False) == ''
+    assert stop_reason(inputs, config, True, False) == 'CANCELED'
+    assert stop_reason(inputs, config, False, True) == 'TIMEOUT'
+    inputs.head_age_s = 1.5
+    assert stop_reason(inputs, config, False, False) == 'HEAD_IMAGES_LOST'
+    inputs.main_age_s = 1.5
+    assert stop_reason(inputs, config, False, False) == 'MAIN_JETSON_LOST'
+    inputs.stop_active = True
+    assert stop_reason(inputs, config, False, False) == 'SAFETY_STOP'
+    # The hard stop wins over everything.
+    inputs.estop_latched = True
+    assert stop_reason(inputs, config, True, True) == 'ESTOP_HOLD'
+
+
+# ---- the process -------------------------------------------------------
+
+STAND_IN = textwrap.dedent("""
+    import signal, sys, time
+    def stop(*_):
+        print('going back', flush=True)
+        sys.exit(0)
+    signal.signal(signal.SIGINT, stop)
+    print('acting', flush=True)
+    time.sleep(30)
+""")
+
+
+def test_stop_lets_the_policy_end_and_kill_does_not(tmp_path):
+    command = [sys.executable, '-c', STAND_IN]
+    process = PolicyProcess(command, str(tmp_path), tmp_path / 'a.log')
+    time.sleep(0.5)
+    assert process.running()
+    process.stop()
+    process.stop()                      # once only
+    assert process.wait(timeout=5) == 0
+    assert 'going back' in process.tail()
+    assert 'going back' in (tmp_path / 'a.log').read_text()
+
+    process = PolicyProcess(command, str(tmp_path), tmp_path / 'b.log')
+    time.sleep(0.5)
+    process.kill()
+    assert process.wait(timeout=5) == -9
+    assert process.killed and 'going back' not in process.tail()
+
+
+def test_run_json_takes_the_last_json_line(tmp_path):
+    script = 'print("loading"); print(\'{"left": {"responding": true}}\')'
+    assert run_json([sys.executable, '-c', script], str(tmp_path)) == {
+        'left': {'responding': True}}
+    assert run_json([sys.executable, '-c', 'print("no")'],
+                    str(tmp_path)) is None
+    assert run_json(['/does/not/exist'], str(tmp_path)) is None
+
+
+# ---- head relay ----------------------------------------------------------
+
+def test_the_head_picture_reaches_lerobot_in_rgb():
+    cv2 = pytest.importorskip('cv2')
+    np = pytest.importorskip('numpy')
+    picture = np.zeros((480, 640, 3), np.uint8)
+    picture[:, :, 2] = 200                       # red, in OpenCV's BGR
+    jpeg = cv2.imencode('.jpg', picture)[1].tobytes()
+    converted = head_relay.to_lerobot_jpeg(jpeg)
+    # LeRobot decodes with imdecode and no conversion: it must get RGB.
+    seen = cv2.imdecode(np.frombuffer(converted, np.uint8), cv2.IMREAD_COLOR)
+    assert seen[240, 320, 0] > 150 and seen[240, 320, 2] < 50
+    message = head_relay.message(converted, now=12.5)
+    assert message['timestamps'] == {'head': 12.5}
+    assert base64.b64decode(message['images']['head']) == converted
+    assert head_relay.to_lerobot_jpeg(b'not a jpeg') is None
+
+
+def test_rate_and_age():
+    now = [10.0]
+    rate = head_relay.Rate(clock=lambda: now[0])
+    assert rate.age() is None and rate.hz() == 0
+    for _ in range(10):
+        rate.add()
+        now[0] += 0.1
+    assert rate.age() == pytest.approx(0.1)
+    assert rate.hz() == pytest.approx(5.0)

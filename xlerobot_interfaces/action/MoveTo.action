@@ -1,0 +1,18 @@
+# Move the base (/navigation/move_to).
+string task_id
+string command_id
+string target_type     # WAYPOINT / POSE / TURN
+string waypoint        # WAYPOINT: name in config/waypoints.yaml; otherwise ""
+float64 x              # POSE: metres in the map frame
+float64 y              # POSE: metres in the map frame
+float64 yaw_degrees    # POSE: final heading in the map frame. TURN: angle to turn in place, counter-clockwise positive
+float32 timeout_s      # 0 means the server's default
+---
+bool success
+string error
+float64 turned_degrees # TURN: measured turn, counter-clockwise positive; otherwise 0
+---
+string stage           # LOCALIZING / MOVING / TURNING
+float32 distance_remaining_m    # WAYPOINT / POSE
+float32 angle_remaining_degrees # TURN
+int16 number_of_recoveries
