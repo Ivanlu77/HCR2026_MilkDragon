@@ -10,7 +10,7 @@ export function build() {
   <div class="cols">
     <div class="col">
       <div class="card">
-        <h2>${T('Link to the arm Jetson', '到机械臂 Jetson 的链路')}</h2>
+        <div class="card-head"><h2>${T('Link to the arm Jetson', '到机械臂 Jetson 的链路')}</h2><a href="#debug/arm_link">${T('Debug: every topic over the cable', '调试：网线上的每个话题')}</a></div>
         <div id="p-link"></div>
         <p class="fine">${T('Ethernet cable with static addresses, the same ROS_DOMAIN_ID on both, arm_station running there. Setup: docs/ARM_JETSON.md.', '网线直连、两边静态地址、ROS_DOMAIN_ID 相同、那台上运行 arm_station。配置见 docs/ARM_JETSON.md。')}</p>
       </div>

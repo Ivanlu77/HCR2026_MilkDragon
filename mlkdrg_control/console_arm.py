@@ -242,3 +242,33 @@ def clock_skew(stamp_s, received_s):
 def now_s():
     """Return this machine's wall clock in seconds (what ROS stamps use)."""
     return time.time()
+
+
+# A head picture is about 50-80 kB: DDS sends it as many UDP fragments,
+# and Linux's default socket buffers (about 200 kB) drop whole pictures
+# when a few arrive together. docs/ARM_JETSON.md, "Socket buffers".
+BUFFER_ADVICE_BYTES = 8 * 1024 * 1024
+# Fast DDS uses the default size unless told otherwise: both matter.
+BUFFER_SETTINGS = ('net.core.rmem_default', 'net.core.wmem_default',
+                   'net.core.rmem_max', 'net.core.wmem_max')
+
+
+def socket_buffers(root='/proc/sys'):
+    """
+    Return this Jetson's largest socket buffers and whether they suffice.
+
+    ``{'values': {name: bytes or None}, 'ok': bool or None}``; None when
+    they cannot be read.
+    """
+    values = {}
+    for name in BUFFER_SETTINGS:
+        try:
+            with open(f'{root}/{name.replace(".", "/")}',
+                      encoding='ascii') as handle:
+                values[name] = int(handle.read().split()[0])
+        except (OSError, ValueError, IndexError):
+            values[name] = None
+    known = [v for v in values.values() if v is not None]
+    ok = None if len(known) < len(values) else all(
+        v >= BUFFER_ADVICE_BYTES for v in known)
+    return {'values': values, 'ok': ok, 'advice': BUFFER_ADVICE_BYTES}

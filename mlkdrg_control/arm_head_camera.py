@@ -29,6 +29,20 @@ from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import CompressedImage, Image
 
 
+def due(now, next_due, period):
+    """
+    Return (send it?, the next time due) for a picture arriving at ``now``.
+
+    Pictures are sent on a schedule of one per ``period``, each up to half
+    a period early: a 30 Hz camera's frames are 33 ms apart only on
+    average, and checking the time since the last one sent would drop
+    every early frame. Over time no more than one per period goes out.
+    """
+    if now < next_due - period / 2.0:
+        return False, next_due
+    return True, max(next_due, now) + period
+
+
 def crop_box(width, height, out_width, out_height):
     """
     Return ``(x, y, w, h)``: the middle of a picture at the output's ratio.
@@ -78,6 +92,7 @@ class ArmHeadCamera(Node):
         self.period = 1.0 / max(float(value('max_hz')), 0.1)
         self.quality = int(value('jpeg_quality'))
         self.last_sent = 0.0
+        self.next_due = 0.0
         self.sent = 0
         self.warned = False
         self.publisher = self.create_publisher(
@@ -96,8 +111,10 @@ class ArmHeadCamera(Node):
 
     def _on_image(self, message):
         now = time.monotonic()
-        if now - self.last_sent < self.period:
+        send, next_due = due(now, self.next_due, self.period)
+        if not send:
             return
+        self.next_due = next_due
         picture = to_bgr(message.width, message.height, message.encoding,
                          message.step, message.data)
         if picture is None:

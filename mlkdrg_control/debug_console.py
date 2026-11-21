@@ -80,6 +80,7 @@ import signal
 import subprocess
 import threading
 import time
+from urllib.parse import parse_qs
 
 from ament_index_python.packages import (
     get_package_prefix,
@@ -93,6 +94,7 @@ from mlkdrg_control import (
     console_arm,
     console_camera,
     console_prereq,
+    console_probe,
     console_skin,
     console_tools,
     map_sets,
@@ -149,7 +151,8 @@ CALL_TIMEOUT_S = 3.0
 LOAD_TIMEOUT_S = 90.0           # RTAB-Map reading a large database
 LOGGED_NODES = (
     'task_manager', 'move_to_server', 'voice_node', 'sim_robot',
-    'phone_compass', 'bno_compass',
+    'phone_compass', 'bno_compass', 'safety_stop', 'robot_state',
+    'arm_head_camera',
 )
 # Where the global costmap comes from: Nav2 while navigating, the
 # display-only costmap while mapping (launch/mapping_costmap.launch.py).
@@ -420,6 +423,7 @@ class DebugConsole(Node):
         self.robot_state = None
         self.remote = {}        # (node, parameter) -> value, None if unknown
         self.nodes = set()
+        self.running = {}       # node name -> its namespace
         self.events = collections.deque(maxlen=300)
         self.event_count = 0
         self.voice = {}         # the voice node's latest lines, by kind
@@ -503,6 +507,9 @@ class DebugConsole(Node):
             Bool, '/safety/stop_active', self._on_stop_active, latched
         )
         self.create_subscription(Bool, '/estop', self._on_estop, 5)
+        # Latched by safety_stop: still known after this page restarts.
+        self.create_subscription(
+            Bool, '/safety/estop_latched', self._on_estop, latched)
         self.stop_pub = self.create_publisher(Empty, '/stop', 5)
         self.estop_pub = self.create_publisher(Bool, '/estop', 5)
 
@@ -589,6 +596,10 @@ class DebugConsole(Node):
         self.drive_direct = self.create_publisher(Twist, DRIVE_TOPIC, 10)
         self.drive_mux = self.create_publisher(Twist, DRIVE_MUX_TOPIC, 10)
         self.create_timer(1.0 / DRIVE_RATE_HZ, self._drive_tick)
+        # The Debug workspace: the one module the page has open.
+        self.probe = console_probe.Probe(self)
+        self.trigger_clients = {}
+        self.create_timer(0.5, lambda: self.probe.tick(self.running))
         self.create_timer(1.0, self._refresh)
         self._refresh()
 
@@ -660,9 +671,11 @@ class DebugConsole(Node):
             self.status = message
 
     def _on_log(self, message):
-        if message.name in LOGGED_NODES and message.level >= Log.INFO:
+        if message.level >= Log.INFO:
             level = ('ERROR' if message.level >= Log.ERROR else
                      'WARN' if message.level >= Log.WARN else 'INFO')
+            self.probe.log(message.name, level, message.msg, time.time())
+        if message.name in LOGGED_NODES and message.level >= Log.INFO:
             with self.lock:
                 self._event(level, message.name, message.msg)
                 if message.name == 'voice_node':
@@ -677,7 +690,8 @@ class DebugConsole(Node):
         })
 
     def _refresh(self):
-        self.nodes = {name for name, _ in self.get_node_names_and_namespaces()}
+        self.running = dict(self.get_node_names_and_namespaces())
+        self.nodes = set(self.running)
         self.addresses = local_addresses()
         for node, names in self.wanted.items():
             client = self.getters[node]
@@ -1907,6 +1921,67 @@ class DebugConsole(Node):
             'station': self.station_summary(now),
         }
 
+    def modules_state(self, checks):
+        """Return the Debug workspace's list of modules."""
+        index = {c['id']: c for g in ('hardware', 'software')
+                 for c in checks[g]}
+        return [{
+            'id': m['id'], 'name': m['name'], 'page': m['page'],
+            'start': m['start'], 'checks': list(m['checks']),
+            'cameras': list(m.get('cameras', ())),
+            'actions': list(m.get('actions', ())),
+            'status': console_probe.module_status(m, self.nodes, index),
+        } for m in console_probe.MODULES]
+
+    def module_state(self, query):
+        """Return one module for the Debug workspace (GET /api/module)."""
+        asked = parse_qs(query)
+        module_id = (asked.get('id') or [''])[0]
+        open_topics = [t for t in (asked.get('open') or [''])[0].split(',')
+                       if t]
+        parameters = (asked.get('params') or ['0'])[0] == '1'
+        if not self.probe.want(module_id, open_topics, parameters):
+            return None
+        reply = self.probe.report(module_id, self.running)
+        if module_id == 'arm_link':
+            reply['arm'] = self.arm_link_state()
+        return reply
+
+    def arm_link_state(self):
+        """Return what this Jetson gives the arm Jetson, for the page."""
+        safety = self.safety_state()
+        return {
+            'robot_state': self.robot_observations(),
+            'stop_active': safety['stop_active'],
+            'estop': safety['estop'],
+            'head_sent_hz': round(self.arrivals[
+                '/arm/head/image/compressed'].rate(time.monotonic()), 1),
+            'instructions': {op: self._instruction(op)
+                             for op in arm_instructions.OPERATIONS},
+            'buffers': console_arm.socket_buffers(),
+        }
+
+    def module_action(self, body):
+        """Call one of the Debug workspace's test services."""
+        action = str(body.get('action', ''))
+        if action not in console_probe.ACTIONS:
+            return {'ok': False, 'error': 'UNKNOWN_ACTION'}
+        service, timeout = console_probe.ACTIONS[action]
+        client = self.trigger_clients.get(service)
+        if client is None:
+            client = self.trigger_clients[service] = self.create_client(
+                Trigger, service)
+        if not client.service_is_ready():
+            return {'ok': False, 'error': 'SERVICE_UNAVAILABLE',
+                    'service': service}
+        self._note('INFO', f'Debug: calling {service}')
+        reply = self._call(client, Trigger.Request(), timeout)
+        if reply is None:
+            return {'ok': False, 'error': 'SERVICE_TIMEOUT',
+                    'service': service}
+        return {'ok': True, 'success': bool(reply.success),
+                'message': reply.message, 'service': service}
+
     def safety_state(self):
         """Return what the page shows about the safety stop."""
         return {
@@ -2038,6 +2113,7 @@ class DebugConsole(Node):
             'tools': self.tools_state(),
             'config': self.config_state(),
             'arm_station': self.arm_station_state(),
+            'modules': self.modules_state(checks),
             'events': events,
         }
 
@@ -2219,6 +2295,7 @@ def make_handler(console):
         '/api/align': console.align,
         '/api/tool': console.tool,
         '/api/config': console.config,
+        '/api/module/action': console.module_action,
     }
 
     class Handler(BaseHTTPRequestHandler):
@@ -2271,6 +2348,12 @@ def make_handler(console):
                     self._json({'error': 'NO_PICTURE'}, 404)
                 else:
                     self._send(200, picture, 'image/jpeg')
+            elif path == '/api/module':
+                reply = console.module_state(query)
+                if reply is None:
+                    self._json({'error': 'UNKNOWN_MODULE'}, 404)
+                else:
+                    self._json(reply)
             elif path == '/api/state':
                 after = 0
                 if query.startswith('after='):

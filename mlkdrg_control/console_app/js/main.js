@@ -6,21 +6,23 @@ import * as tasks from './tasks.js';
 import * as map from './map.js';
 import * as manual from './manual.js';
 import * as policy from './policy.js';
+import * as debug from './debug.js';
 import * as system from './system.js';
 import * as camera from './camera.js';
 import * as tools from './tools.js';
 import * as drive from './drive.js';
 import {ICONS} from './icons.js';
 
-const VIEWS = {run, tasks, map, manual, policy, system};
+const VIEWS = {run, tasks, map, manual, policy, debug, system};
 const TAB_NAMES = {
-  run: ['Run', '运行'], tasks: ['Tasks', '任务调试'], map: ['Map', '地图'], manual: ['Manual', '手动与示教'], policy: ['Arm', '机械臂'], system: ['System', '系统'],
+  run: ['Run', '运行'], tasks: ['Tasks', '任务调试'], map: ['Map', '地图'], manual: ['Manual', '手动与示教'], policy: ['Arm', '机械臂'], debug: ['Debug', '模块调试'], system: ['System', '系统'],
 };
 // What each workspace is for, under its title.
 const TAB_SUBS = {
   run: ['One task, from the wake word to home', '一次任务，从唤醒词到回原点'], tasks: ['Choose the task, set breakpoints, start part-way', '指定任务、设暂停点、从中间开始'],
   map: ['Map sets, places, driving there, driving by hand', '地图集、路点、开过去、手动开车'], manual: ['Drive by hand, line up with an object, try an arm operation', '手动开底盘、对准物体、试跑机械臂动作'],
-  policy: ['The arm Jetson: link, arms, wrist cameras, policies', '机械臂 Jetson：链路、机械臂、腕部相机、策略'], system: ['What is running, launch settings, calibration, log', '运行状态、启动配置、校准、日志'],
+  policy: ['The arm Jetson: link, arms, wrist cameras, policies', '机械臂 Jetson：链路、机械臂、腕部相机、策略'],
+  debug: ['One module at a time: its nodes, topics, parameters and log', '一次看一个模块：节点、话题、参数和日志'], system: ['What is running, launch settings, calibration, log', '运行状态、启动配置、校准、日志'],
 };
 let current = '', lastEvent = 0, adopted = false;
 
@@ -132,7 +134,13 @@ async function poll() {
 }
 
 $('lang').addEventListener('click', e => { const b = e.target.closest('[data-lang]'); if (b) { setLanguage(b.dataset.lang); words(); render(); } });
-window.addEventListener('hashchange', () => show(location.hash.slice(1)));
+// #debug/arm_link: a workspace, and what to open in it.
+function route() {
+  const [name, sub] = location.hash.slice(1).split('/');
+  show(name);
+  if (sub && VIEWS[current] && VIEWS[current].route) VIEWS[current].route(sub);
+}
+window.addEventListener('hashchange', route);
 
 // ---- the two stop buttons: no confirmation, they act at once ----
 $('stop').addEventListener('click', async () => {
@@ -154,5 +162,5 @@ $('estop-release').addEventListener('click', async () => {
 });
 
 words();
-show(location.hash.slice(1) || 'run');
+if (location.hash.length > 1) route(); else show('run');
 poll();

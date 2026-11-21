@@ -118,4 +118,18 @@ window.MLKDRG_TEXT = {
   'Already driving to a pose': ['Already on the way to a waypoint', '正在前往另一个路点'], 'Drive the robot to this pose': ['Drive the robot here', '让机器人行驶到这里'],
   'Click Place, then on the map press where the robot should stand and drag towards where it should face. Without placing: drag to move the map, scroll to zoom. Placing only saves the pose; Go drives the robot there.':
     ['Choose Set, then press on the map where the robot should stand and drag toward where it should face. Otherwise drag to pan and scroll to zoom. Setting only saves the waypoint; Go drives there.', '点击"标定"，在地图上按下机器人应停的位置，并朝它应面对的方向拖动。未标定时：拖动平移地图，滚轮缩放。标定只保存路点，"前往"才会让机器人行驶过去。'],
+  // the Debug workspace (console_probe.MODULES)
+  'Base drive': ['Base drive', '底盘驱动'], 'Odometry': ['Odometry', '里程计'], 'Heading (compass and IMU)': ['Heading (compass and IMU)', '朝向（指南针与 IMU）'],
+  'OAK-D camera': ['OAK-D camera', 'OAK-D 相机'], 'Map and localization (RTAB-Map)': ['Map and localization (RTAB-Map)', '地图与定位（RTAB-Map）'],
+  'Navigation': ['Navigation', '导航'], 'Voice': ['Voice', '语音'], 'Object detection and lining up': ['Object detection and lining up', '物体识别与对准'],
+  'Arm Jetson link': ['Arm Jetson link', '机械臂 Jetson 链路'], 'Safety stop': ['Safety stop', '安全停止'], 'Task Manager': ['Task Manager', '任务管理'],
+  'Started by every launch (base.launch.py)': ['Started by every launch (base.launch.py)', '每种启动都会带上（base.launch.py）'],
+  'Choose a heading source on the System page': ['Choose a heading source on the System page', '到“系统”页选择朝向来源'],
+  'Started with the map (oakd_slam.launch.py)': ['Started with the map (oakd_slam.launch.py)', '随地图一起启动（oakd_slam.launch.py）'],
+  'Task mode (task_manager.launch.py, navigation.launch.py)': ['Task mode (task_manager.launch.py, navigation.launch.py)', '任务模式（task_manager.launch.py、navigation.launch.py）'],
+  'Start with voice:=true': ['Start with voice:=true', '启动时加 voice:=true'],
+  'object_depth.launch.py next to the robot launch': ['object_depth.launch.py next to the robot launch', '在整机启动之外再启动 object_depth.launch.py'],
+  'Start with arm:=remote; arm_station on the arm Jetson': ['Start with arm:=remote; arm_station on the arm Jetson', '启动时加 arm:=remote，并在机械臂 Jetson 上运行 arm_station'],
+  'Started by task_manager.launch.py': ['Started by task_manager.launch.py', '由 task_manager.launch.py 启动'], 'task_manager.launch.py': ['task_manager.launch.py', 'task_manager.launch.py'],
+  'large: open the row to listen': ['large: open the row to listen', '数据量大：点开这一行才订阅'],
 };

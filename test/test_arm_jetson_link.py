@@ -232,3 +232,23 @@ def test_pinger_reports_the_exit_code():
     def broken(*_args, **_kwargs):
         raise OSError('no ping')
     assert not console_arm.Pinger('h', run=broken).once()
+
+
+def test_a_camera_at_the_limit_is_not_thinned_by_its_jitter():
+    period = 1.0 / 30.0
+
+    def sent(times):
+        count, next_due = 0, 0.0
+        for now in times:
+            send, next_due = arm_head_camera.due(now, next_due, period)
+            count += send
+        return count
+
+    # 30 Hz with +-5 ms jitter: every frame goes.
+    assert sent([1 + i * period + (0.005 if i % 2 else -0.005)
+                 for i in range(300)]) == 300
+    # Faster cameras are thinned to 30 Hz.
+    assert 299 <= sent([1 + i / 60.0 for i in range(600)]) <= 301
+    assert 299 <= sent([1 + i / 45.0 for i in range(450)]) <= 301
+    # After a gap it does not catch up with a burst.
+    assert sent([1.0, 5.0, 5.001, 5.002]) == 2

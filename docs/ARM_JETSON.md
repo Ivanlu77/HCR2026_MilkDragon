@@ -48,7 +48,27 @@ copy the folder there and rebuild both.
    here add `allow 192.168.50.0/24` and `local stratum 10` to
    `/etc/chrony/chrony.conf`; there add `server 192.168.50.1 iburst prefer`.
    Restart chrony on both. The console shows the difference.
-4. Test ROS over the cable, without the arms (`scripts/ros2_link_test.py` is
+4. Socket buffers, on both. A head picture is 50-100 kB, which DDS sends
+   as many UDP fragments; with Linux's default buffers (about 200 kB)
+   whole pictures are lost when a few arrive together. Fast DDS, without
+   its own settings, takes the system's *default* buffer size, so raise
+   the defaults too, not only the maximum:
+
+   ```bash
+   sudo tee /etc/sysctl.d/60-ros-dds.conf <<'EOF'
+   net.core.rmem_max=2147483647
+   net.core.wmem_max=2147483647
+   net.core.rmem_default=8388608
+   net.core.wmem_default=8388608
+   net.ipv4.ipfrag_time=3
+   net.ipv4.ipfrag_high_thresh=134217728
+   EOF
+   sudo sysctl --system
+   ```
+
+   Then restart the ROS nodes. The console's **Debug** page (arm Jetson
+   link) shows this Jetson's values.
+5. Test ROS over the cable, without the arms (`scripts/ros2_link_test.py` is
    on both branches):
 
    ```bash
