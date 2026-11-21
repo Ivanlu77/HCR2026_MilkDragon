@@ -16,7 +16,7 @@ const HEADINGS = {
 };
 const ENV = {
   MLKDRG_MODE: [['Mode', '模式'], {task: ['Do tasks (saved map)', '做任务（用已存的地图）'], mapping: ['Build a map', '建图'], turn: ['Turn and listen only (no map)', '只转身听指令（不用地图）']}],
-  MLKDRG_ARM: [['Arm', '机械臂'], {none: ['None', '不用'], real: ['Real (right arm)', '真实（右臂）'], sim: ['Simulated', '模拟']}],
+  MLKDRG_ARM: [['Arm', '机械臂'], {none: ['None', '不用'], remote: ['Arm Jetson', '机械臂 Jetson'], sim: ['Simulated', '模拟']}],
 };
 
 export function addEvents(list, first) {

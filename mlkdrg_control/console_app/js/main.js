@@ -14,13 +14,13 @@ import {ICONS} from './icons.js';
 
 const VIEWS = {run, tasks, map, manual, policy, system};
 const TAB_NAMES = {
-  run: ['Run', '运行'], tasks: ['Tasks', '任务调试'], map: ['Map', '地图'], manual: ['Manual', '手动与示教'], policy: ['Policy', '策略与数据'], system: ['System', '系统'],
+  run: ['Run', '运行'], tasks: ['Tasks', '任务调试'], map: ['Map', '地图'], manual: ['Manual', '手动与示教'], policy: ['Arm', '机械臂'], system: ['System', '系统'],
 };
 // What each workspace is for, under its title.
 const TAB_SUBS = {
   run: ['One task, from the wake word to home', '一次任务，从唤醒词到回原点'], tasks: ['Choose the task, set breakpoints, start part-way', '指定任务、设暂停点、从中间开始'],
-  map: ['Map sets, places, driving there, driving by hand', '地图集、路点、开过去、手动开车'], manual: ['Drive by hand, line up with an object, teach the arm', '手动开底盘、对准物体、示教机械臂'],
-  policy: ['The arm\'s learned policy and its training data', '机械臂的学习策略和训练数据'], system: ['What is running, launch settings, calibration, log', '运行状态、启动配置、校准、日志'],
+  map: ['Map sets, places, driving there, driving by hand', '地图集、路点、开过去、手动开车'], manual: ['Drive by hand, line up with an object, try an arm operation', '手动开底盘、对准物体、试跑机械臂动作'],
+  policy: ['The arm Jetson: link, arms, wrist cameras, policies', '机械臂 Jetson：链路、机械臂、腕部相机、策略'], system: ['What is running, launch settings, calibration, log', '运行状态、启动配置、校准、日志'],
 };
 let current = '', lastEvent = 0, adopted = false;
 
@@ -50,7 +50,7 @@ function words() {
   $('stop').textContent = T('Stop', '停止');
   $('stop').title = T('Stop everything now. The robot can be used again straight after.', '立刻全部停下。之后可以马上继续使用。');
   $('estop').textContent = T('E-stop', '急停');
-  $('estop').title = T('Emergency stop: stays stopped until released here, and the arm driver must be restarted.', '急停：一直保持停止，直到在这里解除；机械臂驱动需要重启。');
+  $('estop').title = T('Emergency stop: stays stopped until released here. The arm Jetson holds the arms where they are.', '急停：一直保持停止，直到在这里解除。机械臂 Jetson 会让机械臂停在原位保持。');
   $('estop-release').textContent = T('Release', '解除急停');
   drive.build();
   for (const view of Object.values(VIEWS)) view.build();
@@ -87,8 +87,8 @@ function header() {
   const safety = snap.safety || {};
   $('estop-banner').hidden = !safety.estop;
   $('estop-banner').firstElementChild.textContent = T(
-    'EMERGENCY STOP is on. Nothing will move until it is released. The arm driver must be restarted afterwards.',
-    '急停已锁定。解除之前什么都不会动；解除后机械臂驱动需要重启。');
+    'EMERGENCY STOP is on. Nothing will move until it is released. The arm Jetson holds the arms where they are.',
+    '急停已锁定。解除之前什么都不会动。机械臂 Jetson 会让机械臂停在原位保持。');
   $('estop').disabled = !!safety.estop;
   document.body.classList.toggle('stopped', !!safety.stop_active);
   document.body.dataset.tone = stateTone(state);

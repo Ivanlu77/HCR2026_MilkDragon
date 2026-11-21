@@ -53,7 +53,7 @@ and opens the console at <http://127.0.0.1:8090>. See
 | [docs/LAUNCH_INSTRUCTIONS.md](docs/LAUNCH_INSTRUCTIONS.md) | Start the robot, use the console, debug a task step by step |
 | [docs/INTERFACE_SPEC.md](docs/INTERFACE_SPEC.md) | Look up the state machine and the ROS interfaces between modules |
 | [docs/NAVIGATION.md](docs/NAVIGATION.md) | Calibrate odometry, build a map, set waypoints, navigate |
-| [docs/ARM_INFERENCE.md](docs/ARM_INFERENCE.md) | Run the SO-101 arm with Pi0.5 inference on a Windows PC |
+| [docs/ARM_JETSON.md](docs/ARM_JETSON.md) | The arm Jetson: two SO-101 arms and their policies on a second Jetson, over Ethernet |
 | [voice/README.md](voice/README.md) | Wake word, speech-to-text and direction calibration |
 | [sound_localization/README.md](sound_localization/README.md) | The reSpeaker microphone server |
 

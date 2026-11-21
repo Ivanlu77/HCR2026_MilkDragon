@@ -1,0 +1,45 @@
+# What the arm Jetson reports about itself (/arm_station/status, 2 Hz).
+# Published by arm_station on the arm Jetson; read by robot_state and the
+# console on the main Jetson. header.stamp is the arm Jetson's clock, so
+# the receiver can see how far apart the two clocks are.
+std_msgs/Header header
+
+string state                    # IDLE / CHECKING / RUNNING / STOWING / HOLDING / FAULT
+string detail                   # what it is doing, or what is wrong
+string operation                # the operation running now ('' when idle)
+
+# Devices, seen on the arm Jetson. *_connected: the device node exists.
+# *_responding: the servos answered the last check (check_age_s ago).
+bool left_arm_connected
+bool right_arm_connected
+bool left_arm_responding
+bool right_arm_responding
+bool left_wrist_camera_connected
+bool right_wrist_camera_connected
+float32 check_age_s             # -1: never checked
+
+# The head camera from the main Jetson, as received here.
+float32 head_image_hz
+float32 head_image_age_s        # -1: none received yet
+
+# What it can do: operations with a model and an instruction configured.
+string[] operations_ready
+string[] policy_types           # act / smolvla, one per operations_ready entry
+bool stow_pose_set
+
+# Measured at the last check: both arms within tolerance of the stow pose.
+bool arms_stowed
+bool arms_stowed_valid
+
+# The emergency hold (/estop) is latched until released on the main Jetson.
+bool estop_latched
+
+# The main Jetson as seen from here: /robot/state arriving.
+bool main_link_ok
+
+# Finished operations since the station started; the receiver uses a
+# change of finished_count to learn the outcome of the last one.
+uint32 finished_count
+string last_operation
+bool last_success
+string last_error

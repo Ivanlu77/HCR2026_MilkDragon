@@ -13,10 +13,10 @@ ros2 launch mlkdrg_control robot.launch.py mode:=task enable_hardware:=true
 | | `mapping` | The same, but RTAB-Map builds a new map. Do this once per room. |
 | | `turn` | No map, no Nav2: wake word, turn to the speaker, listen. |
 | `arm` | `none` (default) | No arm. A task that needs it fails at that step. |
-| | `real` | `so101_bridge` + `arm_task_server` on the right arm; `/robot/state` is checked before every step. |
+| | `remote` | The arm Jetson at `arm_host` (default `192.168.50.2`) serves the arm over the Ethernet link ([ARM_JETSON.md](ARM_JETSON.md)); here `arm_head_camera` and `robot_state` start, and `/robot/state` is checked before every step. |
 | | `sim` | Simulated arm (`sim_robot`). |
 | `nav` | `real` / `sim` | `sim`: MoveTo goals succeed without driving. |
-| `enable_hardware` | `false` (default) / `true` | `true` turns the wheel (and arm) motors on. |
+| `enable_hardware` | `false` (default) / `true` | `true` turns the wheel motors on. The arm Jetson's motors do not depend on it. |
 | `odom` | `auto` (default) | Odometry sources: `wheel` (encoders) in `task` mode, where RTAB-Map corrects the drift; `mouse_compass` (centre floor mouse + phone compass) in `mapping` mode. Or name one: `mice`, `mouse_compass`, `mouse_bno`, `mouse_wheel`, `wheel`, `wheel_gyro`, `wheel_bno`, `fused` (`*_bno`: the BNO08x board on a USB Arduino Nano, `bno_compass`). |
 | `turn_heading` | `phone` (default) / `wheel` / `bno` | What corrects the wheel heading in in-place turns: the phone compass, nothing, or the BNO08x board (its node is started). The console's System page changes it while the robot is idle. |
 | `voice`, `speaker`, `llm`, `console_host`, `map` | | Passed on to `task_manager.launch.py`. |
@@ -34,9 +34,10 @@ the task flow.
 
 | Topic | Type | Effect |
 |---|---|---|
-| `/stop` | `std_msgs/Empty` | Soft stop: cancel the task, hold the base at zero speed for 2 s, the arm server drops its motion. |
-| `/estop` | `std_msgs/Bool` | `true`: the same, held until `false` arrives, and the arm bridge latches (restart it to move the arm again). |
+| `/stop` | `std_msgs/Empty` | Soft stop: cancel the task, hold the base at zero speed for 2 s; the arm Jetson ends the policy and the arms go back to where they started. |
+| `/estop` | `std_msgs/Bool` | `true`: the same, held until `false` arrives; the arm Jetson stops the policy at once and the arms hold where they are (no motion back). |
 | `/safety/stop_active` | `std_msgs/Bool` | True while the base is held. |
+| `/safety/estop_latched` | `std_msgs/Bool` | True while the hard stop is latched. |
 
 The console's **Stop** and **E-stop** buttons publish these two topics; the
 E-stop is released from the page too. From a terminal:
@@ -54,32 +55,19 @@ None of this replaces a hardware power cut-off within reach.
 
 ## The arm
 
-`arm_task_server` serves `/manipulation/execute` on the real arm by moving
-through taught poses and then back to the stow pose. An operation with no
-taught poses is refused (`NO_MOTION_TAUGHT`); it never pretends to succeed.
-A learned policy can take the place of the taught poses behind the same
-action.
+The two SO-101 arms and their wrist cameras are on the arm Jetson, reached
+over an Ethernet cable. It runs the arm's policy (ACT or SmolVLA) and serves
+`/manipulation/execute`; this Jetson sends it the head camera, the
+operation, the sentence for the policy (`config/arm_instructions.yaml`) and
+the stops. Setup, the topics between the two and the checks:
+[ARM_JETSON.md](ARM_JETSON.md).
 
-Teach with the bridge running and the arm where it should be:
-
-```bash
-ros2 run mlkdrg_control arm_teach stow              # this pose is "stowed"
-ros2 run mlkdrg_control arm_teach add PICK_TO_TRAY  # once per pose, in order
-ros2 run mlkdrg_control arm_teach show
-```
-
-The console's **Manual** workspace does the same from the browser (record
-the stow pose, record, undo and clear an operation's poses, try it).
-
-Poses are kept in `~/.ros/mlkdrg_arm_motions.yaml`. With `arm:=real` the
-base does not move until a stow pose is taught and the arm is in it.
-
-`/robot/state` comes from measurements where there are any: `arms_stowed`
-(joint angles), `base_stopped` (wheel odometry), `safety_ok` (no stop in
-force). There is no tray sensor, so `tray_state` follows the task flow, and
-`hands_clear` / `departure_area_clear` are reported as not valid.
-
-Only the right arm is driven.
+`/robot/state` comes from `robot_state` here: `base_stopped` (wheel
+odometry), `safety_ok` (no stop in force), and `arms_stowed` from the arm
+Jetson's `/arm_station/status`. While that is silent the arms are not known
+and the base does not drive. There is no tray sensor, so `tray_state`
+follows the task flow, and `hands_clear` / `departure_area_clear` are
+reported as not valid.
 
 ## Voice
 

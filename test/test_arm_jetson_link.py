@@ -1,0 +1,234 @@
+"""Tests for the main Jetson's side of the arm Jetson link (no ROS graph)."""
+
+from types import SimpleNamespace
+
+from mlkdrg_control import arm_head_camera, arm_instructions, console_arm
+from mlkdrg_control.console_prereq import task_gaps
+from mlkdrg_control.robot_state import RobotStateTracker
+from mlkdrg_control.task_fsm import TASK_FLOWS
+import pytest
+
+
+class Clock:
+    """A clock the test moves by hand."""
+
+    def __init__(self):
+        self.now = 100.0
+
+    def __call__(self):
+        return self.now
+
+
+def station(**fields):
+    """Return an ArmStationStatus stand-in with sensible defaults."""
+    values = {
+        'state': 'IDLE', 'detail': '', 'operation': '',
+        'left_arm_connected': True, 'right_arm_connected': True,
+        'left_arm_responding': True, 'right_arm_responding': True,
+        'left_wrist_camera_connected': True,
+        'right_wrist_camera_connected': True,
+        'check_age_s': 4.0, 'head_image_hz': 29.0, 'head_image_age_s': 0.03,
+        'operations_ready': ['PICK_TO_TRAY'], 'policy_types': ['smolvla'],
+        'stow_pose_set': True, 'arms_stowed': True, 'arms_stowed_valid': True,
+        'estop_latched': False, 'main_link_ok': True,
+        'finished_count': 0, 'last_operation': '', 'last_success': False,
+        'last_error': '',
+    }
+    values.update(fields)
+    return SimpleNamespace(**values)
+
+
+# ---- arm_instructions --------------------------------------------------
+
+def test_instructions_fill_in_the_object_and_the_place(tmp_path):
+    path = tmp_path / 'arm.yaml'
+    path.write_text('PICK_TO_TRAY: "Pick the {object} at the {place}."\n'
+                    'DROP_TRASH: Drop it.\n')
+    table = arm_instructions.load(path)
+    assert arm_instructions.instruction(
+        table, 'PICK_TO_TRAY', 'pill bottle', 'light_switch') == (
+        'Pick the pill bottle at the light switch.')
+    assert arm_instructions.instruction(table, 'PICK_TO_TRAY') == (
+        'Pick the object at the .')
+    assert arm_instructions.instruction(table, 'TURN_OFF_LIGHT') == ''
+    assert arm_instructions.load(tmp_path / 'missing.yaml') == {}
+
+
+def test_instructions_refuse_unknown_operations_and_empty_sentences(tmp_path):
+    path = tmp_path / 'arm.yaml'
+    path.write_text('PICK_TO_TRAI: Pick it.\n')
+    with pytest.raises(ValueError):
+        arm_instructions.load(path)
+    path.write_text('PICK_TO_TRAY: ""\n')
+    with pytest.raises(ValueError):
+        arm_instructions.load(path)
+
+
+def test_the_packaged_instructions_cover_every_operation():
+    from pathlib import Path
+    path = Path(__file__).resolve().parents[1] / 'config' / (
+        'arm_instructions.yaml')
+    assert set(arm_instructions.load(path)) == set(
+        arm_instructions.OPERATIONS)
+
+
+# ---- robot_state -------------------------------------------------------
+
+def test_robot_state_needs_the_arm_jetson_for_the_arms():
+    clock = Clock()
+    tracker = RobotStateTracker(clock=clock)
+    tracker.odom(0.0, 0.0, 0.0)
+    state = tracker.state()
+    assert state['base_stopped_valid'] and state['base_stopped']
+    assert state['safety_ok_valid'] and state['safety_ok']
+    # Nothing heard from the arm Jetson: the arms are not known.
+    assert not state['arms_stowed_valid']
+    tracker.station_status(station())
+    assert tracker.state()['arms_stowed_valid']
+    assert tracker.state()['arms_stowed']
+    # It goes silent: not known again, so the base will not drive.
+    clock.now += 2.0
+    assert not tracker.state()['arms_stowed_valid']
+
+
+def test_robot_state_reports_an_arm_at_work_as_not_stowed():
+    tracker = RobotStateTracker(clock=Clock())
+    tracker.station_status(station(state='RUNNING', arms_stowed=True))
+    state = tracker.state()
+    assert state['arms_stowed_valid'] and not state['arms_stowed']
+    tracker.station_status(station(arms_stowed_valid=False))
+    assert not tracker.state()['arms_stowed_valid']
+
+
+def test_robot_state_base_moving_stale_and_stopped():
+    clock = Clock()
+    tracker = RobotStateTracker(clock=clock)
+    tracker.odom(0.2, 0.0, 0.0)
+    assert not tracker.state()['base_stopped']
+    clock.now += 1.0
+    assert not tracker.state()['base_stopped_valid']
+    tracker.stop(True)
+    assert not tracker.state()['safety_ok']
+
+
+def test_the_tray_follows_the_arm_jetson_and_the_user():
+    clock = Clock()
+    tracker = RobotStateTracker(clock=clock)
+    # The first status only sets where counting starts.
+    tracker.station_status(station(
+        finished_count=4, last_operation='PICK_TO_TRAY', last_success=True))
+    assert tracker.state()['tray_state'] == 'EMPTY'
+    tracker.station_status(station(
+        finished_count=5, last_operation='PICK_TO_TRAY', last_success=True))
+    assert tracker.state()['tray_state'] == 'LOADED'
+    # The same count again changes nothing.
+    tracker.station_status(station(
+        finished_count=5, last_operation='DROP_TRASH', last_success=True))
+    assert tracker.state()['tray_state'] == 'LOADED'
+    # The user takes it.
+    tracker.task_status('WAIT_TAKE')
+    clock.now += 1.0
+    tracker.task_status('NAVIGATING')
+    state = tracker.state()
+    assert state['tray_state'] == 'EMPTY'
+    assert state['empty_stable_seconds'] == pytest.approx(0.0)
+    # A failed drop leaves it as it is; a good one empties it.
+    tracker.task_status('WAIT_LOAD')
+    tracker.task_status('NAVIGATING')
+    assert tracker.state()['tray_state'] == 'LOADED'
+    tracker.station_status(station(
+        finished_count=6, last_operation='DROP_TRASH', last_success=False))
+    assert tracker.state()['tray_state'] == 'LOADED'
+    tracker.station_status(station(
+        finished_count=7, last_operation='DROP_TRASH', last_success=True))
+    assert tracker.state()['tray_state'] == 'EMPTY'
+    # A restarted station counts from 0 again: that is not an operation.
+    tracker.station_status(station(
+        finished_count=0, last_operation='', last_success=False))
+    tracker.station_status(station(
+        finished_count=1, last_operation='PICK_TO_TRAY', last_success=True))
+    assert tracker.state()['tray_state'] == 'LOADED'
+
+
+# ---- arm_head_camera ---------------------------------------------------
+
+def test_head_camera_cuts_the_middle_at_the_output_ratio():
+    assert arm_head_camera.crop_box(1280, 720, 640, 480) == (160, 0, 960, 720)
+    assert arm_head_camera.crop_box(640, 480, 640, 480) == (0, 0, 640, 480)
+    assert arm_head_camera.crop_box(640, 640, 640, 480) == (0, 80, 640, 480)
+
+
+def test_head_camera_picture_has_the_output_size():
+    np = pytest.importorskip('numpy')
+    pytest.importorskip('cv2')
+    wide = np.zeros((720, 1280, 3), dtype=np.uint8)
+    assert arm_head_camera.prepare(wide, 640, 480).shape == (480, 640, 3)
+    assert arm_head_camera.prepare(
+        wide, 640, 480, crop=False).shape == (480, 640, 3)
+
+
+# ---- console_arm -------------------------------------------------------
+
+def statuses(rows):
+    return {row[0]: row[2] for row in rows}
+
+
+def test_console_tells_cable_from_ros_from_devices():
+    # No cable: ping fails and nothing arrives.
+    rows = console_arm.checks(None, '192.168.50.2', False, 30.0)
+    assert statuses(rows) == {'arm_net': 'error', 'arm_station': 'error'}
+    # Ping works, no status: the hint is about ROS, not the cable.
+    rows = console_arm.checks(None, '192.168.50.2', True, 30.0)
+    assert statuses(rows)['arm_net'] == 'ok'
+    assert 'ROS_DOMAIN_ID' in rows[1][4]
+    # All there.
+    summary = console_arm.station_summary(station(), 0.2, 0.01)
+    found = statuses(console_arm.checks(summary, 'h', True, 30.0))
+    assert set(found.values()) == {'ok'}
+    assert {'arm_left', 'arm_right', 'wrist_left', 'wrist_right',
+            'arm_head', 'arm_policy'} <= set(found)
+
+
+def test_console_names_each_device_the_arm_jetson_misses():
+    summary = console_arm.station_summary(station(
+        left_arm_connected=False, right_arm_responding=False,
+        right_wrist_camera_connected=False, head_image_hz=1.0,
+        operations_ready=[], policy_types=[], stow_pose_set=False,
+        main_link_ok=False, state='HOLDING', estop_latched=True,
+    ), 0.2, 2.0)
+    found = statuses(console_arm.checks(summary, 'h', True, 30.0))
+    assert found['arm_left'] == 'error' and found['arm_right'] == 'error'
+    assert found['wrist_left'] == 'ok' and found['wrist_right'] == 'error'
+    assert found['arm_head'] == 'warn' and found['arm_policy'] == 'error'
+    assert found['arm_stow'] == 'warn' and found['arm_clock'] == 'warn'
+    assert found['arm_back'] == 'error' and found['arm_station'] == 'error'
+    # Not sent from here at all.
+    found = statuses(console_arm.checks(summary, 'h', True, 0.0))
+    assert found['arm_head'] == 'error'
+
+
+def test_console_reads_the_arm_prerequisites_from_the_station():
+    assert console_arm.prerequisites(None)['error']
+    stale = console_arm.station_summary(station(), 5.0)
+    assert console_arm.prerequisites(stale)['operations']['PICK_TO_TRAY'] == 0
+    fresh = console_arm.station_summary(station(), 0.1)
+    arm = console_arm.prerequisites(fresh)
+    assert arm == {'stow': True, 'error': '', 'operations': {
+        'PICK_TO_TRAY': 1, 'TURN_OFF_LIGHT': 0, 'DROP_TRASH': 0}}
+    assert fresh['operations']['PICK_TO_TRAY'] == 'smolvla'
+    assert task_gaps(TASK_FLOWS['FETCH_BOX'], arm, []) == []
+    assert task_gaps(TASK_FLOWS['THROW_TRASH'], arm, []) == [
+        ('motion', 'DROP_TRASH')]
+
+
+def test_pinger_reports_the_exit_code():
+    answers = SimpleNamespace(returncode=0)
+    pinger = console_arm.Pinger('h', run=lambda *a, **k: answers)
+    assert pinger.once()
+    answers.returncode = 1
+    assert not pinger.once()
+    assert not console_arm.Pinger('', run=lambda *a, **k: answers).once()
+
+    def broken(*_args, **_kwargs):
+        raise OSError('no ping')
+    assert not console_arm.Pinger('h', run=broken).once()

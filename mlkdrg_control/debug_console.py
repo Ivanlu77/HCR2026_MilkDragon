@@ -88,8 +88,9 @@ from ament_index_python.packages import (
 from geometry_msgs.msg import Twist
 from mlkdrg_control import (
     align_slots,
-    arm_motions,
+    arm_instructions,
     console_app,
+    console_arm,
     console_camera,
     console_prereq,
     console_skin,
@@ -117,13 +118,12 @@ from rclpy.qos import (
 )
 from rtabmap_msgs.msg import Info as RtabmapInfo
 from rtabmap_msgs.srv import LoadDatabase
-from sensor_msgs.msg import CameraInfo, CompressedImage, Image, Imu, JointState
+from sensor_msgs.msg import CameraInfo, CompressedImage, Image, Imu
 from std_msgs.msg import Bool, Empty, String
 from std_srvs.srv import Trigger
 from tf2_ros import Buffer, TransformException, TransformListener
-from trajectory_msgs.msg import JointTrajectory
 from xlerobot_interfaces.action import ApproachObject, ArmTask, MoveTo
-from xlerobot_interfaces.msg import RobotState, TaskStatus
+from xlerobot_interfaces.msg import ArmStationStatus, RobotState, TaskStatus
 from xlerobot_interfaces.srv import SubmitTask, TaskControl
 
 try:    # the identification packages are built separately
@@ -404,10 +404,10 @@ class DebugConsole(Node):
             'wheel_port',
             '/dev/serial/by-id/usb-1a86_USB_Single_Serial_58CD176774-if00',
         )
-        declare(
-            'arm_port',
-            '/dev/serial/by-id/usb-1a86_USB_Single_Serial_58CD176748-if00',
-        )
+        # The arm: real (nothing here, or a server started elsewhere),
+        # remote (the arm Jetson at arm_host, docs/ARM_JETSON.md) or sim.
+        declare('arm_mode', 'real')
+        declare('arm_host', '192.168.50.2')
         declare(
             'mouse_device',
             '/dev/input/by-id/usb-PixArt_HP_USB_Optical_Mouse-event-mouse',
@@ -471,8 +471,17 @@ class DebugConsole(Node):
         self._watch('/phone/imu', Imu)
         self._watch('/bno/imu', Imu)
         self._watch('/oak/rgb/camera_info', CameraInfo)
-        self._watch('/so101/joint_states', JointState, self._on_joints)
-        self._watch('/so101/policy_trajectory', JointTrajectory)
+        # The arm Jetson (console_arm): its status, and the head camera
+        # this Jetson sends it.
+        self._watch('/arm/head/image/compressed', CompressedImage)
+        self._watch('/arm_station/status', ArmStationStatus,
+                    self._on_station)
+        self.station = None         # (message, arrival, clock skew)
+        self.arm_mode = str(self.get_parameter('arm_mode').value)
+        self.pinger = console_arm.Pinger(
+            str(self.get_parameter('arm_host').value))
+        if self.arm_mode == 'remote':
+            self.pinger.start()
         self._watch('/robot/state', RobotState, self._on_robot_state)
         self.create_subscription(
             TaskStatus, '/task/status', self._on_status,
@@ -498,7 +507,6 @@ class DebugConsole(Node):
         self.estop_pub = self.create_publisher(Bool, '/estop', 5)
 
         # ---- what the arm, the detector and the tools need ----
-        declare('motions_file', str(arm_motions.DEFAULT_PATH))
         declare('reference_dir', str(Path.home() / '.ros'))
         declare('slots_file', '')       # empty: config/align_slots.yaml
         declare('robot_env_file', str(robot_env.DEFAULT_PATH))
@@ -506,7 +514,7 @@ class DebugConsole(Node):
         # A recording script (the DataCollection branch's
         # commands/record.sh); empty: recording is not offered.
         declare('record_script', '')
-        self.joints = None          # the arm's measured joints
+        self.instructions = None    # the arm's sentences, read once
         self.arm_job = None         # an arm operation asked from the page
         self.arm_count = 0
         self.detections = None      # (arrival time, [objects])
@@ -613,8 +621,19 @@ class DebugConsole(Node):
     def _on_robot_state(self, message):
         self.robot_state = message
 
-    def _on_joints(self, message):
-        self.joints = list(message.position)
+    def _on_station(self, message):
+        stamp = (message.header.stamp.sec
+                 + message.header.stamp.nanosec * 1e-9)
+        self.station = (message, time.monotonic(),
+                        console_arm.clock_skew(stamp, console_arm.now_s()))
+
+    def station_summary(self, now=None):
+        """Return the arm Jetson's last status for the page, or None."""
+        if self.station is None:
+            return None
+        message, at, skew = self.station
+        now = time.monotonic() if now is None else now
+        return console_arm.station_summary(message, now - at, skew)
 
     def _on_detections(self, message):
         self.detections = (time.monotonic(), [
@@ -717,8 +736,6 @@ class DebugConsole(Node):
 
         path_check('wheel_serial', 'Wheel servo serial port', 'wheel_port',
                    'Check the servo driver board USB cable')
-        path_check('arm_serial', 'Arm serial port', 'arm_port',
-                   'Check the SO-101 driver board USB cable')
         path_check('mouse_dev', 'Optical mouse (odometry)', 'mouse_device',
                    'Install config/99-mlkdrg-odom-mouse.rules, then replug')
 
@@ -747,6 +764,14 @@ class DebugConsole(Node):
                 add(hardware, 'mic_usb', 'reSpeaker microphone array', 'warn',
                     'connected, cannot read the sound direction',
                     'Install config/99-mlkdrg-respeaker.rules, then replug')
+
+        if self.arm_mode == 'remote' or self.station is not None:
+            head = self.arrivals['/arm/head/image/compressed']
+            for row in console_arm.checks(
+                    self.station_summary(now),
+                    str(self.get_parameter('arm_host').value),
+                    self.pinger.ok, head.rate(now)):
+                add(hardware, *row)
 
         def running(ready, detail='running'):
             return ('ok', detail) if ready else ('off', 'not started')
@@ -787,8 +812,6 @@ class DebugConsole(Node):
             *running(self.arm.server_is_ready(),
                      'simulated' if 'sim_robot' in self.nodes
                      else 'running'))
-        add(software, 'arm_bridge', 'Arm driver /so101/joint_states',
-            *self._topic('/so101/joint_states', now))
         status, detail = self._topic('/robot/state', now)
         state = self.robot_state
         if status == 'ok' and state is not None:
@@ -1602,15 +1625,14 @@ class DebugConsole(Node):
         """
         Return what the tasks need beyond running modules.
 
-        Read from the files the arm server and the alignment use, at most
-        every ``PREREQ_KEEP_S`` seconds.
+        The arm's part comes from the arm Jetson's status; the alignment's
+        from its files, read at most every ``PREREQ_KEEP_S`` seconds.
         """
         read_at, value = self.prereq
         now = time.monotonic()
         if value is not None and now - read_at < PREREQ_KEEP_S:
             return self._without_arm_gaps(value)
-        arm = console_prereq.arm_state(
-            str(self.get_parameter('motions_file').value))
+        arm = console_arm.prerequisites(self.station_summary())
         folders = align_slots.model_folders(
             get_package_share_directory('mlkdrg_control'),
             Path(get_package_prefix('mlkdrg_control')).parent.parent,
@@ -1645,65 +1667,30 @@ class DebugConsole(Node):
         return {**value, 'gaps': gaps}
 
     def arm_state(self):
-        """Return the arm's joints and the operation run from the page."""
-        status, _ = self._topic('/so101/joint_states', time.monotonic())
-        joints = self.joints if status == 'ok' else None
-        count = len(arm_motions.JOINTS)
+        """Return the arm server and the operation run from the page."""
         with self.lock:
             job = self.arm_job and {
                 key: self.arm_job[key]
                 for key in ('operation', 'stage', 'done', 'error')
             }
         return {
-            'names': list(arm_motions.JOINTS),
-            'joints': ([round(float(v), 1) for v in joints[:count]]
-                       if joints and len(joints) >= count else None),
             'server': self.arm.server_is_ready(),
             'job': job,
         }
 
-    def arm_teach(self, body):
-        """
-        Save the arm's measured pose, as ``arm_teach`` does.
-
-        ``what``: ``stow``, ``add``, ``undo`` or ``clear``; the last three
-        with an ``operation``.
-        """
-        what = str(body.get('what', ''))
-        operation = str(body.get('operation', ''))
-        if what not in ('stow', 'add', 'undo', 'clear'):
-            return {'ok': False, 'error': 'UNKNOWN_TEACH_COMMAND'}
-        if what != 'stow' and operation not in arm_motions.OPERATIONS:
-            return {'ok': False, 'error': 'UNKNOWN_OPERATION'}
-        path = str(self.get_parameter('motions_file').value)
-        try:
-            motions = arm_motions.load(path)
-        except (ValueError, OSError) as error:
-            return {'ok': False, 'error': f'MOTIONS_FILE: {error}'}
-        poses = motions['operations'].setdefault(operation, []) \
-            if operation else None
-        if what in ('stow', 'add'):
-            pose = self.arm_state()['joints']
-            if pose is None:
-                return {'ok': False, 'error': 'NO_JOINT_STATES'}
-            if what == 'stow':
-                motions['stow'] = pose
-            else:
-                poses.append(pose)
-        elif what == 'undo' and poses:
-            poses.pop()
-        elif what == 'clear':
-            poses.clear()
-        try:
-            arm_motions.save(motions, path)
-        except OSError as error:
-            return {'ok': False, 'error': f'MOTIONS_FILE: {error}'}
-        self.prereq = (0.0, None)
-        self._note('INFO', f'Arm teaching: {what} {operation}'.rstrip())
-        return {'ok': True}
+    def _instruction(self, operation):
+        """Return the sentence the Task Manager would send for it."""
+        if self.instructions is None:
+            path = (Path(get_package_share_directory('mlkdrg_control'))
+                    / 'config' / 'arm_instructions.yaml')
+            try:
+                self.instructions = arm_instructions.load(path)
+            except (OSError, ValueError):
+                self.instructions = {}
+        return arm_instructions.instruction(self.instructions, operation)
 
     def arm_run(self, body):
-        """Run one taught arm operation, or stop it. Returns a reply."""
+        """Run one arm operation, or stop it. Returns a reply."""
         if body.get('stop'):
             with self.lock:
                 job = self.arm_job
@@ -1713,7 +1700,7 @@ class DebugConsole(Node):
                     job['handle'].cancel_goal_async()
             return {'ok': True}
         operation = str(body.get('operation', ''))
-        if operation not in arm_motions.OPERATIONS:
+        if operation not in arm_instructions.OPERATIONS:
             return {'ok': False, 'error': 'UNKNOWN_OPERATION'}
         if self._task_running():
             return {'ok': False, 'error': 'BUSY'}
@@ -1731,6 +1718,7 @@ class DebugConsole(Node):
             task_id='debug_console',
             command_id=f'console_arm_{self.arm_count:03d}',
             operation=operation, target_id='console',
+            instruction=self._instruction(operation),
         )
 
         def finish(error):
@@ -1907,21 +1895,16 @@ class DebugConsole(Node):
             self._note('WARN', f'Restarting {service} from the console')
         return {'ok': True}
 
-    def policy_state(self):
-        """Return the state of the arm's policy link (ARM_INFERENCE.md)."""
+    def arm_station_state(self):
+        """Return the arm Jetson's side for the page (console_arm)."""
         now = time.monotonic()
-        arrivals = self.arrivals['/so101/policy_trajectory']
-        age = arrivals.age(now)
         return {
-            'bridge': 'so101_bridge' in self.nodes,
-            'joints': self._topic('/so101/joint_states', now)[1],
-            'head': self.count_publishers(
-                '/so101/head/image/compressed') > 0,
-            'wrist': self.count_publishers(
-                '/so101/wrist/image/compressed') > 0,
-            'server': self.count_publishers('/so101/policy_trajectory') > 0,
-            'chunk_age_s': None if age is None else round(age, 1),
-            'chunk_rate_hz': round(arrivals.rate(now), 1),
+            'mode': self.arm_mode,
+            'host': str(self.get_parameter('arm_host').value),
+            'ping': self.pinger.ok,
+            'head_sent_hz': round(
+                self.arrivals['/arm/head/image/compressed'].rate(now), 1),
+            'station': self.station_summary(now),
         }
 
     def safety_state(self):
@@ -2054,7 +2037,7 @@ class DebugConsole(Node):
             'cameras': self.camera_sources(),
             'tools': self.tools_state(),
             'config': self.config_state(),
-            'policy': self.policy_state(),
+            'arm_station': self.arm_station_state(),
             'events': events,
         }
 
@@ -2232,7 +2215,6 @@ def make_handler(console):
         '/api/mapset': console.map_set,
         '/api/stop': console.stop,
         '/api/estop': console.emergency_stop,
-        '/api/arm/teach': console.arm_teach,
         '/api/arm/run': console.arm_run,
         '/api/align': console.align,
         '/api/tool': console.tool,

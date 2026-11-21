@@ -9,7 +9,6 @@ Workspace layout when done:
 ~/HCR_ws/
 ├── src/HCR2026_MilkDragon/   this repository
 ├── venv/                     Python venv: motor SDK, speech models, LeRobot
-├── lerobot/                  optional LeRobot checkout (arm only)
 ├── .env                      optional API keys
 ├── start.sh                  link to src/HCR2026_MilkDragon/scripts/start.sh
 └── build/ install/ log/      created by colcon
@@ -70,23 +69,16 @@ Install what the machine needs:
 |---|---|
 | Wheels (always) | `venv/bin/python -m pip install ftservo-python-sdk==2.0.1` |
 | Voice (`voice:=true`) | `venv/bin/python -m pip install -r src/HCR2026_MilkDragon/voice/requirements.txt`, then `venv/bin/python src/HCR2026_MilkDragon/voice/download_models.py` |
-| Arm (SO-101 bridge) | LeRobot, below |
+| Object detection (YOLO) | PyTorch and ultralytics, below |
 
-**LeRobot (arm only).** The revision is pinned so its dependencies stay
-reproducible. Install the CPU PyTorch wheels first so the editable install
-keeps them:
+**PyTorch and YOLO.** The arm and LeRobot are not on this Jetson any more:
+they are on the arm Jetson ([ARM_JETSON.md](ARM_JETSON.md)).
 
 ```bash
 cd ~/HCR_ws
-git clone https://github.com/huggingface/lerobot.git
-git -C lerobot checkout dd5313e305ff7aaa5b6c7b4769d1b26650ce250b
-touch lerobot/COLCON_IGNORE
-git -C lerobot apply ../src/HCR2026_MilkDragon/docs/patches/lerobot_so_follower_max_gripper_torque.patch
 venv/bin/python -m pip install torch==2.11.0 torchvision==0.26.0 \
   --index-url https://download.pytorch.org/whl/cu128
-venv/bin/python -m pip install -e "./lerobot[hardware,lekiwi]"
-# YOLO for object detection. --no-deps: ultralytics would otherwise add
-# opencv-python next to LeRobot's opencv-python-headless (both are cv2).
+# --no-deps: ultralytics would otherwise add a second OpenCV (both are cv2).
 venv/bin/python -m pip install --no-deps ultralytics ultralytics-thop
 venv/bin/python -m pip install matplotlib polars psutil
 mkdir -p models && (cd models && ../venv/bin/python -c "from ultralytics import YOLO; YOLO('yolov8n.pt')")
@@ -95,8 +87,6 @@ mkdir -p models && (cd models && ../venv/bin/python -c "from ultralytics import 
 PyTorch is the CUDA build on every machine: it runs on the GPU where there
 is one and falls back to the CPU elsewhere.
 
-The patch adds the `max_gripper_torque` option that `so101_bridge` passes
-(see [patches/README.md](patches/README.md)).
 
 ## 4. Build
 
@@ -142,7 +132,7 @@ lsusb                                 # OAK-D (03e7:...), reSpeaker (2886:001a)
 - The wheel board is expected at
   `/dev/serial/by-id/usb-1a86_USB_Single_Serial_58CD176774-if00` with servo
   IDs 7, 8 and 9. Another board: pass `port:=...` and `wheel_ids:=[...]`.
-- The arm board is expected at the same path ending in `...58CD176748-if00`.
+- The arm boards are on the arm Jetson ([ARM_JETSON.md](ARM_JETSON.md)).
   The two boards look alike: do not swap the serial numbers.
 - The mouse rule matches the HP USB Optical Mouse (`03f0:094a`). For another
   mouse, change the IDs in the rule before installing it. It must be the

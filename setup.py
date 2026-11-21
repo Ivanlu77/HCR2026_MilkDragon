@@ -52,7 +52,6 @@ setup(
             'camera_subscriber = mlkdrg_control.camera_subscriber:main',
             'oakd_pointcloud = mlkdrg_control.oakd_pointcloud:main',
             'oakd_imu_relay = mlkdrg_control.oakd_imu_relay:main',
-            'so101_bridge = mlkdrg_control.so101_bridge:main',
             'omni_drive = mlkdrg_control.omni_drive:main',
             'nav_goal = mlkdrg_control.nav_goal:main',
             'mouse_odom = mlkdrg_control.mouse_odom:main',
@@ -74,8 +73,8 @@ setup(
             'mlkdrg_control.direction_calibrate:main',
             'speaker_turn = mlkdrg_control.speaker_turn:main',
             'safety_stop = mlkdrg_control.safety_stop:main',
-            'arm_task_server = mlkdrg_control.arm_task_server:main',
-            'arm_teach = mlkdrg_control.arm_teach:main',
+            'robot_state = mlkdrg_control.robot_state:main',
+            'arm_head_camera = mlkdrg_control.arm_head_camera:main',
         ],
     },
 )

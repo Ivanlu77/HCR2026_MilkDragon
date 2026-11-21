@@ -15,10 +15,14 @@ The whole robot from one launch file.
 ``arm`` picks the arm:
 
 * ``none`` (default): no arm. A task that needs it fails at that step.
-* ``real``: ``so101_bridge`` and ``arm_task_server`` on the right arm,
-  and the Task Manager checks ``/robot/state`` before every step. Teach
-  the stow pose first (``ros2 run mlkdrg_control arm_teach stow``), or
-  the base will not move.
+* ``remote``: the arm Jetson at ``arm_host`` (docs/ARM_JETSON.md). The
+  two arms and their wrist cameras are on it, and it serves
+  ``/manipulation/execute`` over the Ethernet link. Here, from
+  task_manager.launch.py: ``arm_head_camera`` sends it the head camera,
+  ``robot_state`` publishes ``/robot/state`` (the arms' part from
+  ``/arm_station/status``), and the Task Manager checks ``/robot/state``
+  before every step, so the base does not drive while the arm Jetson is
+  silent or an arm is out.
 * ``sim``: the simulated arm (``sim_robot``), for trying the task flows.
 
 ``align_waypoints`` lists the waypoints at which the base is positioned
@@ -44,7 +48,7 @@ from launch.actions import (
     GroupAction,
     IncludeLaunchDescription,
 )
-from launch.conditions import IfCondition, UnlessCondition
+from launch.conditions import UnlessCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import (
     EqualsSubstitution, LaunchConfiguration, PythonExpression,
@@ -64,7 +68,6 @@ def generate_launch_description():
     arm = LaunchConfiguration('arm')
     align = LaunchConfiguration('align_waypoints')
     turn_only = EqualsSubstitution(mode, 'turn')
-    arm_real = EqualsSubstitution(arm, 'real')
 
     def include(name, condition=None, **arguments):
         # In a group of its own: an included file's arguments (port, arm,
@@ -105,8 +108,12 @@ def generate_launch_description():
         turn_heading=LaunchConfiguration('turn_heading'),
         # Before `arm`: arguments are set in order, and the one below
         # replaces `arm` for everything after it.
-        require_robot_state=PythonExpression(["'", arm, "' == 'real'"]),
-        arm=PythonExpression(["'sim' if '", arm, "' == 'sim' else 'real'"]),
+        require_robot_state=PythonExpression(["'", arm, "' == 'remote'"]),
+        # none: nothing serves the arm (task_manager.launch.py's real).
+        arm=PythonExpression([
+            "'real' if '", arm, "' == 'none' else '", arm, "'"
+        ]),
+        arm_host=LaunchConfiguration('arm_host'),
         nav=LaunchConfiguration('nav'),
         wait_for_start=LaunchConfiguration('wait_for_start'),
         voice=LaunchConfiguration('voice'),
@@ -119,26 +126,6 @@ def generate_launch_description():
         align_waypoints=PythonExpression([
             '"""', align, '""" if "', mode, '" != "turn" else "[\'\']"'
         ]),
-    )
-    bridge = include(
-        'so101_bridge.launch.py',
-        condition=IfCondition(arm_real),
-        enable_hardware=LaunchConfiguration('enable_hardware'),
-        port=LaunchConfiguration('arm_port'),
-        wrist_camera=LaunchConfiguration('wrist_camera'),
-        # The OAK-D belongs to navigation, so the bridge's "head" view is
-        # the other arm's camera.
-        head_camera_fallback=LaunchConfiguration('second_camera'),
-        observation_hz='10.0',
-        max_step='8.0',
-        max_speed='60.0',
-        max_gripper_torque=LaunchConfiguration('max_gripper_torque'),
-    )
-    arm_tasks = Node(
-        package='mlkdrg_control',
-        executable='arm_task_server',
-        condition=IfCondition(arm_real),
-        output='screen',
     )
     stop = Node(
         package='mlkdrg_control',
@@ -158,13 +145,15 @@ def generate_launch_description():
             choices=['task', 'mapping', 'turn'],
         ),
         DeclareLaunchArgument(
-            'arm', default_value='none', choices=['none', 'real', 'sim']
+            'arm', default_value='none', choices=['none', 'remote', 'sim']
         ),
         # sim: MoveTo goals succeed without driving, for dry runs.
         DeclareLaunchArgument(
             'nav', default_value='real', choices=['real', 'sim']
         ),
         DeclareLaunchArgument('enable_hardware', default_value='false'),
+        # The arm Jetson's address on the Ethernet link (console's ping).
+        DeclareLaunchArgument('arm_host', default_value='192.168.50.2'),
         DeclareLaunchArgument('wheel_ids', default_value='[7, 8, 9]'),
         DeclareLaunchArgument('voice', default_value='true'),
         # Odometry sources: mice, mouse_compass, mouse_bno, mouse_wheel,
@@ -185,21 +174,7 @@ def generate_launch_description():
         DeclareLaunchArgument('map', default_value=''),
         # Fine positioning on the object after Nav2; "['']": never.
         DeclareLaunchArgument('align_waypoints', default_value='auto'),
-        # The right arm's servo board.
-        DeclareLaunchArgument(
-            'arm_port',
-            default_value=(
-                '/dev/serial/by-id/'
-                'usb-1a86_USB_Single_Serial_58CD176748-if00'
-            ),
-        ),
-        DeclareLaunchArgument('wrist_camera', default_value='/dev/video0'),
-        DeclareLaunchArgument('second_camera', default_value='/dev/video2'),
-        # Out of 1000. Low on purpose: enough to hold a pill bottle.
-        DeclareLaunchArgument('max_gripper_torque', default_value='150'),
         stop,
         navigation,
         tasks,
-        bridge,
-        arm_tasks,
     ])

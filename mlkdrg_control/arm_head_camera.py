@@ -1,0 +1,146 @@
+"""
+The arm's head camera, sent to the arm Jetson over the Ethernet link.
+
+The arm and its two wrist cameras are on the arm Jetson
+(docs/ARM_JETSON.md); the head camera is the navigation OAK-D on this
+one. Navigation already has it open, so this node takes its colour
+picture (``/oak/rgb/image_raw``) and publishes it for the arm's policy:
+
+* ``/arm/head/image/compressed`` (``sensor_msgs/CompressedImage``): JPEG,
+  ``width`` x ``height`` (640 x 480, what the policy was trained on), at
+  most ``max_hz``. The middle of the picture is cut to the output's
+  aspect ratio first (``crop:=true``), so it is not squeezed.
+
+Sensor-data QoS (best effort, depth 1): an old picture is worth nothing
+to the policy, and a lost one must not hold up the next.
+
+The training pictures came from the OAK-D's own 640 x 480 output; the
+navigation driver's picture may show a different field of view. Compare
+the two before trusting the policy (docs/ARM_JETSON.md).
+"""
+
+import time
+
+from mlkdrg_control.console_camera import to_bgr
+import rclpy
+from rclpy.executors import ExternalShutdownException
+from rclpy.node import Node
+from rclpy.qos import qos_profile_sensor_data
+from sensor_msgs.msg import CompressedImage, Image
+
+
+def crop_box(width, height, out_width, out_height):
+    """
+    Return ``(x, y, w, h)``: the middle of a picture at the output's ratio.
+
+    A picture that is already at that ratio is kept whole.
+    """
+    want = out_width / out_height
+    if width / height > want:           # too wide: cut the sides
+        w = round(height * want)
+        return ((width - w) // 2, 0, w, height)
+    h = round(width / want)             # too tall: cut top and bottom
+    return (0, (height - h) // 2, width, h)
+
+
+def prepare(picture, out_width, out_height, crop=True):
+    """Return a BGR picture cut (if ``crop``) and scaled to the output."""
+    import cv2
+    if crop:
+        x, y, w, h = crop_box(picture.shape[1], picture.shape[0],
+                              out_width, out_height)
+        picture = picture[y:y + h, x:x + w]
+    if picture.shape[1] != out_width or picture.shape[0] != out_height:
+        picture = cv2.resize(picture, (out_width, out_height),
+                             interpolation=cv2.INTER_AREA)
+    return picture
+
+
+class ArmHeadCamera(Node):
+    """Republish the navigation camera's picture for the arm Jetson."""
+
+    def __init__(self):
+        super().__init__('arm_head_camera')
+        declare = self.declare_parameter
+        declare('input_topic', '/oak/rgb/image_raw')
+        declare('output_topic', '/arm/head/image/compressed')
+        declare('width', 640)
+        declare('height', 480)
+        declare('crop', True)
+        declare('max_hz', 30.0)
+        declare('jpeg_quality', 90)
+
+        def value(name):
+            return self.get_parameter(name).value
+
+        self.size = (int(value('width')), int(value('height')))
+        self.crop = bool(value('crop'))
+        self.period = 1.0 / max(float(value('max_hz')), 0.1)
+        self.quality = int(value('jpeg_quality'))
+        self.last_sent = 0.0
+        self.sent = 0
+        self.warned = False
+        self.publisher = self.create_publisher(
+            CompressedImage, str(value('output_topic')),
+            qos_profile_sensor_data,
+        )
+        self.create_subscription(
+            Image, str(value('input_topic')), self._on_image,
+            qos_profile_sensor_data,
+        )
+        self.create_timer(10.0, self._report)
+        self.get_logger().info(
+            f'Arm head camera: {value("input_topic")} -> '
+            f'{value("output_topic")}, {self.size[0]}x{self.size[1]}, '
+            f'at most {1.0 / self.period:.0f} Hz')
+
+    def _on_image(self, message):
+        now = time.monotonic()
+        if now - self.last_sent < self.period:
+            return
+        picture = to_bgr(message.width, message.height, message.encoding,
+                         message.step, message.data)
+        if picture is None:
+            if not self.warned:
+                self.warned = True
+                self.get_logger().error(
+                    f'Cannot use {message.encoding} pictures (or no OpenCV)')
+            return
+        import cv2
+        picture = prepare(picture, *self.size, crop=self.crop)
+        done, encoded = cv2.imencode(
+            '.jpg', picture, [cv2.IMWRITE_JPEG_QUALITY, self.quality])
+        if not done:
+            return
+        out = CompressedImage()
+        # The camera's stamp: the arm Jetson tells how old a picture is.
+        out.header = message.header
+        out.format = 'jpeg'
+        out.data = encoded.tobytes()
+        self.publisher.publish(out)
+        self.last_sent = now
+        self.sent += 1
+
+    def _report(self):
+        if self.sent == 0:
+            self.get_logger().warn(
+                'No head pictures sent in 10 s: is the OAK-D driver running?')
+        self.sent = 0
+
+
+def main(args=None):
+    """Run the head camera relay."""
+    rclpy.init(args=args)
+    node = ArmHeadCamera()
+    try:
+        rclpy.spin(node)
+    except (KeyboardInterrupt, ExternalShutdownException):
+        pass
+    finally:
+        node.destroy_node()
+        if rclpy.ok():
+            rclpy.shutdown()
+
+
+if __name__ == '__main__':
+    main()

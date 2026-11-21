@@ -14,9 +14,19 @@ Options:
 ``nav:=sim``
     Waypoint goals succeed without moving, so task flows can be run
     before the map and waypoints exist. Turns are still real.
+``arm:=remote``
+    The arm is on the arm Jetson (docs/ARM_JETSON.md), which serves
+    ``/manipulation/execute`` over the Ethernet link. Adds
+    ``arm_head_camera`` (the head camera for its policy) and
+    ``robot_state`` (``/robot/state``), and makes the Task Manager check
+    ``/robot/state`` before every step. ``arm_host`` is its address, for
+    the console's link check.
 ``arm:=sim``
     Add the simulated arm and robot state, for running task flows
-    before the arm module exists.
+    without the arm.
+``arm:=real`` (default)
+    Start nothing for the arm: whatever serves ``/manipulation/execute``
+    is started elsewhere (none: arm steps fail).
 ``pause_after:="['go_to_source', 'pick']"``
     Breakpoints: stop in PAUSED after these steps until CONTINUE is sent
     on /task/control. ``"['all']"`` pauses after every step.
@@ -182,6 +192,20 @@ def generate_launch_description():
         output='screen',
     )
 
+    # The main Jetson's side of the link to the arm Jetson.
+    head_camera = Node(
+        package='mlkdrg_control',
+        executable='arm_head_camera',
+        condition=IfCondition(chosen('arm', 'remote')),
+        output='screen',
+    )
+    robot_state = Node(
+        package='mlkdrg_control',
+        executable='robot_state',
+        condition=IfCondition(chosen('arm', 'remote')),
+        output='screen',
+    )
+
     console = Node(
         package='mlkdrg_control',
         executable='debug_console',
@@ -194,6 +218,8 @@ def generate_launch_description():
             ),
             'wheel_port': LaunchConfiguration('port'),
             'waypoint_file': LaunchConfiguration('waypoint_file'),
+            'arm_mode': LaunchConfiguration('arm'),
+            'arm_host': LaunchConfiguration('arm_host'),
         }],
     )
 
@@ -241,8 +267,9 @@ def generate_launch_description():
             'nav', default_value='real', choices=['real', 'sim']
         ),
         DeclareLaunchArgument(
-            'arm', default_value='real', choices=['real', 'sim']
+            'arm', default_value='real', choices=['real', 'remote', 'sim']
         ),
+        DeclareLaunchArgument('arm_host', default_value='192.168.50.2'),
         # An empty list cannot be passed as a parameter; '' means none.
         DeclareLaunchArgument('pause_after', default_value="['']"),
         DeclareLaunchArgument('align_waypoints', default_value='auto'),
@@ -257,7 +284,13 @@ def generate_launch_description():
         ),
         DeclareLaunchArgument('console_host', default_value='127.0.0.1'),
         DeclareLaunchArgument('console_port', default_value='8090'),
-        DeclareLaunchArgument('require_robot_state', default_value='false'),
+        # On by default with the arm Jetson: the base must not drive with
+        # an arm out, nor the arm move with the base driving.
+        DeclareLaunchArgument(
+            'require_robot_state',
+            default_value=PythonExpression(
+                ["'", LaunchConfiguration('arm'), "' == 'remote'"]),
+        ),
         # A second wake word from further off straight ahead than this
         # (degrees) turns the robot again. 0 switches that off.
         DeclareLaunchArgument('realign_min_deg', default_value='20.0'),
@@ -273,6 +306,8 @@ def generate_launch_description():
         manager,
         detection,
         sim,
+        head_camera,
+        robot_state,
         console,
         voice,
     ])

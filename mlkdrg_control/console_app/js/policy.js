@@ -1,55 +1,72 @@
-// Policy & data: the arm's learned policy (Pi0.5 on the Windows PC, see
-// docs/ARM_INFERENCE.md) and recording demonstrations for training it.
-import {$, T, draw, store} from './core.js';
+// Arm: the arm Jetson (docs/ARM_JETSON.md). Its two arms and wrist
+// cameras are on it; this Jetson sends it the head camera and the arm
+// operations over the Ethernet link. The rows go from the cable to the
+// policy, so the first red one is where the link breaks.
+import {$, T, draw, esc, operationName, store} from './core.js';
 import * as camera from './camera.js';
-import * as tools from './tools.js';
 
 export function build() {
   $('view-policy').innerHTML = `
   <div class="cols">
     <div class="col">
       <div class="card">
-        <h2>${T('Policy link', '策略链路')}</h2>
+        <h2>${T('Link to the arm Jetson', '到机械臂 Jetson 的链路')}</h2>
         <div id="p-link"></div>
-        <p class="fine">${T('The arm bridge sends the two camera pictures and the joint angles to the inference server on the Windows PC, which answers with chunks of joint targets. Setup: docs/ARM_INFERENCE.md.', '机械臂桥把两路相机画面和关节角发给 Windows 电脑上的推理服务，推理服务回传一段段关节目标。配置方法见 docs/ARM_INFERENCE.md。')}</p>
+        <p class="fine">${T('Ethernet cable with static addresses, the same ROS_DOMAIN_ID on both, arm_station running there. Setup: docs/ARM_JETSON.md.', '网线直连、两边静态地址、ROS_DOMAIN_ID 相同、那台上运行 arm_station。配置见 docs/ARM_JETSON.md。')}</p>
       </div>
       <div class="card">
-        <h2>${T('Arm', '机械臂')}</h2>
+        <h2>${T('Arms and wrist cameras', '机械臂与腕部相机')}</h2>
         <div id="p-arm"></div>
       </div>
     </div>
     <div class="col wide">
       <div class="card">
-        <div class="card-head"><h2>${T('What the policy sees', '策略看到的画面')}</h2></div>
-        <div id="p-cam"></div>
-        <p class="fine">${T('Look at both pictures before enabling motion: a fallback camera may not show what the model was trained on.', '上电前先看一眼这两路画面：备用相机拍到的可能不是模型训练时看到的内容。')}</p>
+        <h2>${T('Policies', '策略')}</h2>
+        <div id="p-ops"></div>
+        <p class="fine">${T('Each operation runs its own checkpoint (ACT or SmolVLA) on the arm Jetson, set in its config/arm_station.yaml. SmolVLA is given the sentence of config/arm_instructions.yaml here.', '每个动作在机械臂 Jetson 上跑各自的模型（ACT 或 SmolVLA），在那台的 config/arm_station.yaml 里设置。SmolVLA 收到的指令句子来自这台的 config/arm_instructions.yaml。')}</p>
       </div>
       <div class="card">
-        <h2>${T('Record demonstrations', '录制示范数据')}</h2>
-        <p class="fine first">${T('Recording runs outside ROS and needs the arm and the cameras to itself, so it cannot run while the robot launch is up.', '录制在 ROS 之外运行，需要独占机械臂和相机，所以整机启动着的时候不能录。')}</p>
-        <div id="p-tools"></div>
+        <div class="card-head"><h2>${T('Head camera sent to the arm Jetson', '发给机械臂 Jetson 的头部相机')}</h2></div>
+        <div id="p-cam"></div>
+        <p class="fine">${T('This is the picture the policy gets as its head view. Compare it with the training pictures before trusting the policy: the field of view must match.', '这就是策略收到的头部画面。信任策略之前先和训练时的画面对比一下：视野要一致。')}</p>
       </div>
     </div>
   </div>`;
-  camera.mount('p-cam', ['head', 'wrist']);
-  tools.mount('p-tools', ['record']);
+  camera.mount('p-cam', ['head']);
 }
 
-const yes = (value, yesText, noText) => `<b class="${value ? 'ok' : 'off'}">${value ? yesText : noText}</b>`;
+const row = (name, sub, tone, text) => `<div class="ready-row"><div>${name}${sub ? `<span>${sub}</span>` : ''}</div><b class="${tone}">${text}</b></div>`;
 
 export function update() {
-  const snap = store.snap, p = snap.policy, arm = snap.arm || {};
-  if (!p) return;
-  const chunks = p.chunk_age_s == null ? `<b class="off">${T('none received', '没有收到')}</b>`
-    : p.chunk_age_s > 2 ? `<b class="warn">${T(`last one ${p.chunk_age_s.toFixed(0)} s ago`, `上一段在 ${p.chunk_age_s.toFixed(0)} 秒前`)}</b>`
-    : `<b class="ok">${T(`${p.chunk_rate_hz} per second`, `每秒 ${p.chunk_rate_hz} 段`)}</b>`;
-  draw('p-link', `<div class="ready-row"><div>${T('Arm bridge', '机械臂桥')}<span>so101_bridge</span></div>${yes(p.bridge, T('running', '运行中'), T('not running', '没有运行'))}</div>
-    <div class="ready-row"><div>${T('Head camera to the server', '发给推理服务的头部相机')}</div>${yes(p.head, T('publishing', '在发布'), T('silent', '没有画面'))}</div>
-    <div class="ready-row"><div>${T('Wrist camera to the server', '发给推理服务的腕部相机')}</div>${yes(p.wrist, T('publishing', '在发布'), T('silent', '没有画面'))}</div>
-    <div class="ready-row"><div>${T('Inference server', '推理服务')}<span>${T('seen on the network', '在网络上能看到')}</span></div>${yes(p.server, T('connected', '已连接'), T('not seen', '没看到'))}</div>
-    <div class="ready-row"><div>${T('Action chunks', '动作片段')}<span>/so101/policy_trajectory</span></div>${chunks}</div>`);
-  draw('p-arm', `<div class="ready-row"><div>${T('Joint angles', '关节角')}</div><b>${arm.joints ? p.joints : T('no data', '无数据')}</b></div>
-    <div class="ready-row"><div>${T('Motors', '电机')}</div><b class="${snap.hardware_enabled ? 'error' : ''}">${snap.hardware_enabled ? T('live', '已上电') : T('off (dry run)', '不动（演练）')}</b></div>
-    <div class="ready-row"><div>${T('Emergency stop', '急停')}<span>${T('the bridge latches it: restart the bridge after releasing', '机械臂桥会锁定：解除后要重启机械臂桥')}</span></div><b class="${snap.safety && snap.safety.estop ? 'error' : 'ok'}">${snap.safety && snap.safety.estop ? T('latched', '已锁定') : T('clear', '未触发')}</b></div>`);
-  tools.update();
+  const a = store.snap.arm_station;
+  if (!a) return;
+  const s = a.station, fresh = s && s.fresh;
+  const ping = a.ping == null ? ['off', T('checking', '检测中')] : a.ping ? ['ok', T('answers', '能 ping 通')] : ['error', T('no answer', 'ping 不通')];
+  let link = row(T('Network', '网络'), esc(a.host), ...ping)
+    + row(T('ROS link', 'ROS 链路'), '/arm_station/status',
+      fresh ? 'ok' : 'error',
+      fresh ? T('arriving', '在收到') : s ? T(`silent for ${s.age_s.toFixed(0)} s`, `已 ${s.age_s.toFixed(0)} 秒没收到`) : T('never seen', '从没收到'));
+  if (fresh) {
+    link += row(T('It hears this Jetson', '它能收到这台'), '/robot/state', s.main_link_ok ? 'ok' : 'error', s.main_link_ok ? T('yes', '能') : T('no', '收不到'))
+      + row(T('Clock difference', '时钟差'), '', s.skew_s != null && Math.abs(s.skew_s) > 0.5 ? 'warn' : 'ok', s.skew_s == null ? '—' : `${s.skew_s >= 0 ? '+' : ''}${s.skew_s.toFixed(2)} s`)
+      + row(T('State', '状态'), esc(s.detail || ''), s.state === 'FAULT' || s.state === 'HOLDING' ? 'error' : s.state === 'IDLE' ? 'ok' : 'warn', esc(s.state))
+      + row(T('Emergency hold', '急停保持'), '', s.estop_latched ? 'error' : 'ok', s.estop_latched ? T('latched', '已锁定') : T('clear', '未触发'));
+  }
+  if (a.mode !== 'remote') link = `<p class="fine first">${T(`Not started with arm:=remote (now: ${esc(a.mode)}).`, `没有用 arm:=remote 启动（现在是 ${esc(a.mode)}）。`)}</p>` + link;
+  draw('p-link', link);
+
+  if (!fresh) {
+    draw('p-arm', `<p class="fine">${T('Nothing known until the arm Jetson reports.', '机械臂 Jetson 上报之前什么都不知道。')}</p>`);
+    draw('p-ops', '');
+  } else {
+    const armText = side => { const x = s.arms[side]; return !x.connected ? ['error', T('not connected', '没接上')] : s.check_age_s == null ? ['warn', T('connected, not checked', '接上了，还没检测')] : x.responding ? ['ok', T('servos answer', '舵机有应答')] : ['error', T('servos silent', '舵机没应答')]; };
+    draw('p-arm', row(T('Left arm', '左臂'), '', ...armText('left')) + row(T('Right arm', '右臂'), '', ...armText('right'))
+      + row(T('Left wrist camera', '左腕相机'), '', s.wrist.left ? 'ok' : 'error', s.wrist.left ? T('connected', '已连接') : T('not connected', '没连接'))
+      + row(T('Right wrist camera', '右腕相机'), '', s.wrist.right ? 'ok' : 'error', s.wrist.right ? T('connected', '已连接') : T('not connected', '没连接'))
+      + row(T('Head pictures', '头部画面'), T(`sent ${a.head_sent_hz} Hz from here`, `这边发 ${a.head_sent_hz} Hz`), s.head_hz >= 5 ? 'ok' : s.head_hz > 0 ? 'warn' : 'error', T(`${s.head_hz} Hz arrive`, `到达 ${s.head_hz} Hz`))
+      + row(T('Arms stowed', '已收臂'), s.check_age_s == null ? '' : T(`checked ${s.check_age_s.toFixed(0)} s ago`, `${s.check_age_s.toFixed(0)} 秒前检测`), s.arms_stowed ? 'ok' : s.arms_stowed == null ? 'off' : 'warn', s.arms_stowed == null ? T('not known', '未知') : s.arms_stowed ? T('yes', '是') : T('no', '否'))
+      + row(T('Stow pose', '收起姿态'), '', s.stow_pose_set ? 'ok' : 'warn', s.stow_pose_set ? T('set', '已设置') : T('not set', '没设置')));
+    draw('p-ops', Object.entries(s.operations).map(([op, kind]) => row(esc(operationName(op)), `<code>${op}</code>`, kind ? 'ok' : 'off', kind ? esc(kind) : T('no policy', '没有策略'))).join('')
+      + (s.last ? row(T('Last operation', '上一个动作'), esc(operationName(s.last.operation)), s.last.success ? 'ok' : 'error', s.last.success ? T('done', '完成') : esc(s.last.error || T('failed', '失败'))) : ''));
+  }
 }

@@ -1,0 +1,163 @@
+# The arm Jetson
+
+The two SO-101 arms and their wrist cameras are on a second Jetson, the
+**arm Jetson**. It runs the arm's learned policy (ACT or SmolVLA, with
+LeRobot) and nothing else. This Jetson, the **main Jetson**, keeps the
+base, navigation, voice, the Task Manager and the console, and sends the
+arm Jetson what it needs over one Ethernet cable:
+
+```text
+Main Jetson                                         Arm Jetson (branch arm-station)
+OAK-D (navigation) ── arm_head_camera ── head picture ──► arm_station ── ZMQ ──┐
+Task Manager ──────── /manipulation/execute (ArmTask) ──►   │                  ▼
+   operation + instruction ("Pick and place the vial…")      └─ lerobot rollout ── left arm,  left wrist camera
+safety_stop ───────── /safety/stop_active, /estop_latched ──►     (ACT/SmolVLA)  └ right arm, right wrist camera
+robot_state ───────── /robot/state (heartbeat, base stopped) ─►
+robot_state, console ◄── /arm_station/status (2 Hz): devices, policies, arms stowed
+```
+
+Why so: a Jetson has four USB ports, and the two arms and the two wrist
+cameras take all four. The head camera is the navigation OAK-D, which stays
+here, so its picture goes over the cable.
+
+The arm Jetson's software is on its own branch, **`arm-station`**: the
+`arm_station` ROS package, the LeRobot rollout scripts and a copy of
+`xlerobot_interfaces`. Its README covers installing it. The two copies of
+`xlerobot_interfaces` must stay the same: after changing a message here,
+copy the folder there and rebuild both.
+
+## 1. Connect the two Jetsons
+
+1. Ethernet cable between them. Static addresses on that port, no gateway:
+   main `192.168.50.1/24`, arm `192.168.50.2/24`. For example with
+   NetworkManager (the port's name from `nmcli device`):
+
+   ```bash
+   sudo nmcli connection add type ethernet ifname eth0 con-name arm-link \
+       ipv4.method manual ipv4.addresses 192.168.50.1/24 ipv6.method disabled
+   ```
+
+   (`192.168.50.2/24` on the arm Jetson.) `ping 192.168.50.2` must work
+   both ways.
+2. The same `ROS_DOMAIN_ID` (10) and RMW (`rmw_fastrtps_cpp`, the default)
+   on both: `source set_ros_domain_10.bash` in every terminal, or put it in
+   `~/.bashrc`. `start.sh` already does it here.
+3. The clocks. The arm Jetson tells how old a head picture is from its
+   stamp, so the two clocks must agree to a few milliseconds. Let the arm
+   Jetson follow this one with chrony: `sudo apt install chrony` on both;
+   here add `allow 192.168.50.0/24` and `local stratum 10` to
+   `/etc/chrony/chrony.conf`; there add `server 192.168.50.1 iburst prefer`.
+   Restart chrony on both. The console shows the difference.
+4. Test ROS over the cable, without the arms (`scripts/ros2_link_test.py` is
+   on both branches):
+
+   ```bash
+   python3 scripts/ros2_link_test.py publish --label main    # here
+   python3 scripts/ros2_link_test.py listen                  # there
+   ```
+
+   If ping works but nothing arrives: the domain ID, a firewall (`ufw`), or
+   DDS using Wi-Fi instead of the cable.
+
+## 2. Start
+
+Here, the whole robot with the arm Jetson:
+
+```bash
+./start.sh arm:=remote                         # or robot.launch.py arm:=remote
+./start.sh arm:=remote arm_host:=192.168.50.2  # another address
+```
+
+`arm:=remote` adds two nodes to the Task Manager launch and turns on
+`require_robot_state`:
+
+| Node | What it does |
+|---|---|
+| `arm_head_camera` | `/oak/rgb/image_raw` → `/arm/head/image/compressed`: the middle cut to 4:3, 640×480 JPEG, at most 30 Hz, best effort |
+| `robot_state` | `/robot/state` at 10 Hz: `base_stopped` (wheel odometry), `safety_ok` (`/safety/stop_active`), the tray (task flow and the arm Jetson's results), `arms_stowed` from `/arm_station/status` |
+
+On the arm Jetson: `ros2 launch arm_station arm_station.launch.py` (see its
+README). The order does not matter; each side waits for the other.
+
+**Field of view.** The policy was trained on the OAK-D's own 640×480
+output (`commands/_oak_stream.sh` on the data collection branch). The
+navigation driver's picture may be another size; `arm_head_camera` cuts its
+middle to 4:3 and scales it. Compare the console's **Arm** picture with a
+training picture before trusting the policy; if they differ, set the
+OAK-D driver's RGB size (config/oakd_slam.yaml) or `crop:=false`.
+
+## 3. Between the two
+
+| Topic / action | Type | From → to | QoS | Content |
+|---|---|---|---|---|
+| `/manipulation/execute` | `ArmTask.action` | Task Manager → arm | action | operation, object, place, `instruction`, `timeout_s`; result `success`, `arms_stowed`, `error` |
+| `/arm/head/image/compressed` | `sensor_msgs/CompressedImage` | main → arm | best effort, depth 1 | head camera, JPEG, the camera's stamp |
+| `/robot/state` | `RobotState.msg` | main → arm (and Task Manager) | reliable | the arm Jetson's heartbeat: it stops the arms when this is silent for 1 s, and starts only with `base_stopped` and `safety_ok` |
+| `/safety/stop_active` | `std_msgs/Bool` | main → arm | reliable, latched | soft stop (and hard): end the policy, arms back to where they started |
+| `/safety/estop_latched` | `std_msgs/Bool` | main → arm | reliable, latched | hard stop: kill the policy at once, arms hold where they are |
+| `/arm_station/status` | `ArmStationStatus.msg` | arm → main | reliable, 2 Hz | below |
+
+`ArmStationStatus.msg` (in `xlerobot_interfaces`): the station's `state`
+(`IDLE`, `CHECKING`, `RUNNING`, `STOWING`, `HOLDING`, `FAULT`) and `detail`;
+for each arm whether its servo board is there and whether the servos
+answered the last check; each wrist camera; the head pictures as received
+(rate, age); the operations it has a policy for, with the policy type; the
+stow pose; `arms_stowed` from the last check; the latched hard stop;
+whether it hears `/robot/state`; and the last finished operation, with a
+counter so that `robot_state` knows when one ended.
+
+The sentence for the policy is set here, in `config/arm_instructions.yaml`,
+one per operation. SmolVLA only works with the wording of its training data,
+so copy the task text of the dataset there. ACT ignores it.
+
+## 4. What the console checks
+
+The **Arm** workspace and the System page go from the cable to the policy,
+so the first red row is where it breaks:
+
+| Row | Red when | Look at |
+|---|---|---|
+| Arm Jetson network | `ping arm_host` fails | cable, power, the static addresses |
+| Arm Jetson ROS link | ping works, `/arm_station/status` does not arrive | `ROS_DOMAIN_ID`, firewall, `arm_station` running |
+| Arm Jetson hears this one | it reports no `/robot/state` | `arm:=remote` here, DDS in that direction |
+| Arm Jetson clock | more than 0.5 s apart (yellow) | chrony |
+| Left / right arm | servo board missing, or servos do not answer | its USB cable, the arm's power |
+| Left / right wrist camera | not connected | its USB cable |
+| Head camera to the arm Jetson | not sent here (no OAK-D driver), or < 5 Hz arrives (yellow) | the OAK-D, the link |
+| Arm policies | no operation has a policy | `config/arm_station.yaml` there |
+| Arm stow pose | not taught (yellow) | `ros2 run arm_station teach_stow` there |
+
+The Tasks page counts an operation without a policy as a gap of the task,
+as it did untaught motions. The Manual page tries one operation at a time.
+
+## 5. What the arm Jetson does with an operation
+
+1. **Checking.** Refused at once, with the error in the result, if: it is
+   busy (`ARM_BUSY`), the hard stop is latched (`ESTOP_LATCHED`), a stop is
+   active (`SAFETY_STOP`), `/robot/state` is silent (`MAIN_JETSON_SILENT`)
+   or the base is moving (`BASE_NOT_STOPPED`), no policy is set for the
+   operation (`NO_POLICY`), an arm or wrist camera is missing
+   (`ARM_NOT_CONNECTED`, `WRIST_CAMERA_MISSING`), no head picture came in the
+   last second (`NO_HEAD_IMAGES`), there is no stow pose (`NO_STOW_POSE`).
+   Then it reads both arms' joints without touching the torque: servos that
+   do not answer give `ARM_NOT_RESPONDING`, arms out of the stow pose
+   `NOT_STOWED_AT_START`.
+2. **Acting.** It runs the operation's policy with LeRobot for its
+   `duration_s` (at most `timeout_s` minus the time to come back), with the
+   head picture, both wrist cameras and both arms, and the instruction as the
+   task.
+3. **Stowing.** LeRobot brings the arms back to where they started, which
+   is the stow pose, then lets go of them (torque off). It reads the joints
+   again: `arms_stowed` in the result.
+
+While acting it stops the policy (the arms go back to where they started)
+on a cancel (`CANCELED`), a stop (`SAFETY_STOP`), `/robot/state` silent for
+1 s (`MAIN_JETSON_LOST`), head pictures silent for 1 s
+(`HEAD_IMAGES_LOST`) or `timeout_s` (`TIMEOUT`). On the hard stop it kills
+the policy without any motion back and the servos keep holding where they
+are (`ESTOP_HOLD`, state `HOLDING`) until the stop is released here.
+A policy that crashes gives `POLICY_FAILED`.
+
+A policy that ran to its end counts as a success; nothing checks whether
+the object is on the tray. The Task Manager then checks the tray state, as
+before.

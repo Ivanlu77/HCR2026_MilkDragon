@@ -34,7 +34,8 @@ is: drive up to the user, turn 180°, wait for the user to say they are done.
 - **Debug console** only sets parameters and sends control operations. It
   never wakes the robot and never submits a task.
 - **Navigation** (`move_to_server`) turns in place and drives to waypoints.
-  **Manipulation** runs the arm; only a simulated server (`sim_robot`) exists.
+  **Manipulation** runs the two arms on the arm Jetson (`arm_station`,
+  [ARM_JETSON.md](ARM_JETSON.md)), or simulated (`sim_robot`).
 
 ## 2. One run, start to finish
 
@@ -153,8 +154,10 @@ applicable".
 | `/task/submit` | `SubmitTask.srv` | voice → Task Manager | start a task |
 | `/task/control` | `TaskControl.srv` | console, voice → Task Manager | arm, cancel, confirm, continue, reset |
 | `/navigation/move_to` | `MoveTo.action` | Task Manager → navigation | waypoint, pose, turn in place |
-| `/manipulation/execute` | `ArmTask.action` | Task Manager → arm | one arm operation |
-| `/robot/state` | `RobotState.msg` | state aggregator → Task Manager | tray and safety observations |
+| `/manipulation/execute` | `ArmTask.action` | Task Manager → arm Jetson | one arm operation |
+| `/robot/state` | `RobotState.msg` | `robot_state` → Task Manager, arm Jetson | tray and safety observations |
+| `/arm_station/status` | `ArmStationStatus.msg` | arm Jetson → `robot_state`, console | its devices, policies, arms stowed |
+| `/arm/head/image/compressed` | `sensor_msgs/CompressedImage` | `arm_head_camera` → arm Jetson | the head camera for the policy |
 | `/task/status` | `TaskStatus.msg` | Task Manager → everyone | state, on every change |
 
 ### 6.1 Wake.srv
@@ -284,6 +287,7 @@ string operation       # PICK_TO_TRAY / TURN_OFF_LIGHT / DROP_TRASH
 string target_id       # the waypoint the robot is at
 string object_name
 string description
+string instruction    # the sentence for the policy (config/arm_instructions.yaml)
 float32 timeout_s
 ---
 bool success
@@ -296,9 +300,13 @@ string stage           # CHECKING / ACTING / VERIFYING / STOWING
 A result with `success` but `arms_stowed` false counts as failed
 (`ARMS_NOT_STOWED`): the base may not move with the arm out. Navigation is only
 accurate to 0.15 m and 0.20 rad, so the arm must find its target itself. The
-real server is not written yet; see [ARM_INFERENCE.md](ARM_INFERENCE.md) for
-the arm. `sim_robot` (`arm:=sim`) answers every operation after four 0.5 s
-stages and publishes a simulated `/robot/state`.
+real server is `arm_station` on the arm Jetson ([ARM_JETSON.md](ARM_JETSON.md)),
+which runs the operation's policy; its errors are listed there.
+`instruction` is filled in by the Task Manager from
+`config/arm_instructions.yaml` (`{object}`, `{place}`); a language-conditioned
+policy (SmolVLA) is given it as its task. `sim_robot` (`arm:=sim`) answers
+every operation after four 0.5 s stages and publishes a simulated
+`/robot/state`.
 
 ### 6.6 RobotState.msg
 
@@ -395,9 +403,9 @@ Always enforced:
 - The base does not move after an arm result without `arms_stowed`.
 - A wake word never turns the robot during a hand-over or while it works.
 
-Only with `require_robot_state` true. It is **false by default**, because
-nothing real publishes `/robot/state` yet, and the Task Manager warns about
-that at start:
+Only with `require_robot_state` true. The launch files turn it on with
+`arm:=remote` (`robot_state` publishes `/robot/state`); otherwise it is false
+and the Task Manager warns about that at start:
 
 - The base starts only with `safety_ok` and `arms_stowed`; the arm only with
   `safety_ok` and `base_stopped`; `DROP_TRASH` only with the tray `LOADED`.
@@ -439,5 +447,8 @@ All can be set while running (`ros2 param set /task_manager <name> <value>`).
 | `mlkdrg_control/move_to_server.py`, `base_turn.py` | `/navigation/move_to` |
 | `mlkdrg_control/object_depth.py`, `object_approach.py` | object detection; `/object_approach/align` |
 | `mlkdrg_control/sim_robot.py` | simulated arm and `/robot/state` |
+| `mlkdrg_control/robot_state.py` | `/robot/state` with the arm Jetson |
+| `mlkdrg_control/arm_head_camera.py` | the head camera for the arm Jetson |
+| `mlkdrg_control/arm_instructions.py`, `config/arm_instructions.yaml` | the sentence of each arm operation |
 | `mlkdrg_control/debug_console.py`, `.html` | the browser console |
 | `launch/task_manager.launch.py` | starts all of the above |

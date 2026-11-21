@@ -42,9 +42,8 @@ export const ERROR_TEXT = {
   UNKNOWN_TURN_HEADING: ['No such heading source', '没有这个朝向来源'],
   VOICE_NODE_UNAVAILABLE: 'The voice node is not running: it hears the wake word and submits the task. Start with --voice (voice:=true)',
   INVALID_TASK: 'Choose one of the four tasks first', NOT_STARTED: 'No run was started',
-  UNKNOWN_OPERATION: ['The arm has no such operation', '机械臂没有这个动作'], UNKNOWN_TEACH_COMMAND: ['Unknown teaching command', '未知的示教指令'],
-  NO_JOINT_STATES: ['The arm reports no joint angles: is the arm bridge running?', '读不到机械臂关节角：机械臂桥在运行吗？'],
-  ARM_SERVER_UNAVAILABLE: ['The arm server is not running (start with arm:=real or arm:=sim)', '机械臂服务没有运行（启动时加 arm:=real 或 arm:=sim）'],
+  UNKNOWN_OPERATION: ['The arm has no such operation', '机械臂没有这个动作'],
+  ARM_SERVER_UNAVAILABLE: ['The arm Jetson does not serve /manipulation/execute (start with arm:=remote and arm_station there, or arm:=sim)', '机械臂 Jetson 没有提供 /manipulation/execute（启动时加 arm:=remote 并在那台上运行 arm_station，或用 arm:=sim）'],
   ARM_BUSY: ['The arm is already doing an operation', '机械臂正在执行别的动作'], ALIGN_SERVER_UNAVAILABLE: ['Object alignment is not running (object_depth.launch.py)', '物体对准没有运行（object_depth.launch.py）'],
   TOOL_RUNNING: ['Another tool is running: stop it first', '有别的工具在运行，请先停掉'], UNKNOWN_TOOL: ['No such tool', '没有这个工具'], NO_RECORD_SCRIPT: ['No recording script is configured', '没有配置录制脚本'],
   NOT_LOCALIZED_YET: ['Localize first, then call the robot: it has not matched the map yet. Turn the camera towards a mapped part of the room (Manual), wait for "Localized" at the top, then press Start.', '先定位再叫：机器人还没和地图匹配上。到“手动”页让相机对着建图时看过的地方慢慢转，等顶部显示“已定位”后再点开始。'],
@@ -54,8 +53,8 @@ export const ERROR_TEXT = {
 // docs/ROBOT_STACK.md: [what happened, what to do].
 const FAILURES = {
   NAV_SERVER_UNAVAILABLE: [['The navigation module did not answer', '导航模块没有应答'], ['Check that move_to_server is running (System).', '到“系统”里确认 move_to_server 在运行。']],
-  ARM_SERVER_UNAVAILABLE: [['The arm module did not answer', '机械臂模块没有应答'], ['Start the robot with an arm (arm:=real or arm:=sim).', '启动时带上机械臂（arm:=real 或 arm:=sim）。']],
-  NO_MOTION_TAUGHT: [['The arm has not been taught this motion', '机械臂还没学过这个动作'], ['Teach it: ros2 run mlkdrg_control arm_teach add <OPERATION>.', '先示教：ros2 run mlkdrg_control arm_teach add <动作名>。']],
+  ARM_SERVER_UNAVAILABLE: [['The arm Jetson did not answer', '机械臂 Jetson 没有应答'], ['Start with arm:=remote and run arm_station on the arm Jetson (or arm:=sim). The Arm workspace shows where the link breaks.', '启动时加 arm:=remote，并在机械臂 Jetson 上运行 arm_station（或用 arm:=sim）。“机械臂”页会显示链路断在哪里。']],
+  NO_POLICY: [['The arm Jetson has no policy for this operation', '机械臂 Jetson 没有这个动作的策略'], ['Set its checkpoint in config/arm_station.yaml on the arm Jetson.', '在机械臂 Jetson 的 config/arm_station.yaml 里设置它的模型。']],
   ARMS_NOT_STOWED: [['The arm finished without folding away', '机械臂做完后没有收起'], ['The base will not move with the arm out. Stow the arm, then reset.', '手臂伸着时底盘不会动。把手臂收好再复位。']],
   NOT_LOCALIZED: [['The robot could not find itself on the map', '机器人没能在地图里找到自己'], ['Turn it towards a part of the room it has seen, or check the map set.', '让它朝向建图时看过的地方，或检查地图集是否选对。']],
   NAV_UNAVAILABLE: [['Navigation (Nav2) is not running', '导航（Nav2）没有运行'], ['Start the robot in task mode.', '用任务模式启动。']],
@@ -221,8 +220,8 @@ export const operationName = op => OPERATION_NAMES[op] ? T(...OPERATION_NAMES[op
 // Every reason a task cannot run through yet, as short phrases.
 export function lacks(r) {
   return r.places.map(p => T(`place "${placeLabel(p)}" not marked`, `路点“${placeLabel(p)}”没标`))
-    .concat(r.gaps.map(g => g.kind === 'stow' ? T('arm stow pose not taught', '机械臂收起姿态没教')
-      : g.kind === 'motion' ? T(`arm motion "${operationName(g.name)}" not taught`, `机械臂动作“${operationName(g.name)}”没教`)
+    .concat(r.gaps.map(g => g.kind === 'stow' ? T('arm stow pose not set on the arm Jetson', '机械臂 Jetson 上没设置收起姿态')
+      : g.kind === 'motion' ? T(`no arm policy for "${operationName(g.name)}"`, `机械臂动作“${operationName(g.name)}”没有策略`)
       : T(`no alignment distance saved at "${placeLabel(g.name)}"`, `“${placeLabel(g.name)}”处没存对准距离`)))
     .concat(r.modules.map(m => T(`${S(m)} not ready`, `${S(m)}未就绪`)));
 }

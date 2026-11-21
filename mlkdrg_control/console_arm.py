@@ -1,0 +1,244 @@
+"""
+The arm Jetson, as the console shows it. No ROS imports.
+
+The arm and its wrist cameras are on their own Jetson
+(docs/ARM_JETSON.md), reached over an Ethernet cable. The console tells
+apart what can go wrong on the way, from the cable to the policy:
+
+1. the cable or the address: ``ping`` to ``arm_host`` fails;
+2. ROS 2 over it (domain ID, firewall, DDS on the wrong interface): ping
+   works but ``/arm_station/status`` does not arrive;
+3. the arm Jetson's own devices (each arm's servo board, each wrist
+   camera), the policy for each operation, the stow pose;
+4. the head camera on the way there, from both ends;
+5. the two clocks, from the status message's stamp.
+"""
+
+import subprocess
+import threading
+import time
+
+from mlkdrg_control.arm_instructions import OPERATIONS
+
+STATION_STALE_S = 2.0       # /arm_station/status comes at 2 Hz
+CLOCK_SKEW_WARN_S = 0.5     # the arm Jetson's clock this far off: say so
+HEAD_MIN_HZ = 5.0           # fewer head pictures than this a second: warn
+
+
+def station_summary(status, age_s, skew_s=None):
+    """
+    Return what the page needs from one ``ArmStationStatus``, or None.
+
+    ``status`` is the message (any object with its fields) or None if
+    none came; ``age_s`` how long ago it came; ``skew_s`` how far the arm
+    Jetson's clock is ahead of this one's (None if unknown).
+    """
+    if status is None:
+        return None
+    ready = list(status.operations_ready)
+    kinds = dict(zip(ready, status.policy_types))
+    return {
+        'fresh': age_s is not None and age_s <= STATION_STALE_S,
+        'age_s': None if age_s is None else round(age_s, 1),
+        'skew_s': None if skew_s is None else round(skew_s, 3),
+        'state': status.state,
+        'detail': status.detail,
+        'operation': status.operation,
+        'arms': {
+            'left': {'connected': bool(status.left_arm_connected),
+                     'responding': bool(status.left_arm_responding)},
+            'right': {'connected': bool(status.right_arm_connected),
+                      'responding': bool(status.right_arm_responding)},
+        },
+        'wrist': {'left': bool(status.left_wrist_camera_connected),
+                  'right': bool(status.right_wrist_camera_connected)},
+        'check_age_s': (None if status.check_age_s < 0
+                        else round(float(status.check_age_s), 1)),
+        'head_hz': round(float(status.head_image_hz), 1),
+        'head_age_s': (None if status.head_image_age_s < 0
+                       else round(float(status.head_image_age_s), 1)),
+        # operation -> its policy type (act / smolvla), '' if none
+        'operations': {
+            op: (kinds.get(op) or 'ready') if op in ready else ''
+            for op in OPERATIONS
+        },
+        'stow_pose_set': bool(status.stow_pose_set),
+        'arms_stowed': (bool(status.arms_stowed)
+                        if status.arms_stowed_valid else None),
+        'estop_latched': bool(status.estop_latched),
+        'main_link_ok': bool(status.main_link_ok),
+        'last': {
+            'operation': status.last_operation,
+            'success': bool(status.last_success),
+            'error': status.last_error,
+        } if status.last_operation else None,
+    }
+
+
+def prerequisites(summary):
+    """
+    Return the arm's part of the console's task check.
+
+    The same shape ``console_prereq.task_gaps`` takes: ``{'stow': bool,
+    'operations': {name: count}, 'error': str}``. An operation counts as
+    taught when the arm Jetson has a policy for it.
+    """
+    if summary is None or not summary['fresh']:
+        return {'stow': False, 'error': 'the arm Jetson is not reporting',
+                'operations': {name: 0 for name in OPERATIONS}}
+    return {
+        'stow': summary['stow_pose_set'],
+        'error': '',
+        'operations': {name: 1 if summary['operations'][name] else 0
+                       for name in OPERATIONS},
+    }
+
+
+def checks(summary, host, ping_ok, head_sent_hz):
+    """
+    Return the console's checks of the arm Jetson, in the order they fail.
+
+    Each is an ``(id, name, status, detail, hint)`` tuple.
+
+    ``ping_ok`` is True / False, or None before the first ping;
+    ``head_sent_hz`` the rate this Jetson publishes the head camera at.
+    """
+    rows = []
+    name = 'Arm Jetson network'
+    if ping_ok is None:
+        rows.append(('arm_net', name, 'off', f'{host}: checking', ''))
+    elif ping_ok:
+        rows.append(('arm_net', name, 'ok', f'{host} answers ping', ''))
+    else:
+        rows.append(('arm_net', name, 'error', f'{host}: no answer to ping',
+                     'Check the Ethernet cable, that the arm Jetson is on, '
+                     'and both static addresses (docs/ARM_JETSON.md)'))
+
+    if summary is None or not summary['fresh']:
+        if summary is None:
+            detail = 'no /arm_station/status'
+        else:
+            detail = f'silent for {summary["age_s"]:.0f} s'
+        hint = ('Ping works, so it is ROS: same ROS_DOMAIN_ID on both, '
+                'firewall, and arm_station running on the arm Jetson'
+                if ping_ok else
+                'Start arm_station on the arm Jetson')
+        rows.append(('arm_station', 'Arm Jetson ROS link', 'error',
+                     detail, hint))
+        return rows
+
+    state = summary['state']
+    status = {'FAULT': 'error', 'HOLDING': 'error'}.get(state, 'ok')
+    detail = state.lower() + (f': {summary["detail"]}'
+                              if summary['detail'] else '')
+    rows.append(('arm_station', 'Arm Jetson ROS link', status, detail,
+                 'Emergency stop latched: release it here'
+                 if summary['estop_latched'] else ''))
+    skew = summary['skew_s']
+    if skew is not None and abs(skew) > CLOCK_SKEW_WARN_S:
+        rows.append(('arm_clock', 'Arm Jetson clock', 'warn',
+                     f'{skew:+.1f} s from this one',
+                     'Sync the two clocks (chrony, docs/ARM_JETSON.md)'))
+    if not summary['main_link_ok']:
+        rows.append(('arm_back', 'Arm Jetson hears this one', 'error',
+                     'no /robot/state there',
+                     'Start with arm:=remote (robot_state), or check DDS '
+                     'in that direction'))
+
+    checked = summary['check_age_s']
+    for side in ('left', 'right'):
+        arm = summary['arms'][side]
+        name = f'{side.capitalize()} arm (on the arm Jetson)'
+        if not arm['connected']:
+            rows.append((f'arm_{side}', name, 'error', 'not connected',
+                         'Check its servo board USB cable and power'))
+        elif checked is None:
+            rows.append((f'arm_{side}', name, 'warn',
+                         'connected, not checked yet', ''))
+        elif not arm['responding']:
+            rows.append((f'arm_{side}', name, 'error',
+                         'connected, servos do not answer',
+                         'Check the arm power supply'))
+        else:
+            rows.append((f'arm_{side}', name, 'ok',
+                         f'servos answer (checked {checked:.0f} s ago)', ''))
+    for side in ('left', 'right'):
+        rows.append((
+            f'wrist_{side}', f'{side.capitalize()} wrist camera',
+            'ok' if summary['wrist'][side] else 'error',
+            'connected' if summary['wrist'][side] else 'not connected',
+            '' if summary['wrist'][side] else 'Check its USB cable'))
+
+    received = summary['head_hz']
+    if head_sent_hz <= 0:
+        rows.append(('arm_head', 'Head camera to the arm Jetson', 'error',
+                     'not sent from here',
+                     'arm_head_camera needs the OAK-D driver running'))
+    elif received < HEAD_MIN_HZ:
+        rows.append(('arm_head', 'Head camera to the arm Jetson', 'warn',
+                     f'sent {head_sent_hz:.0f} Hz, arrives {received:.0f} Hz',
+                     'Pictures are lost on the way: check the link speed'))
+    else:
+        rows.append(('arm_head', 'Head camera to the arm Jetson', 'ok',
+                     f'sent {head_sent_hz:.0f} Hz, arrives {received:.0f} Hz',
+                     ''))
+
+    ready = [op for op, kind in summary['operations'].items() if kind]
+    rows.append((
+        'arm_policy', 'Arm policies', 'ok' if ready else 'error',
+        ', '.join(f'{op} ({summary["operations"][op]})' for op in ready)
+        or 'none configured',
+        '' if ready else "Set the checkpoints in the arm Jetson's "
+        'config/arm_station.yaml'))
+    if not summary['stow_pose_set']:
+        rows.append(('arm_stow', 'Arm stow pose', 'warn', 'not taught',
+                     'On the arm Jetson: ros2 run arm_station teach_stow'))
+    return rows
+
+
+class Pinger:
+    """Ping one host every few seconds in the background."""
+
+    def __init__(self, host, period_s=3.0, run=subprocess.run):
+        self.host = host
+        self.period = period_s
+        self.run = run
+        self.ok = None
+        self.stopped = threading.Event()
+        self.thread = None
+
+    def once(self):
+        """Ping once; return whether it answered."""
+        if not self.host:
+            return False
+        try:
+            done = self.run(['ping', '-c', '1', '-W', '1', self.host],
+                            capture_output=True, timeout=3)
+        except (OSError, subprocess.SubprocessError):
+            return False
+        return done.returncode == 0
+
+    def start(self):
+        """Start pinging in a daemon thread."""
+        def loop():
+            while not self.stopped.is_set():
+                self.ok = self.once()
+                self.stopped.wait(self.period)
+        self.thread = threading.Thread(target=loop, daemon=True)
+        self.thread.start()
+
+    def stop(self):
+        """Stop the thread."""
+        self.stopped.set()
+
+
+def clock_skew(stamp_s, received_s):
+    """Return how far a sender's stamp is ahead of our clock, or None."""
+    if not stamp_s:
+        return None
+    return stamp_s - received_s
+
+
+def now_s():
+    """Return this machine's wall clock in seconds (what ROS stamps use)."""
+    return time.time()

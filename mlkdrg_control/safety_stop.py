@@ -5,13 +5,16 @@ It does not go through the wake word, the LLM or the task flow, so it
 works while any of them is busy or broken.
 
 * ``/stop`` (``std_msgs/Empty``): soft stop. Cancels the current task,
-  holds the base at zero speed for ``hold_s`` seconds and makes the arm
-  server drop its motion. The robot can be used again afterwards.
+  holds the base at zero speed for ``hold_s`` seconds. The arm Jetson
+  sees ``/safety/stop_active`` and ends the arm's policy, then stows the
+  arms. The robot can be used again afterwards.
 * ``/estop`` (``std_msgs/Bool``): ``true`` is a hard stop. The same, but
-  it stays stopped until ``false`` arrives, and the arm bridge is told to
-  latch (``/so101/estop``; the bridge needs a restart after that).
+  it stays stopped until ``false`` arrives, and the arm Jetson holds the
+  arms where they are (no stow) until it is released.
 * ``/safety/stop_active`` (``std_msgs/Bool``, kept for late subscribers):
   true while the base is being held.
+* ``/safety/estop_latched`` (``std_msgs/Bool``, kept for late
+  subscribers): true while the hard stop is latched.
 * ``/cmd_vel_stop`` (``geometry_msgs/Twist``): zero speed at 20 Hz while
   stopped. ``config/twist_mux.yaml`` gives it the highest priority.
 
@@ -46,7 +49,10 @@ class SafetyStop(Node):
             Bool, '/safety/stop_active', latched_qos
         )
         self.velocity_pub = self.create_publisher(Twist, '/cmd_vel_stop', 1)
-        self.arm_estop_pub = self.create_publisher(Bool, '/so101/estop', 1)
+        self.estop_pub = self.create_publisher(
+            Bool, '/safety/estop_latched', latched_qos
+        )
+        self.estop_sent = None
         self.control = self.create_client(TaskControl, '/task/control')
         self.create_subscription(Empty, '/stop', self._on_stop, 5)
         self.create_subscription(Bool, '/estop', self._on_estop, 5)
@@ -73,7 +79,6 @@ class SafetyStop(Node):
     def _on_estop(self, message):
         if message.data:
             self.latched = True
-            self.arm_estop_pub.publish(Bool(data=True))
             self._begin('E-STOP latched; publish false on /estop to release')
         elif self.latched:
             self.latched = False
@@ -88,6 +93,9 @@ class SafetyStop(Node):
         if active != self.active:
             self.active = active
             self.active_pub.publish(Bool(data=active))
+        if self.latched != self.estop_sent:
+            self.estop_sent = self.latched
+            self.estop_pub.publish(Bool(data=self.latched))
 
 
 def main(args=None):

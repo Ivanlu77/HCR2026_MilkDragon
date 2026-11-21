@@ -16,7 +16,7 @@ class LinkTest(Node):
 
     def __init__(self, mode, topic, label, interval, count):
         """Set up the requested end of the link test."""
-        super().__init__('so101_link_test')
+        super().__init__('arm_link_test')
         self.done = False
         self.sequence = 0
         self.count = count
@@ -37,7 +37,7 @@ class LinkTest(Node):
         stamp = datetime.now(timezone.utc).isoformat(timespec='milliseconds')
         message = String()
         message.data = (
-            f'so101-link-test host={self.label} seq={self.sequence} '
+            f'arm-link-test host={self.label} seq={self.sequence} '
             f'sent_utc={stamp}'
         )
         self.publisher.publish(message)
@@ -55,7 +55,7 @@ def main():
     """Run the publisher or listener until complete or interrupted."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('mode', choices=('publish', 'listen'))
-    parser.add_argument('--topic', default='/so101/link_test')
+    parser.add_argument('--topic', default='/arm_station/link_test')
     parser.add_argument('--label', default=socket.gethostname())
     parser.add_argument('--interval', type=float, default=1.0,
                         help='seconds between messages in publish mode')
