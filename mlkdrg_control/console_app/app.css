@@ -347,3 +347,25 @@ kbd { margin-left: 6px; padding: 1px 6px; border: 1px solid currentColor; border
 html[lang^=zh] :is(.chip, .seg button.on, .btn.on, .tag, .ready-row > b, #tabs a[aria-current=page]) { font-weight: 400; }
 html[lang^=zh] :is(.chip.armed, #chip-state) { font-weight: 600; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+
+/* CPU and memory in the top bar */
+.chip.load { gap: 12px; font-variant-numeric: tabular-nums; }
+.gauge { display: inline-flex; align-items: center; gap: 6px; }
+.gauge .meter { width: 6px; height: 16px; border-radius: 3px; background: var(--chip); overflow: hidden; display: flex; align-items: flex-end; }
+.gauge .meter i { display: block; width: 100%; height: 0; background: var(--ok); transition: height .4s ease; }
+.gauge.warn .meter i { background: var(--warn); }
+.gauge.error .meter i { background: var(--error); }
+.gauge.error { color: var(--error-text); }
+.gauge.off { color: var(--muted); }
+
+/* Gaze on the Run page: the live picture beside where the eyes point */
+.gaze-live { display: grid; gap: 12px; }
+.gaze-live .cam.stale img { opacity: .45; }
+.gaze-dir { display: flex; align-items: center; justify-content: center; gap: 14px; }
+.gaze-dir svg { flex: none; width: 64px; height: 64px; }
+.gaze-dir .pad { fill: var(--well); stroke: var(--outline); }
+.gaze-dir .axis { stroke: var(--outline); stroke-dasharray: 3 3; }
+.gaze-dir .ray { stroke: var(--accent, #3a7bd5); stroke-width: 3; stroke-linecap: round; }
+.gaze-dir .tip { fill: var(--accent, #3a7bd5); }
+.gaze-dir .big { font-size: 20px; font-weight: 600; line-height: 1.25; }
+.gaze-live[hidden] { display: none; }

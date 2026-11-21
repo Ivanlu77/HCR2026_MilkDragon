@@ -46,6 +46,20 @@ TOOLS = {
                  'connected, motors enabled, floor around the robot clear.',
         'params': {},
     },
+    # Not an installed program: voice/turn_demo.py --robot, run with the
+    # console's Python (ROS sourced).
+    'wake_turn': {
+        'name': 'Wake word: turn to the voice',
+        'executable': '@wake_turn',
+        'what': 'Over and over: say "MilkDragon" or "Hey Nailong" and the '
+                'base turns to where the voice came from. Each line shows '
+                'the word, the direction and how sure the microphones were. '
+                'Starts no task.',
+        'needs': 'Robot stack running with voice on (start.sh), motors '
+                 'enabled, floor around the robot clear. Do not press Start '
+                 'while it runs.',
+        'params': {},
+    },
     # Not a ROS program: the DataCollection branch's commands/record.sh,
     # offered only where the console's ``record_script`` parameter names it.
     'record': {

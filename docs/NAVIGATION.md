@@ -209,7 +209,7 @@ ros2 launch mlkdrg_control mapping.launch.py map:=2      # omit map:= for the ac
 5. Stop with Ctrl+C in the launch terminal and wait for
    `Saving database/long-term memory...done!`. Do not kill it.
 
-Options: `teleop:=false`, `console:=false`, `mapping_rviz:=false`,
+Options: `teleop:=false`, `console:=true`, `mapping_rviz:=false`,
 `rtabmap_viz:=false`, `mapping_costmap:=false`.
 
 **Export** a copy (2D grid `.pgm/.yaml/.png`, database, coloured cloud,

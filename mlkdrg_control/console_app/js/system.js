@@ -90,7 +90,7 @@ export function build() {
     </div>
   </div>`;
   $('s-search').value = filter.text;
-  tools.mount('s-tools', ['direction', 'mouse_distance', 'mouse_rotation']);
+  tools.mount('s-tools', ['wake_turn', 'direction', 'mouse_distance', 'mouse_rotation']);
   envDrawn = ''; odomDrawn = '';
   $('s-odom-apply').addEventListener('click', async () => {
     const field = $('s-odom').querySelector('select'); if (!field) return;

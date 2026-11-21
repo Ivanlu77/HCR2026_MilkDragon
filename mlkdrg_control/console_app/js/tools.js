@@ -3,6 +3,8 @@
 import {$, T, active, esc, explain, post, store} from './core.js';
 
 const WORDS = {
+  wake_turn: ['Wake word: turn to the voice', '唤醒词：转向说话的人', 'Over and over: say "MilkDragon" or "Hey Nailong" and the base turns to where the voice came from. Each line shows the word, the direction and how sure the microphones were. Starts no task.', '循环测试：说 “MilkDragon” 或 “Hey Nailong”，底盘就转向声音来的方向。每一行显示听到的词、方向和麦克风有多确定。不会启动任务。',
+    'Robot stack running with voice on (start.sh), motors enabled, floor around the robot clear. Do not press Start while it runs.', '整机在运行且语音开着（start.sh）、电机上电、周围地面清空。测试期间不要按“开始”。'],
   direction: ['Microphone directions', '麦克风方向', 'Lines the microphone directions up with the base turns. Stand 1 m in front of the robot and clap when told to.', '让“声音来自哪”和底盘转角对上。站在机器人正前方约 1 米，听到提示就拍手。',
     'Task Manager running, voice off, motors enabled, floor around the robot clear: the base turns by itself.', '任务管理在运行、语音关闭、电机上电、周围地面清空：底盘会自己转。'],
   mouse_distance: ['Floor mouse: straight line', '地面鼠标：走直线', 'Drives straight until the mouse has counted a fixed distance. Measure the real distance with a tape.', '直线行驶到鼠标数够固定计数为止。用卷尺量出实际走了多远。',

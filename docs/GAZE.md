@@ -8,11 +8,33 @@ joins that answer with the spoken command.
 
 ## How a command with gaze goes
 
-The robot has one OAK-D, and navigation owns it. Gaze needs it to itself: it
-crops the eyes out of the full 4056x3040 sensor image on the camera, which the
-driver's topics cannot give. While the robot listens it stands still facing the
-user and needs neither the map nor obstacle detection, so the camera is lent
-to gaze for that time:
+Gaze needs an OAK-D to itself: it crops the eyes out of the full 4056x3040
+sensor image on the camera, which the driver's topics cannot give. The robot
+has two OAK-Ds, told apart by serial number in `mlkdrg_control/oak_devices.py`:
+
+| Camera | Plugged in | Used by |
+|---|---|---|
+| `NAV_OAK` | behind the USB hub | the DepthAI ROS driver (`config/oakd_slam.yaml`, `driver.i_device_id`), `oakd_pointcloud`, the arm's head camera (`so101_bridge`) |
+| `GAZE_OAK` | directly | `gaze.py --device`, started by `gaze_node` |
+
+Each program opens its camera by serial: "the first free one" would be the
+other camera whenever its own is busy. `gaze_node` runs in one of three modes
+(`mode` in `/gaze/state`, shown on the console):
+
+- **on_demand** (the default: `start.sh` without `--gaze`, `keep_open:=false`): gaze opens its camera only
+  for the gaze wake word "Hey Nailong" (`/gaze/open` from the voice node,
+  while the base turns to the user: opening takes 3-7 s) and closes it as soon
+  as the look is decided (`/gaze/release`) or the robot stops listening. "Milk
+  Dragon" opens nothing (`open_on_request`; false = every wake word opens it). Between commands `gaze.py` waits with the camera closed and
+  uses no CPU. Also the fallback of `always` when a camera links at USB 2.
+- **always** (`keep_open:=true`; `start.sh --gaze`, `gaze_always:=true`): both cameras on USB 3, so both run at once;
+  the gaze session stays open and `/gaze/decide` takes the frames since the
+  robot began to listen. `/gaze/release` answers at once: nothing was taken.
+  Costs about one CPU core all the time on the Jetson.
+- **lent**: one camera for both (`device:=''` or the same as `nav_device`).
+  Navigation owns it; while the robot listens it stands still facing the user
+  and needs neither the map nor obstacle detection, so the camera is lent to
+  gaze for that time:
 
 ```text
 wake word ─► turn to the user ─► LISTENING ──────────────────────────► task drives
@@ -33,6 +55,43 @@ wake word ─► turn to the user ─► LISTENING ─────────�
 If listening ends without a task (nothing heard, "stop"), `gaze_node` gives
 the camera back by itself. A command that is not understood keeps the session
 running for the second try.
+
+### Two wake words: words or a look
+
+The wake word says what the robot waits for, so each listening needs only
+one of speech recognition or gaze, and the CPU goes to that one:
+
+| Wake word | Waits for | Gaze camera | Speech-to-text |
+|---|---|---|---|
+| "Milk Dragon" | a spoken command | stays closed | yes |
+| "Hey Nailong" | a look at a table | opens | no (`look_only`) |
+
+After "Hey Nailong" the left table held for 2 s without a break is
+`TURN_OFF_LIGHT`, the right table `THROW_TRASH`. Without gaze running
+(`use_gaze` false) "Hey Nailong" falls back to words. Settings: `voice_node`
+`gaze_wake_words` (`['hey_nailong']`, the openWakeWord model names),
+`look_only` (true; false also listens to words and joins them with the look).
+
+```text
+wake word ─► turn to the user ──► LISTENING (beep) ───────────────► task drives
+              gaze_node opens       gaze_node: left/right held 2 s
+              the camera            ─► /gaze/dwell {"table": "left"}
+                                    voice_node: stops listening,
+                                      /gaze/release (camera closes),
+                                      /task/submit TURN_OFF_LIGHT
+```
+
+- Only frames after the turn (from LISTENING on) count. Looking at another
+  table restarts the 2 s; a blink or a lost face shorter than 0.5 s does not.
+- Nothing is transcribed while waiting for a look; the wake word and "stop"
+  are still heard.
+- No look within `gaze_hold_s` (15 s) after the beep ends the listening and
+  closes the camera.
+- Settings: `gaze_node` `dwell_tables` (`[left, right]`), `dwell_s` (2.0);
+  `voice_node` `gaze_tasks` (`['left:TURN_OFF_LIGHT', 'right:THROW_TRASH']`),
+  `gaze_hold_s`.
+- Console, Run page: *Heard* "no words; looked at the left table", *Looked
+  at* "left (held 2.0 s)", *Understood as* the task "[by gaze ...]".
 
 ### Words and gaze together (`mlkdrg_control/gaze_fusion.py`)
 
@@ -113,8 +172,12 @@ robot and at the middle table look the same.
 - **Run page, This run**: *Looked at* (the `/gaze/decide` answer) and *Goes
   to* (which table, and whether the words, the gaze or the default chose it:
   the voice node's `Table: <location> | words/gaze/default` line).
-- **Run page, Gaze card** (only while gaze runs): whether the camera is lent
-  to gaze, the table looked at right now, and a link to the gaze page.
+- **Run page, camera card**: the camera in use. While the robot listens and
+  gaze watches: the gaze picture (or the room from above), where the eyes
+  point, the table, and the task the command was understood as. Otherwise the
+  navigation camera, switched to the detections while lining up and picking.
+- **Run page, Gaze card** (only while gaze runs): state, mode and USB link,
+  the table looked at right now, and a link to the gaze page.
 - **System page**: a *Gaze* row in Software; an error with the fix when
   `gaze.py` exits (usually MediaPipe or the models not installed).
 
@@ -123,11 +186,12 @@ robot and at the middle table look the same.
 | Name | Type | Purpose |
 |---|---|---|
 | `/gaze/decide` | `xlerobot_interfaces/GazeDecision` | table looked at most in a time window |
-| `/gaze/release` | `std_srvs/Trigger` | close the session, restart the driver, answer once its images arrive |
+| `/gaze/release` | `std_srvs/Trigger` | lent: close the session, restart the driver, answer once its images arrive; own camera: answer at once |
+| `/gaze/dwell` | `std_msgs/String` (JSON) | a table of `dwell_tables` looked at for `dwell_s` while listening (once per listening) |
 | `/gaze/state` | `std_msgs/String` (JSON) | session, current table, person and robot facing (10 Hz) |
 | `/oak/stop_camera`, `/oak/start_camera` | `std_srvs/Trigger` | the DepthAI ROS driver's own services, called by `gaze_node` |
 
-`gaze_node` parameters: `gaze_python`, `port` (8091), `faces` (2), `fps` (30),
+`gaze_node` parameters: `device` / `nav_device` (the serials in `oak_devices.py`), `keep_open` (false), `dwell_tables`, `dwell_s`, `gaze_python`, `port` (8091), `faces` (2), `fps` (10; gaze.py caps it at 15),
 `field_file`, `camera_stop_service`, `camera_start_service`,
 `camera_ready_topic`, `camera_ready_timeout_s` (20), `session_states`
 (`['LISTENING']`), `heading_frames` (`['map', 'odom']`), `home_yaw_deg` (NaN:
@@ -157,5 +221,5 @@ relying on it:
       start of the command is missed.
 - [ ] Turn the robot to a user at 30 deg and check the gaze page's field
       view: the robot and person must be drawn where they are.
-- [ ] CPU on the Jetson: MediaPipe at 30 fps alongside speech-to-text
-      (`gaze_node` `fps:=15` if needed).
+- [ ] CPU on the Jetson: MediaPipe at 10 fps alongside speech-to-text
+      (`gaze_node` `fps` up to 15 if tracking lags; gaze.py clamps anything higher to 15).

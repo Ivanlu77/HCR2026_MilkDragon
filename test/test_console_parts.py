@@ -161,3 +161,80 @@ def test_training_photos_are_saved_full_size_per_object(tmp_path):
             console_camera.photo_object(bad)
     assert console_camera.save_photo(tmp_path, 'box', 32, 8, '32FC1', 128,
                                      bytes(1024)) is None
+
+
+def test_load_reads_cpu_share_and_memory(tmp_path):
+    from mlkdrg_control import console_load
+    (tmp_path / 'meminfo').write_text(
+        'MemTotal:  8000 kB\nMemFree: 1000 kB\nMemAvailable:  2000 kB\n')
+    (tmp_path / 'stat').write_text(
+        'cpu  100 0 100 800 0 0 0 0 0 0\ncpu0 1\ncpu1 1\n')
+    load = console_load.Load(tmp_path)
+    first = load.read()
+    assert first['cpu_percent'] is None and first['cores'] == 2
+    assert first['mem_used'] == 6000 * 1024 and first['mem_percent'] == 75.0
+    # 100 more busy jiffies out of 400: a quarter.
+    (tmp_path / 'stat').write_text(
+        'cpu  200 0 100 1100 0 0 0 0 0 0\ncpu0 1\ncpu1 1\n')
+    assert load.read()['cpu_percent'] == 25.0
+    assert console_load.Load(tmp_path / 'none').read()['cpu_percent'] is None
+
+
+def test_oak_devices_reads_link_speed_by_serial(tmp_path):
+    from mlkdrg_control import oak_devices
+    for name, product, speed, serial in (
+            ('2-1.2', 'f63b', '5000', oak_devices.GAZE_OAK),
+            ('1-2.1.4.1', '2485', '480', '03e72485'),
+            ('1-3', '0bda', '480', oak_devices.NAV_OAK)):   # not an OAK
+        folder = tmp_path / name
+        folder.mkdir()
+        (folder / 'idVendor').write_text('03e7\n' if product != '0bda'
+                                         else '0bda\n')
+        (folder / 'idProduct').write_text(product)
+        (folder / 'speed').write_text(speed + '\n')
+        (folder / 'serial').write_text(serial + '\n')
+    assert oak_devices.usb_speed(oak_devices.GAZE_OAK, tmp_path) == 5000
+    # The navigation camera is not open: only its boot loader shows.
+    assert oak_devices.usb_speed(oak_devices.NAV_OAK, tmp_path) is None
+    assert oak_devices.NAV_OAK != oak_devices.GAZE_OAK
+
+
+def test_the_navigation_driver_opens_the_navigation_oak():
+    from pathlib import Path
+
+    from mlkdrg_control import oak_devices
+    import yaml
+    config = yaml.safe_load((Path(__file__).parents[1] / 'config'
+                             / 'oakd_slam.yaml').read_text())
+    driver = config['/oak']['ros__parameters']['driver']
+    assert str(driver['i_device_id']) == oak_devices.NAV_OAK
+
+
+def test_wake_turn_tool_runs_the_turn_demo_from_the_checkout():
+    from mlkdrg_control import console_tools
+    from mlkdrg_control.debug_console import WAKE_TURN_SCRIPT
+    assert console_tools.TOOLS['wake_turn']['executable'] == '@wake_turn'
+    assert WAKE_TURN_SCRIPT.name == 'turn_demo.py'
+    assert WAKE_TURN_SCRIPT.is_file()
+
+
+def test_wake_turn_lines_say_how_sure_the_robot_was(capsys):
+    import sys
+    from mlkdrg_control.debug_console import WAKE_TURN_SCRIPT
+    sys.path.insert(0, str(WAKE_TURN_SCRIPT.parent))
+    import turn_demo
+    records = [
+        {'turn_to_deg': 45.2, 'wake_event': {
+            'wake_word': 'MilkDragon', 'doa_confidence': 0.97,
+            'score': 0.41}},
+        {'turn_to_deg': None, 'wake_event': {
+            'wake_word': 'hey_nailong', 'doa_confidence': 0.33}},
+    ]
+    turn_demo.follow_wakes = lambda: iter(records)
+    turn_demo.wake_loop(lambda degrees: (degrees, ''), 10.0)
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[0].startswith('WAKE MilkDragon +45 deg')
+    assert 'word score 0.41' in lines[0]
+    assert lines[1] == 'TURNED +45 of +45'
+    assert lines[2].startswith('NODIR hey_nailong')
+    assert 'confidence 0.33' in lines[2]

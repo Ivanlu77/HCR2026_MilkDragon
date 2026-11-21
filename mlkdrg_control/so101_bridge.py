@@ -27,6 +27,7 @@ import cv2
 
 import depthai as dai
 
+from mlkdrg_control import oak_devices
 import numpy as np
 
 import rclpy
@@ -198,6 +199,10 @@ class SO101Bridge(Node):
             'usb-1a86_USB_Single_Serial_58CD176748-if00')
         self.declare_parameter('robot_id', 'my_follower')
         self.declare_parameter('prefer_oak', True)
+        # The head camera is the navigation OAK-D (oak_devices): never the
+        # gaze one, which would be "the first free one" while navigation
+        # holds its own.
+        self.declare_parameter('oak_device', oak_devices.NAV_OAK)
         self.declare_parameter(
             'wrist_camera', '/dev/v4l/by-path/'
             'pci-0000:04:00.3-usb-0:2.2:1.0-video-index0')
@@ -297,7 +302,7 @@ class SO101Bridge(Node):
             from lerobot.cameras.opencv import OpenCVCamera, OpenCVCameraConfig
 
             head_path, wrist_path = select_camera_sources(
-                bool(param('prefer_oak')) and bool(dai.Device.getAllAvailableDevices()),
+                bool(param('prefer_oak')) and oak_devices.available(dai, str(param('oak_device'))),
                 str(param('wrist_camera')),
                 str(param('head_camera_fallback')),
                 str(param('wrist_camera_fallback')),
@@ -349,7 +354,7 @@ class SO101Bridge(Node):
                 self.wrist_camera.connect()
 
             if head_path is None:
-                self.pipeline = dai.Pipeline()
+                self.pipeline = oak_devices.pipeline(dai, str(param('oak_device')))
                 head = self.pipeline.create(dai.node.Camera).build(
                     dai.CameraBoardSocket.CAM_A)
                 output = head.requestOutput(

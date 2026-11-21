@@ -78,6 +78,43 @@ def decide(samples, start=None, end=None, min_share=MIN_SHARE,
     return result
 
 
+# A table looked at this long without a break picks a task by itself (see
+# :func:`dwell`); frames with no answer (a blink, the face lost) shorter
+# than DWELL_GAP_S do not break it.
+DWELL_S = 2.0
+DWELL_GAP_S = 0.5
+
+
+def dwell(samples, tables, start=None, hold_s=DWELL_S, gap_s=DWELL_GAP_S):
+    """
+    Return the first table of ``tables`` looked at for ``hold_s`` without a break.
+
+    Only samples from ``start`` on count. Looking at another table breaks
+    the run at once; frames with no table break it only after ``gap_s``.
+    Returns ``(table, held_s)``, or ``(None, longest held_s)`` when no
+    table of ``tables`` was held long enough.
+    """
+    run_table, run_start, last_seen, best = None, 0.0, 0.0, 0.0
+    for sample in sorted(samples, key=lambda s: s['time']):
+        when = sample['time']
+        if start is not None and when < start:
+            continue
+        table = sample.get('table')
+        if table is None:
+            if run_table is not None and when - last_seen > gap_s:
+                run_table = None
+            continue
+        if table != run_table or when - last_seen > gap_s:
+            run_table, run_start = table, when
+        last_seen = when
+        if run_table in tables:
+            held = when - run_start
+            best = max(best, held)
+            if held >= hold_s:
+                return run_table, round(held, 2)
+    return None, round(best, 2)
+
+
 def words_location(text):
     """
     Return the table the words name ('left', 'right', 'middle'), or ''.

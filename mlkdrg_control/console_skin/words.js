@@ -100,6 +100,16 @@ window.MLKDRG_TEXT = {
   'taking the camera from navigation': ['Taking the camera from navigation', '正在从导航借相机'],
   'watching: camera lent to gaze': ['Watching: the camera is lent to gaze', '正在看：相机借给了视线'],
   'giving the camera back to navigation': ['Giving the camera back to navigation', '正在把相机还给导航'],
+  'ready: opens its camera while the robot listens': ['Ready: opens its camera while the robot listens', '就绪：机器人聆听时打开视线相机'],
+  'opening the gaze camera': ['Opening the gaze camera', '正在打开视线相机'],
+  'watching: own camera, always on': ['Watching: its own camera, always on', '正在看：独立相机，常开'],
+  'watching: own camera': ['Watching: its own camera', '正在看：独立相机'],
+  'closing the gaze camera': ['Closing the gaze camera', '正在关闭视线相机'],
+  'Check that the gaze OAK-D (plugged in directly, serial in oak_devices.py) is connected; see the gaze_node log': ['Check that the gaze OAK-D (plugged in directly) is connected; see the gaze_node log', '请确认视线用的 OAK-D（直插的那台）已连接，并查看 gaze_node 日志'],
+  'Camera': ['Camera', '相机'], 'own OAK-D, always on': ['Own OAK-D, always on', '独立 OAK-D，常开'],
+  'own OAK-D, while listening': ['Own OAK-D, while listening', '独立 OAK-D，仅聆听时'], "navigation's OAK-D, lent": ["Navigation's OAK-D, lent", '借用导航的 OAK-D'],
+  'Gaze has its own OAK-D (plugged in directly) and sees which table the user looks at while giving a command; a FETCH_TABLE then goes to that table. Needs the voice node and the waypoints table_left / table_right':
+    ['Gaze has its own OAK-D (plugged in directly) and sees which table the user looks at while giving a command; "fetch from table" then goes to that table. Needs the voice node and the left/right table waypoints.', '视线有自己的 OAK-D（直插的那台），看用户说指令时在看哪张桌子；“从桌上拿”就去那张桌。需要语音节点，并在地图上标好左、右两张桌子的路点。'],
   'Voice asks gaze': ['Voice uses gaze', '语音使用视线'], 'Looking at': ['Looking at', '正在看'], 'Gaze page': ['Gaze page', '视线页面'],
   'yes': ['Yes', '是'], 'no': ['No', '否'],
   'While the robot listens, the OAK-D is lent to gaze to see which table the user looks at; a FETCH_TABLE then goes to that table. Needs the voice node and the waypoints table_left / table_right':

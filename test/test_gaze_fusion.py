@@ -1,7 +1,7 @@
 """Tests for joining gaze with the spoken command."""
 
 from mlkdrg_control.gaze_fusion import (
-    decide, fuse, llm_hint, words_location,
+    decide, dwell, fuse, llm_hint, words_location,
 )
 from mlkdrg_control.task_parser import Parsed
 
@@ -112,3 +112,35 @@ def test_table_line_says_where_the_table_came_from():
     assert table_line('bring me that', 'left', found) == 'left | gaze'
     assert table_line('the cup from the table', '', None) \
         == 'middle | default'
+
+
+TASK_TABLES = ('left', 'right')
+
+
+def test_dwell_needs_two_seconds_on_one_table():
+    assert dwell(samples(*['left'] * 21), TASK_TABLES) == ('left', 2.0)
+    assert dwell(samples(*['right'] * 20), TASK_TABLES) == (None, 1.9)
+
+
+def test_dwell_takes_the_first_table_held_long_enough():
+    looks = ['right'] * 10 + ['left'] * 25 + ['right'] * 30
+    assert dwell(samples(*looks), TASK_TABLES)[0] == 'left'
+
+
+def test_dwell_another_table_breaks_the_run():
+    looks = ['left'] * 15 + ['middle'] + ['left'] * 15
+    assert dwell(samples(*looks), TASK_TABLES) == (None, 1.4)
+
+
+def test_dwell_bridges_a_blink_but_not_a_long_gap():
+    blink = ['left'] * 10 + [None] * 3 + ['left'] * 10
+    assert dwell(samples(*blink), TASK_TABLES) == ('left', 2.0)
+    away = ['left'] * 10 + [None] * 8 + ['left'] * 10
+    assert dwell(samples(*away), TASK_TABLES)[0] is None
+
+
+def test_dwell_ignores_other_tables_and_earlier_frames():
+    assert dwell(samples(*['middle'] * 30), TASK_TABLES) == (None, 0.0)
+    frames = samples(*['right'] * 30)
+    assert dwell(frames, TASK_TABLES, start=101.5)[0] is None
+    assert dwell(frames, TASK_TABLES, start=100.5) == ('right', 2.0)

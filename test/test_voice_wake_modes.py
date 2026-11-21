@@ -1,0 +1,154 @@
+"""The wake word chooses what the robot waits for: words or a look."""
+
+import json
+import threading
+import time
+from types import SimpleNamespace
+
+from mlkdrg_control.voice_node import VoiceNode
+from std_msgs.msg import String
+
+PARAMS = {'use_gaze': True, 'gaze_wake_words': ['hey_nailong'],
+          'look_only': True, 'gaze_hold_s': 15.0, 'wake_wiggle': False,
+          'gaze_tasks': ['left:TURN_OFF_LIGHT', 'right:THROW_TRASH']}
+
+
+def _node(**params):
+    """A VoiceNode stand-in: its methods, fake ROS calls, a call record."""
+    values = dict(PARAMS, **params)
+    calls, reports = [], []
+    node = SimpleNamespace(
+        expect='command', state='LISTENING', turning=False,
+        turn_over=threading.Event(), decision_lock=threading.Lock(),
+        listening_since=None, decided_by_gaze=False, interaction=0,
+        wake_client='wake', open_client='open', release_client='release',
+        submit_client='submit', calls=calls, reports=reports)
+    node.get_parameter = lambda name: SimpleNamespace(value=values[name])
+
+    def call(client, request, timeout=3.0):
+        calls.append(client)
+        if client == 'wake':
+            return SimpleNamespace(accepted=True, turning=False,
+                                   state='WAIT_WAKE', error='')
+        return SimpleNamespace(success=True, message='', accepted=True,
+                               task_id='t1', error='')
+    node._call = call
+    node.report = lambda text, warn=False: reports.append(text)
+    node.log = lambda *args, **kwargs: None
+    node.log_command = lambda *args, **kwargs: None
+    node.say = lambda text: None
+    node.control = lambda operation: calls.append(operation)
+    for name in ('_on_wake', '_listen_check', '_end_look', '_open_camera',
+                 '_release_camera', '_end_listening', '_on_dwell',
+                 '_gaze_tasks', '_gaze_command', 'on_event'):
+        setattr(node, name, getattr(VoiceNode, name).__get__(node))
+    return node
+
+
+def _wait_for(condition):
+    deadline = time.monotonic() + 2.0
+    while not condition() and time.monotonic() < deadline:
+        time.sleep(0.01)
+    return condition()
+
+
+def test_milk_dragon_waits_for_words_and_leaves_the_camera_closed():
+    node = _node()
+    node._on_wake({'wake_word': 'MilkDragon'}, None)
+    assert node.expect == 'command'
+    node.listening_since = time.monotonic()
+    assert node._listen_check() is None     # listen and transcribe
+    time.sleep(0.05)
+    assert 'open' not in node.calls
+
+
+def test_nailong_opens_the_camera_and_waits_for_a_look_only():
+    node = _node()
+    node._on_wake({'wake_word': 'hey_nailong'}, None)
+    assert node.expect == 'look'
+    assert _wait_for(lambda: 'open' in node.calls)
+    node.listening_since = time.monotonic()
+    assert node._listen_check() == 'look'   # no speech-to-text
+    # Words are not the command now.
+    assert node.on_event('command', text='bring me water',
+                         user_direction=None) is None
+    assert 'submit' not in node.calls
+
+
+def test_a_look_decides_only_after_nailong():
+    look = json.dumps({'table': 'right', 'held_s': 2.0})
+    words = _node()
+    words._on_wake({'wake_word': 'MilkDragon'}, None)
+    words.listening_since = time.monotonic()
+    words._on_dwell(String(data=look))
+    assert not words.decided_by_gaze
+    gaze = _node()
+    gaze._on_wake({'wake_word': 'hey_nailong'}, None)
+    gaze.listening_since = time.monotonic()
+    gaze._on_dwell(String(data=look))
+    assert gaze.decided_by_gaze
+    assert _wait_for(lambda: 'submit' in gaze.calls)
+    assert gaze._listen_check() == 'stop'
+
+
+def test_no_look_in_time_ends_the_listening_and_closes_the_camera():
+    node = _node(gaze_hold_s=0.0)
+    node._on_wake({'wake_word': 'hey_nailong'}, None)
+    node.listening_since = time.monotonic()
+    assert node._listen_check() == 'stop'
+    assert _wait_for(lambda: 'LISTEN_END' in node.calls)
+    assert 'release' in node.calls
+
+
+def test_nailong_without_gaze_falls_back_to_words():
+    node = _node(use_gaze=False)
+    node._on_wake({'wake_word': 'hey_nailong'}, None)
+    assert node.expect == 'command'
+    assert any('gaze is off' in line for line in node.reports)
+
+
+def _gaze_node(own_camera=True):
+    from mlkdrg_control.gaze_node import GazeNode
+    values = {'session_states': ['TURNING_TO_USER', 'LISTENING'],
+              'open_on_request': True}
+    done = []
+    node = SimpleNamespace(
+        own_camera=own_camera, keep_open=False, wanted=False, opened_at=0.0,
+        task_state='WAIT_WAKE', session='idle', listen_started=0.0,
+        dwell_sent=False, done=done)
+    node.get_parameter = lambda name: SimpleNamespace(value=values[name])
+    node._acquire = lambda: done.append('open')
+    node._release = lambda: done.append('close')
+    for name in ('_on_status', '_on_open', '_on_request',
+                 '_session_states'):
+        setattr(node, name, getattr(GazeNode, name).__get__(node))
+    return node
+
+
+def test_gaze_camera_opens_only_when_asked_and_closes_after_listening():
+    from std_srvs.srv import Trigger
+    node = _gaze_node()
+    status = lambda state: node._on_status(SimpleNamespace(state=state))  # noqa: E731
+    status('TURNING_TO_USER')          # a Milk Dragon wake word
+    status('LISTENING')
+    assert _wait_for(lambda: True) and node.done == []
+    status('WAIT_WAKE')
+    node._on_open(Trigger.Request(), Trigger.Response())   # Hey Nailong
+    assert node.wanted and _wait_for(lambda: node.done == ['open'])
+    status('TURNING_TO_USER')
+    status('LISTENING')
+    status('NAVIGATING')               # the look decided, the task drives
+    assert _wait_for(lambda: node.done == ['open', 'close'])
+    assert not node.wanted
+
+
+def test_port_owner_names_what_holds_the_gaze_port():
+    import socket
+
+    from mlkdrg_control.gaze_node import port_owner
+    with socket.socket() as server:
+        server.bind(('127.0.0.1', 0))
+        server.listen()
+        port = server.getsockname()[1]
+        assert port_owner('127.0.0.1', port).startswith('pid ')
+    assert port_owner('127.0.0.1', port) == ''

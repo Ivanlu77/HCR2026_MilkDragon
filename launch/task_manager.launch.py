@@ -49,11 +49,15 @@ Options:
     whose node the base then starts). The console can change it while
     the robot is idle.
 
-``gaze:=true``
-    Add the gaze node: while the robot listens, the OAK-D is lent to
-    gaze (``gaze/gaze.py``) to see which table the user looks at, and
-    given back to navigation before the task drives. The voice node
-    joins it with the command. ``gaze_python`` is the Python with
+``gaze:=true`` (default: with ``voice:=true``)
+    Add the gaze node: ``gaze/gaze.py`` on its own OAK-D (the one
+    plugged in directly, ``oak_devices.GAZE_OAK``) sees which table the
+    user looks at. Its camera stays closed until the wake word "Hey
+    Nailong" asks for a look; "Milk Dragon" leaves it closed.
+``gaze_always:=true``
+    Keep the gaze camera open all the time (start.sh ``--gaze``): a live
+    picture on the console, at about one CPU core. See docs/GAZE.md.
+    ``gaze_python`` is the Python with
     DepthAI and MediaPipe (default: the workspace venv); the gaze page
     is at http://127.0.0.1:8091.
 ``map:=<name>``
@@ -230,6 +234,7 @@ def generate_launch_description():
         parameters=[{
             'gaze_python': LaunchConfiguration('gaze_python'),
             'waypoint_file': LaunchConfiguration('waypoint_file'),
+            'keep_open': flag('gaze_always'),
         }],
     )
 
@@ -296,7 +301,9 @@ def generate_launch_description():
         DeclareLaunchArgument('speaker', default_value=''),
         DeclareLaunchArgument('llm', default_value='gemini'),
         DeclareLaunchArgument('mic_service', default_value='inprocess'),
-        DeclareLaunchArgument('gaze', default_value='false'),
+        # The gaze node runs with the voice node: "Hey Nailong" needs it.
+        DeclareLaunchArgument('gaze', default_value=LaunchConfiguration('voice')),
+        DeclareLaunchArgument('gaze_always', default_value='false'),
         DeclareLaunchArgument(
             'gaze_python', default_value=LaunchConfiguration('venv_python')
         ),

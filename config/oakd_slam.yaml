@@ -1,5 +1,10 @@
 /oak:
   ros__parameters:
+    driver:
+      # The navigation OAK-D, behind the USB hub (mlkdrg_control/oak_devices.py).
+      # Without it the driver opens the first free one: the gaze camera
+      # whenever this one is busy.
+      i_device_id: 14442C10315F65D300
     pipeline_gen:
       i_nn_type: none
       i_pipeline_type: rgbd

@@ -1,12 +1,26 @@
 """
 Gaze node: which table the user looks at while giving a command.
 
-The robot has one OAK-D, and navigation owns it (the DepthAI ROS driver,
-for RTAB-Map and the obstacle cloud). Gaze needs the camera to itself: it
-crops the eyes from the full 4056x3040 sensor image on the camera, which
-the driver's topics cannot give. Gaze is only needed while the robot
-listens, and then the base stands still facing the user. So the camera
-is lent to gaze for that time:
+Gaze needs an OAK-D to itself: it crops the eyes from the full 4056x3040
+sensor image on the camera, which the driver's topics cannot give. The
+robot has two OAK-Ds (``oak_devices``): ``device`` for gaze, plugged in
+directly, and ``nav_device`` behind the hub for navigation and the arm.
+Three ways to run, shown as ``mode`` in /gaze/state:
+
+* ``on_demand`` (the default): its own camera, opened only when the
+  voice node asks (``/gaze/open``, after the gaze wake word "Hey
+  Nailong") and closed when the look is decided (``/gaze/release``) or
+  the robot leaves ``session_states``. A "Milk Dragon" wake word opens
+  nothing: the CPU stays with speech-to-text and the LLM. With
+  ``open_on_request`` false the camera opens on every wake word, as
+  soon as the state enters ``session_states`` (always so when lent).
+* ``always``: its own camera and ``keep_open``: the session stays open,
+  both cameras run at once. If either camera links at less than USB 3,
+  there is not enough bandwidth for both: gaze falls back to
+  ``on_demand``.
+* ``lent``: one camera for both (``device`` empty or the same as
+  ``nav_device``). Navigation owns it and lends it while the robot
+  listens; the base then stands still facing the user:
 
     /task/status LISTENING   ->  stop the driver (/oak/stop_camera)
                              ->  open the gaze session, robot heading from TF
@@ -17,7 +31,8 @@ is lent to gaze for that time:
     the task drives          ->  navigation has its camera back
 
 If the state leaves LISTENING without a release (no command, a stop), the
-node releases by itself.
+node releases by itself. With its own camera nothing is lent: there is
+no driver to stop, and /gaze/release answers at once.
 
 The gaze program itself is ``gaze/gaze.py`` from the oakd-gaze project. It
 runs as a child process with the Python that has DepthAI and MediaPipe
@@ -29,8 +44,15 @@ Interfaces:
 
 * ``/gaze/decide`` (``xlerobot_interfaces/GazeDecision``): the table
   looked at most in a time window (see ``gaze_fusion.decide``).
+* ``/gaze/open`` (``std_srvs/Trigger``): open the camera for this
+  listening; answers at once, ``session`` in /gaze/state says when it
+  runs. Closed again by itself if the robot does not start listening.
 * ``/gaze/release`` (``std_srvs/Trigger``): close the session and give
   the camera back to navigation; answers once its images arrive again.
+* ``/gaze/dwell`` (``std_msgs/String``, JSON ``table``, ``held_s``,
+  ``time``): while the robot listens, the user looked at one of
+  ``dwell_tables`` for ``dwell_s`` without a break. Sent once per
+  listening.
 * ``/gaze/state`` (``std_msgs/String``, JSON): the session and the gaze
   program's latest answer, for the console and for debugging.
 
@@ -43,13 +65,15 @@ from collections import deque
 import json
 import math
 from pathlib import Path
+import re
+import socket
 import subprocess
 import threading
 import time
 import urllib.error
 import urllib.request
 
-from mlkdrg_control import gaze_fusion
+from mlkdrg_control import gaze_fusion, oak_devices
 from mlkdrg_control.xvf_service import default_repo_dir
 import rclpy
 from rclpy.callback_groups import ReentrantCallbackGroup
@@ -83,8 +107,16 @@ class GazeNode(Node):
         declare('host', '127.0.0.1')
         declare('port', 8091)
         declare('faces', 2)
-        declare('fps', 30)
+        declare('fps', 10)               # gaze.py caps it at 15
         declare('field_file', '')        # '': gaze/field.json
+        # The OAK-D serials (oak_devices); device '' = the first free one.
+        declare('device', oak_devices.GAZE_OAK)
+        declare('nav_device', oak_devices.NAV_OAK)
+        # true: with its own camera on USB 3, keep watching all the time.
+        # false (the default): open the camera at the wake word and close
+        # it once the command is decided, so gaze.py uses no CPU between
+        # commands.
+        declare('keep_open', False)
         # The DepthAI ROS driver's services and a topic it publishes.
         # A missing service means no driver runs: the camera is free.
         declare('camera_stop_service', '/oak/stop_camera')
@@ -92,8 +124,18 @@ class GazeNode(Node):
         declare('camera_ready_topic', '/oak/rgb/camera_info')
         declare('camera_ready_timeout_s', 20.0)
         declare('session_timeout_s', 20.0)
-        # Task states in which gaze runs.
-        declare('session_states', ['LISTENING'])
+        # Task states in which gaze runs. With its own camera it opens
+        # during the turn to the user already: opening takes 3-7 s. A lent
+        # camera is taken only once the base stands still (LISTENING).
+        declare('session_states', ['TURNING_TO_USER', 'LISTENING'])
+        # true: open only on /gaze/open (the voice node's gaze wake word),
+        # not on every wake word.
+        declare('open_on_request', True)
+        # Looking at one of these tables for dwell_s without a break,
+        # while the robot listens, is a decision by itself: /gaze/dwell
+        # says which (voice_node turns it into a task).
+        declare('dwell_tables', ['left', 'right'])
+        declare('dwell_s', gaze_fusion.DWELL_S)
         # Robot heading for the field model: the first frame of these
         # that TF has, relative to base_frame.
         declare('heading_frames', ['map', 'odom'])
@@ -117,9 +159,21 @@ class GazeNode(Node):
         self.camera_seen = threading.Event()
         self.op_lock = threading.Lock()  # one acquire or release at a time
         self.task_state = ''
+        self.listen_started = 0.0      # when the state entered LISTENING
+        self.dwell_sent = False        # /gaze/dwell sent for this listening
+        device = str(self.get_parameter('device').value)
+        self.own_camera = bool(device) and device != str(
+            self.get_parameter('nav_device').value)
+        self.keep_open = self.own_camera and bool(
+            self.get_parameter('keep_open').value)
+        self.wanted = self.keep_open
+        self.opened_at = 0.0           # monotonic time of the last /gaze/open
+        self.slow_link = ''            # why both cameras cannot run at once
         self.last_pose = {}
         self.process = None
         self.stopping = False
+        self.port_problem = ''         # gaze.py's port is taken: by whom
+        self.port_retry_at = 0.0
 
         field = self._field_path()
         try:
@@ -147,17 +201,37 @@ class GazeNode(Node):
                        durability=DurabilityPolicy.TRANSIENT_LOCAL),
             callback_group=self.group)
         self.state_pub = self.create_publisher(String, '/gaze/state', 10)
+        self.dwell_pub = self.create_publisher(String, '/gaze/dwell', 10)
         self.create_service(GazeDecision, '/gaze/decide', self._on_decide,
                             callback_group=self.group)
         self.create_service(Trigger, '/gaze/release', self._on_release,
+                            callback_group=self.group)
+        self.create_service(Trigger, '/gaze/open', self._on_open,
                             callback_group=self.group)
 
         if bool(self.get_parameter('start_process').value):
             self._start_process()
         threading.Thread(target=self._poll_loop, daemon=True).start()
+        threading.Thread(target=self._keep_loop, daemon=True).start()
         self.get_logger().info(
-            f'Gaze ready; page {self.base_url}, runs while the task state '
-            f'is {list(self.get_parameter("session_states").value)}')
+            f'Gaze ready; page {self.base_url}, camera '
+            f'{device or "first free"}, mode {self.mode()}; watches while '
+            f'the task state is {self._session_states()}; a look of '
+            f'{float(self.get_parameter("dwell_s").value):.1f} s at '
+            f'{list(self.get_parameter("dwell_tables").value)} decides')
+
+    def _session_states(self):
+        states = list(self.get_parameter('session_states').value)
+        if not self.own_camera:
+            # Lent: navigation needs its camera while the base turns.
+            states = [state for state in states if state != 'TURNING_TO_USER']
+        return states
+
+    def mode(self):
+        """Return always / on_demand / lent (see the module docstring)."""
+        if not self.own_camera:
+            return 'lent'
+        return 'always' if self.keep_open else 'on_demand'
 
     # ---- the gaze program --------------------------------------------
 
@@ -178,6 +252,8 @@ class GazeNode(Node):
             '--fps', str(int(self.get_parameter('fps').value)),
             '--field', str(self._field_path()),
         ]
+        if str(self.get_parameter('device').value):
+            command += ['--device', str(self.get_parameter('device').value)]
         if not (gaze_dir / 'gaze.py').exists():
             self.get_logger().error(f'gaze.py not found in {gaze_dir}')
             return
@@ -185,6 +261,23 @@ class GazeNode(Node):
             self.get_logger().error(
                 f'Gaze models missing: run {command[0]} '
                 f'{gaze_dir / "download_models.py"}')
+        port = int(self.get_parameter('port').value)
+        owner = port_owner(str(self.get_parameter('host').value), port)
+        if owner:
+            # Usually an older gaze.py still running: starting another
+            # would only fail on the port, again and again.
+            problem = f'port {port} is taken by {owner}'
+            if problem != self.port_problem:
+                self.get_logger().error(
+                    f'gaze.py cannot start: {problem}. Stop that program '
+                    f'(an older gaze.py: kill -INT <its gaze_node>); '
+                    f'retrying every 5 s')
+            self.port_problem = problem
+            self.port_retry_at = time.monotonic() + 5.0
+            return
+        if self.port_problem:
+            self.get_logger().info(f'Port {port} is free again')
+        self.port_problem = ''
         self.get_logger().info('Starting ' + ' '.join(command))
         self.process = subprocess.Popen(command, cwd=str(gaze_dir))
 
@@ -203,6 +296,12 @@ class GazeNode(Node):
         restart_at = None
         while rclpy.ok() and not self.stopping:
             time.sleep(period)
+            if self.port_problem:
+                # Not /pose: what answers there is the other program.
+                self._publish_state({}, problem=self.port_problem)
+                if time.monotonic() > self.port_retry_at:
+                    self._start_process()
+                continue
             if self.process is not None and self.process.poll() is not None:
                 # Say so: the console shows it instead of "starting".
                 self._publish_state({}, problem=(
@@ -235,7 +334,26 @@ class GazeNode(Node):
                     while (self.samples
                            and self.samples[0]['time'] < time.time() - KEEP_S):
                         self.samples.popleft()
+                self._check_dwell()
             self._publish_state(pose)
+
+    def _check_dwell(self):
+        """Publish /gaze/dwell once a table is held long enough while listening."""
+        if (self.dwell_sent or self.task_state != 'LISTENING'
+                or not self.listen_started):
+            return
+        with self.samples_lock:
+            samples = list(self.samples)
+        table, held = gaze_fusion.dwell(
+            samples, list(self.get_parameter('dwell_tables').value),
+            start=self.listen_started,
+            hold_s=float(self.get_parameter('dwell_s').value))
+        if table is None:
+            return
+        self.dwell_sent = True
+        self.get_logger().info(f'Gaze held on the {table} table for {held:.1f} s')
+        self.dwell_pub.publish(String(data=json.dumps(
+            {'table': table, 'held_s': held, 'time': time.time()})))
 
     def _publish_state(self, pose, problem=''):
         """Publish /gaze/state; ``problem`` when gaze.py is not running."""
@@ -246,9 +364,21 @@ class GazeNode(Node):
             'table': target.get('table'),
             'source': target.get('source'),
             'via_robot': target.get('via_robot'),
+            # Where the eyes (or the head) point: degrees from the camera,
+            # yaw towards the image right, pitch up; raw is the table
+            # this frame alone points at, name the table's name.
+            'yaw': target.get('yaw_from_camera'),
+            'pitch': target.get('pitch_deg'),
+            'raw': target.get('raw'),
+            'name': target.get('name'),
             'person': pose.get('person'),
             'robot': pose.get('robot'),
             'fps': pose.get('fps'),
+            'mode': self.mode(),
+            'device': pose.get('device') or str(
+                self.get_parameter('device').value),
+            'usb_speed': pose.get('usb_speed'),
+            'slow_link': self.slow_link,
             'page': self.base_url,
             'problem': problem,
         })))
@@ -256,14 +386,93 @@ class GazeNode(Node):
     # ---- lending the camera ------------------------------------------
 
     def _on_status(self, message):
-        self.task_state = message.state
-        states = list(self.get_parameter('session_states').value)
+        states = self._session_states()
+        listening = (message.state == 'LISTENING'
+                     and self.task_state != 'LISTENING')
+        previous, self.task_state = self.task_state, message.state
+        if listening:
+            # Only frames from here on count: the robot faces the user.
+            self.listen_started = time.time()
+            self.dwell_sent = False
+            if self.session == 'running':
+                # The robot has turned to the user: say where it faces.
+                threading.Thread(target=self._send_facing,
+                                 daemon=True).start()
+        if self.keep_open:
+            return
+        if self._on_request():
+            # Opened by /gaze/open; closed once the listening is over.
+            if (self.wanted and message.state not in states
+                    and previous in states):
+                self.wanted = False
+                threading.Thread(target=self._release, daemon=True).start()
+            return
         wanted = message.state in states
         if wanted == self.wanted:
             return
         self.wanted = wanted
         target = self._acquire if wanted else self._release
         threading.Thread(target=target, daemon=True).start()
+
+    def _send_facing(self):
+        facing = self._robot_facing()
+        if facing is None:
+            return
+        try:
+            self._http('/robot', {'facing_deg': facing})
+        except (OSError, ValueError) as problem:
+            self.get_logger().warning(f'gaze.py unreachable: {problem}')
+
+    def _keep_loop(self):
+        """With keep_open: open the session, reopen it, watch the links."""
+        while rclpy.ok() and not self.stopping:
+            time.sleep(2.0)
+            if not self.keep_open:
+                # Opened for a wake word the Task Manager then refused:
+                # the robot never listened, so close it again.
+                if (self._on_request() and self.wanted and self.task_state
+                        not in self._session_states()
+                        and time.monotonic() - self.opened_at > 10.0):
+                    self.get_logger().info(
+                        'Opened, but the robot did not listen: closing')
+                    self.wanted = False
+                    self._release()
+                continue
+            slow = self._slow_link()
+            if slow:
+                self._fall_back(slow)
+                continue
+            if self.last_pose.get('session') not in (
+                    None, 'running', 'starting') and self.session in (
+                    'running', 'error'):
+                # gaze.py restarted or lost the camera: open it again.
+                self.session = 'idle'
+            if self.last_pose and self.session == 'idle':
+                self._acquire()
+
+    def _slow_link(self):
+        """Return why both cameras cannot run at once, or ''."""
+        speed = oak_devices.DAI_SPEEDS.get(self.last_pose.get('usb_speed'))
+        least = oak_devices.CONCURRENT_MIN_MBPS
+        if self.session == 'running' and speed is not None and speed < least:
+            return f'gaze camera on USB {speed:.0f} Mbit/s'
+        nav = oak_devices.usb_speed(
+            str(self.get_parameter('nav_device').value))
+        if nav is not None and nav < least:
+            return f'navigation camera on USB {nav:.0f} Mbit/s'
+        return ''
+
+    def _fall_back(self, reason):
+        """Too little bandwidth for both cameras: watch only on demand."""
+        self.slow_link = reason
+        self.keep_open = False
+        self.get_logger().warning(
+            f'{reason}: too slow for both cameras at once; gaze now opens '
+            'its camera only while the robot listens')
+        self.wanted = (not self._on_request()
+                       and self.task_state in self._session_states())
+        if not self.wanted:
+            self._release()
 
     def _trigger(self, client, timeout):
         """Call a Trigger service; None if it is not there."""
@@ -324,8 +533,11 @@ class GazeNode(Node):
                 return
             self.session = 'acquiring'
             started = time.monotonic()
-            stopped = self._trigger(self.stop_client, 10.0)
-            if stopped is None:
+            stopped = None if self.own_camera else self._trigger(
+                self.stop_client, 10.0)
+            if self.own_camera:
+                pass
+            elif stopped is None:
                 self.get_logger().info(
                     'No camera driver running: the camera is free')
             elif stopped:
@@ -351,7 +563,11 @@ class GazeNode(Node):
                 self.session = 'running'
                 self.get_logger().info(
                     f'Gaze is watching ({time.monotonic() - started:.1f} s '
-                    'to get the camera)')
+                    f'to open the camera, {self.mode()})')
+                if self.task_state == 'LISTENING':
+                    # Opened during the turn: the facing sent above was
+                    # taken before the base stopped.
+                    self._send_facing()
             else:
                 self.session = 'error'
                 self.get_logger().error(
@@ -405,7 +621,9 @@ class GazeNode(Node):
     # ---- services ----------------------------------------------------
 
     def _on_decide(self, request, response):
-        start = request.start_time or self.session_started or None
+        # Always watching: the frames since the robot began to listen.
+        start = (request.start_time or self.listen_started
+                 or self.session_started or None)
         end = request.end_time or None
         deadline = time.monotonic() + max(float(request.wait_s), 0.0)
         while True:
@@ -437,7 +655,32 @@ class GazeNode(Node):
             f'{", " + response.error if response.error else ""})')
         return response
 
+    def _on_request(self):
+        """Whether only /gaze/open opens the camera (own camera only)."""
+        return self.own_camera and bool(
+            self.get_parameter('open_on_request').value)
+
+    def _on_open(self, _request, response):
+        response.success = True
+        if self.keep_open:
+            response.message = 'always open'
+            return response
+        if not self._on_request():
+            # Lent: taken once the base stands still and listens.
+            response.message = 'opens when the robot listens'
+            return response
+        self.wanted = True
+        self.opened_at = time.monotonic()
+        threading.Thread(target=self._acquire, daemon=True).start()
+        response.message = 'opening'
+        return response
+
     def _on_release(self, _request, response):
+        if self.own_camera and self.keep_open:
+            response.success = True
+            response.message = ('gaze has its own camera: navigation '
+                                'keeps its own')
+            return response
         self.wanted = False
         response.success, response.message = self._release()
         return response
@@ -459,6 +702,27 @@ class GazeNode(Node):
                 self.process.wait(5.0)
             except subprocess.TimeoutExpired:
                 self.process.kill()
+
+
+def port_owner(host, port):
+    """Return what holds this TCP port ('pid N (command)'), or ''."""
+    with socket.socket() as probe:
+        probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            probe.bind((host, port))
+            return ''
+        except OSError:
+            pass
+    try:
+        listing = subprocess.run(
+            ['ss', '-Htlnp', f'sport = :{port}'], capture_output=True,
+            text=True, timeout=2.0).stdout
+        pid = re.search(r'pid=(\d+)', listing).group(1)
+        command = Path(f'/proc/{pid}/cmdline').read_bytes()
+        command = command.replace(b'\0', b' ').decode(errors='replace')
+        return f'pid {pid} ({command.strip()[:60]})'
+    except (OSError, AttributeError, subprocess.SubprocessError):
+        return 'another program'
 
 
 def main(args=None):

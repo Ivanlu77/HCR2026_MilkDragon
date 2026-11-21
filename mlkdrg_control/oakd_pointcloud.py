@@ -3,6 +3,7 @@
 import math
 
 from geometry_msgs.msg import TransformStamped
+from mlkdrg_control import oak_devices
 import numpy as np
 import rclpy
 from rclpy.node import Node
@@ -143,6 +144,8 @@ class OakdPointcloud(Node):
             'frame_id', 'oak_left_camera_optical_frame'
         )
         self.declare_parameter('world_frame', 'oak_world')
+        # The navigation OAK-D (oak_devices); '' = the first free one.
+        self.declare_parameter('device', oak_devices.NAV_OAK)
         output_topic = self.get_parameter('output_topic').value
         self.frame_id = self.get_parameter('frame_id').value
         self.world_frame = self.get_parameter('world_frame').value
@@ -162,7 +165,8 @@ class OakdPointcloud(Node):
                 'environment running this node'
             ) from exc
 
-        self.pipeline = dai.Pipeline()
+        self.pipeline = oak_devices.pipeline(
+            dai, str(self.get_parameter('device').value))
         left = self.pipeline.create(dai.node.Camera).build(
             dai.CameraBoardSocket.CAM_B
         )

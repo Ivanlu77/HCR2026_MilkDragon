@@ -148,7 +148,11 @@ def run(args, turner, on_event=None):
     """The voice loop. turner.turn(yaw_rad) turns the robot. on_event(name, **data) is told what happens:
     If it returns "ask" for a "command" event, the robot asks the user to repeat and listens again.
     wake, listening, command, no_command. Also: "ready" gives it say(text), which speaks and returns when done;
-    "stop" reports an emergency keyword in any mode; "handover" offers tray confirmations."""
+    "stop" reports an emergency keyword in any mode; "handover" offers tray confirmations.
+    "listen_check" is asked for every block while listening for a command: "stop" ends the listening (the
+    command was decided another way, e.g. by gaze); "hold" keeps listening past the no-speech timeout; "look"
+    waits for a look instead of words: no voice detection and no speech-to-text, so the CPU is free (on_event
+    ends it with "stop")."""
     on_event = on_event or (lambda name, **data: None)
     command_parser.provider = args.llm
     use_xvf = args.audio_source == "xvf"
@@ -238,19 +242,27 @@ def run(args, turner, on_event=None):
             spotter.reset_stream(stream)
         return keyword
 
+    last_score = {}
+
     def detect_wake_word(samples):
         audio = np.clip(np.rint(samples * 32768), -32768, 32767).astype(np.int16)
         scores = wake_model.predict(audio)
         name = max(scores, key=scores.get)
         if scores[name] >= args.threshold:
+            last_score["score"] = round(float(scores[name]), 3)
             wake_model.reset()
             return name
         return None
 
     def heard_wake_word(name, now):
-        direction = directions.estimate(now) if directions else None
+        # Audio still queued behind this block: when the CPU is busy the loop runs late, and the wake word was
+        # said that long before now. Direction readings are stamped when they arrive, so look back that far.
+        backlog = blocks.qsize() * BLOCK_SIZE / SAMPLE_RATE
+        direction = directions.estimate(now - backlog) if directions else None
         frame_id = directions.frame_id if directions else ""
         event = build_wake_event(name, direction, frame_id)
+        event.update(score=last_score.get("score"), backlog_s=round(backlog, 2),
+                     dropped_blocks=getattr(audio, "dropped", None))
         print(f"  wake event: {json.dumps(event)}")
         turn_to = direction.yaw_rad if direction and direction.confidence >= args.min_doa_confidence else None
         if use_xvf and turn_to is None:
@@ -327,6 +339,17 @@ def run(args, turner, on_event=None):
                     mode = "respond"
                     continue
 
+                check = on_event("listen_check")
+                if check == "stop":
+                    print("\nDecided without words: stop listening.")
+                    mode = "wake"
+                    vad.reset()
+                    wake_model.reset()
+                    spotter.reset_stream(stream)
+                    continue
+                if check == "look":
+                    continue  # the wake word asked for a look: words are not listened to
+
                 vad.accept_waveform(samples)
                 speaking = vad.is_speech_detected()
                 heard_speech = heard_speech or speaking
@@ -335,6 +358,8 @@ def run(args, turner, on_event=None):
 
                 if vad.empty():  # VAD hasn't closed a speech segment yet
                     if elapsed < MAX_COMMAND and (heard_speech or elapsed < NO_SPEECH_TIMEOUT):
+                        continue
+                    if check == "hold" and not heard_speech:
                         continue
                     vad.flush()  # out of time: take whatever was said so far
                     if vad.empty():

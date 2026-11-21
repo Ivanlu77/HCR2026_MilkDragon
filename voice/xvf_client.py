@@ -17,6 +17,7 @@ from urllib.request import urlopen
 import numpy as np
 
 WAKE_WINDOW = 1.5     # seconds before the wake trigger that belong to the wake word
+AFTER_WAKE = 0.3      # seconds after it that still do (the trigger fires before the word quite ends)
 MIN_SAMPLES = 3       # fewer direction readings than this lowers the confidence
 POLL_INTERVAL = 0.1   # the server refreshes its direction about every 0.15 s
 RETRY_DELAY = 1.0
@@ -78,7 +79,8 @@ class DirectionHistory:
         """Circular mean of the readings in the last window seconds (default: the wake window), or None."""
         window = self.window if window is None else window
         with self.lock:
-            angles = [angle for t, angle in self.samples if now - t <= window]
+            # Up to window before now; a little after it too (the end of the word), not later sounds.
+            angles = [angle for t, angle in self.samples if -AFTER_WAKE <= now - t <= window]
         if not angles:
             return None
         s = sum(math.sin(a) for a in angles) / len(angles)
@@ -105,6 +107,7 @@ class XvfClient:
         self.blocks = blocks
         self.rechunker = Rechunker(block_size)
         self.directions = directions
+        self.dropped = 0  # audio blocks the server sent that never arrived (a sequence gap)
         self.stopping = threading.Event()
         self.threads = [threading.Thread(target=self._read_audio, daemon=True),
                         threading.Thread(target=self._poll_direction, daemon=True)]
@@ -128,6 +131,7 @@ class XvfClient:
                             return
                         block = json.loads(line)
                         if previous is not None and block["sequence"] != previous + 1:
+                            self.dropped += max(block["sequence"] - previous - 1, 1)
                             self.rechunker.reset()  # don't join audio across dropped blocks
                         previous = block["sequence"]
                         for chunk in self.rechunker.push(base64.b64decode(block["pcm_base64"])):

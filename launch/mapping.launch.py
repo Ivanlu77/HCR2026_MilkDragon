@@ -7,9 +7,9 @@ area can be surveyed. The EKF fuses wheel and mouse translation with
 phone compass heading and the OAK-D gyro. A standalone costmap displays
 obstacle inflation without starting navigation controllers.
 
-The browser debug console (http://127.0.0.1:8090) starts too: its
+With ``console:=true`` the browser debug console (http://127.0.0.1:8090) starts too: its
 "Keyboard drive" switch drives the base with W/S, A/D and Q/E, as an
-alternative to the keyboard window. ``console:=false`` leaves it out;
+alternative to the keyboard window. It is off by default;
 ``teleop:=false`` leaves the keyboard window out.
 
 Use ``navigation.launch.py`` afterwards to localize in the saved map and
@@ -196,7 +196,7 @@ def generate_launch_description():
         DeclareLaunchArgument('rtabmap_viz', default_value='true'),
         DeclareLaunchArgument('mapping_rviz', default_value='true'),
         DeclareLaunchArgument('mapping_costmap', default_value='true'),
-        DeclareLaunchArgument('console', default_value='true'),
+        DeclareLaunchArgument('console', default_value='false'),
         # 0.0.0.0 opens the console to other machines on the network.
         DeclareLaunchArgument('console_host', default_value='127.0.0.1'),
         DeclareLaunchArgument('console_port', default_value='8090'),

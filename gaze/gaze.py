@@ -33,6 +33,7 @@ W, H = 640, 480  # 4:3, the sensor's full height: the camera looks up at standin
 PANELS = ["camera", "eyes", "wall", "top", "field"]
 MAX_EYE_CROP = (1600, 640)
 CALIBRATION_FRAMES = 30
+MAX_FPS = 15  # MediaPipe + panel drawing per frame shares the CPU with nav, SLAM and speech
 
 
 class Hub:
@@ -142,6 +143,11 @@ def make_handler(hub, page):
             if self.path == "/pose":
                 with hub.cond:
                     return self.reply(hub.pose, "application/json")
+            if self.path.startswith("/frame/"):
+                # The latest picture of one panel, for pages that poll instead of streaming.
+                with hub.cond:
+                    jpg = hub.frames.get(self.path.removeprefix("/frame/"))
+                return self.reply(jpg, "image/jpeg") if jpg else self.send_error(404)
             name = self.path.removeprefix("/stream/")
             if name not in PANELS:
                 return self.reply(page, "text/html; charset=utf-8")
@@ -451,9 +457,13 @@ def main():
                     help="keep the camera closed until POST /session {\"active\": true} opens it (the robot's mode)")
     ap.add_argument("--open-timeout", type=float, default=15.0,
                     help="on demand: keep trying this long to open a camera another program is releasing")
-    ap.add_argument("--fps", type=int, default=30)
+    ap.add_argument("--fps", type=int, default=10, help=f"camera and tracking rate, at most {MAX_FPS} (CPU budget on the Jetson)")
+    ap.add_argument("--device", default="", help="serial of the OAK-D to open (default: the first free one)")
     ap.add_argument("--field", default=str(FIELD_PATH), help="test field layout (tables, camera) for 'which table'")
     args = ap.parse_args()
+    if not 1 <= args.fps <= MAX_FPS:
+        print(f"--fps {args.fps} out of range; using {min(max(args.fps, 1), MAX_FPS)}", flush=True)
+        args.fps = min(max(args.fps, 1), MAX_FPS)
 
     hub = Hub()
     page = (HERE / "page.html").read_text(encoding="utf-8").replace("{{MIRROR}}", "true" if args.mirror else "false")
@@ -505,7 +515,10 @@ def run_session(args, hub, landmarker, recorder, facing, active):
     persons = PersonTracker(fld)
     head_size = None
 
-    with dai.Pipeline() as p:
+    # A pinned camera: with two OAK-Ds, "the first free one" is the other camera while this one is busy.
+    with (dai.Pipeline(dai.Device(dai.DeviceInfo(args.device))) if args.device else dai.Pipeline()) as p:
+        device_id = p.getDefaultDevice().getDeviceId()
+        usb_speed = p.getDefaultDevice().getUsbSpeed().name
         queue, depth_queue, crop_queue, control_queue, imu_queue = build_pipeline(p, args.fps)
         sensor = next(f for f in p.getDefaultDevice().getConnectedCameraFeatures() if f.socket == dai.CameraBoardSocket.CAM_A)
         exposure = Exposure(control_queue, (sensor.width, sensor.height))
@@ -663,6 +676,8 @@ def run_session(args, hub, landmarker, recorder, facing, active):
                 "time": round(time.time(), 3),  # unix seconds, to line frames up with speech
                 "fps": round(1 / frame_dt, 1),
                 "frame": frame_count,
+                "device": device_id,
+                "usb_speed": usb_speed,  # LOW/FULL/HIGH (USB 2)/SUPER (USB 3)/SUPER_PLUS
                 "host_ms": round(host_ms, 1),
                 "faces": pose_json(poses, gaze, eyes_info, eye_face),
                 "target": target,

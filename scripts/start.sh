@@ -23,8 +23,10 @@ Options:
   --dry         Do not write to the motors
   --voice       Start the voice node (voice:=true speaker:=default)
   --no-voice    Do not start the voice node
-  --gaze        While listening, lend the OAK-D to gaze to see which table
-                the user looks at (gaze:=true); needs the voice node
+  --gaze        Keep the gaze OAK-D open all the time (gaze_always:=true),
+                for a live picture of the face and the gaze. Without it the
+                gaze camera opens only after "Hey Nailong"
+  --no-gaze     Do not start gaze at all ("Hey Nailong" then asks for words)
   --viz         Also open the RTAB-Map and RViz windows at start
                 (default: none; open them from the console's switches)
   --lan         Let other computers on the local network open the console
@@ -65,7 +67,7 @@ WHEEL_PORT=/dev/serial/by-id/usb-1a86_USB_Single_Serial_58CD176774-if00
 WHEEL_IDS='[7,8,9]'
 
 mode=full hw="" voice="" build=auto browser=true dry_run=false lan=false
-gaze=false
+gaze=auto      # auto: with the voice node, camera on "Hey Nailong" only
 viz=false
 extra=()
 for arg in "$@"; do
@@ -75,7 +77,8 @@ for arg in "$@"; do
         --dry) hw=false ;;
         --voice) voice=true ;;
         --no-voice) voice=false ;;
-        --gaze) gaze=true ;;
+        --gaze) gaze=always ;;
+        --no-gaze) gaze=false ;;
         --lan) lan=true ;;
         --viz) viz=true ;;
         --build) build=force ;;
@@ -172,8 +175,12 @@ if $hw; then
     if [[ "$mode" == full ]]; then nav_args+=("${hw_args[@]}"); else tm_args+=("${hw_args[@]}"); fi
 fi
 $voice && tm_args+=(voice:=true speaker:=default)
-$gaze && tm_args+=(gaze:=true)
-$gaze && ! $voice && warn "--gaze without the voice node: nothing asks gaze where the user looked"
+case "$gaze" in
+    always) tm_args+=(gaze:=true gaze_always:=true)
+            $voice || warn "--gaze without the voice node: a live picture only, nothing asks gaze where the user looked" ;;
+    false)  tm_args+=(gaze:=false) ;;
+    auto)   tm_args+=("gaze:=$voice") ;;
+esac
 $lan && tm_args+=(console_host:=0.0.0.0)
 tm_args+=("${extra[@]}")
 # Navigation must load the same map set as the tasks' waypoints, and it
@@ -243,7 +250,10 @@ trap : INT
 
 if [[ "$mode" == full ]]; then
     nav_pid_file="$(mktemp --suffix=.nav.pid)"
-    nav_line="echo \$\$ > $(printf '%q' "$nav_pid_file"); exec $(printf '%q ' "${nav_cmd[@]}")"
+    # A background job of this script starts with Ctrl+C (SIGINT) ignored, and so would
+    # every node of the launch: cleanup's kill -INT would leave them all running, and the
+    # next start.sh would run a second navigation beside them. Give them SIGINT back.
+    nav_line="echo \$\$ > $(printf '%q' "$nav_pid_file"); exec env --default-signal=INT $(printf '%q ' "${nav_cmd[@]}")"
     say "navigation: ${nav_cmd[*]}"
     if [[ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]] && command -v gnome-terminal >/dev/null; then
         gnome-terminal --title="navigation" -- bash -c "$nav_line"

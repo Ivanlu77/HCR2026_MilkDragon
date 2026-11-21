@@ -25,12 +25,20 @@ hooks to the Task Manager:
   model is installed: the confirmation, the question back, or a refusal.
 * A wake word the Task Manager refuses with ``NOT_STARTED`` (nobody has
   pressed Start) is ignored: no answer, no beep, nothing recorded.
-* With ``use_gaze`` (``gaze_node`` running), where the user looked while
-  speaking joins the words (see ``gaze_fusion``): it is told to the LLM,
-  picks the table of a ``FETCH_TABLE``, and makes a fetch that does not
-  say where ("bring me that") a ``FETCH_TABLE`` at the table looked at.
-  Before a task is submitted the camera is given back to navigation
-  (``/gaze/release``), so the task does not start driving without it.
+* The wake word says what the robot waits for (``gaze_wake_words``):
+
+  - "Milk Dragon": a spoken command. The gaze camera stays closed and
+    the words alone decide, so the CPU is free for speech-to-text and
+    the LLM.
+  - "Hey Nailong" (with ``use_gaze``, ``gaze_node`` running): a look.
+    The gaze camera opens (``/gaze/open``); nothing is transcribed.
+    Looking at the left table for 2 s is ``TURN_OFF_LIGHT``, at the
+    right table ``THROW_TRASH`` (``gaze_tasks``; gaze_node's
+    ``/gaze/dwell``). No look within ``gaze_hold_s`` ends the listening.
+
+  Before a task is submitted the gaze camera is closed (``/gaze/release``).
+  ``gaze_fusion`` still joins a look with words when both are given
+  (``/gaze/decide``), for a gaze wake word with ``look_only`` false.
 
 Spoken commands use keyword rules by default. An explicit preset from
 the Tasks page selects a fixed task after speech.
@@ -63,7 +71,7 @@ import rclpy
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
-from std_msgs.msg import Bool
+from std_msgs.msg import Bool, String
 from std_srvs.srv import Trigger
 from xlerobot_interfaces.msg import TaskStatus
 from xlerobot_interfaces.srv import GazeDecision, SubmitTask, TaskControl, Wake
@@ -144,6 +152,19 @@ class VoiceNode(Node):
         declare('gaze_before_s', 0.5)
         declare('gaze_after_s', 1.0)
         declare('gaze_wait_s', 1.5)
+        # A look alone as a command ('<table id>:<task type>', /gaze/dwell).
+        declare('gaze_tasks', ['left:TURN_OFF_LIGHT', 'right:THROW_TRASH'])
+        # Wait for a look at most this long after the beep (gaze needs
+        # 3-7 s to open its camera; the Task Manager listens 30 s).
+        declare('gaze_hold_s', 15.0)
+        # Wake words (openWakeWord model names) that ask for a look
+        # instead of words. Any other wake word asks for a spoken command
+        # and leaves the gaze camera closed.
+        declare('gaze_wake_words', ['hey_nailong'])
+        # true: after a gaze wake word only the look counts (no
+        # speech-to-text). false: words are listened to as well and
+        # joined with the look (gaze_fusion).
+        declare('look_only', True)
 
         log_dir = Path(str(self.get_parameter('log_dir').value))
         log_dir.mkdir(parents=True, exist_ok=True)
@@ -161,6 +182,13 @@ class VoiceNode(Node):
             Twist, str(self.get_parameter('cmd_vel_topic').value), 5
         )
         self.wiggling = threading.Lock()
+        # One decision per listening: the words or the look, not both.
+        self.decision_lock = threading.Lock()
+        self.listening_since = None   # monotonic; None when not listening
+        self.decided_by_gaze = False  # the voice loop must stop listening
+        self.gaze_session = ''        # gaze_node's session (/gaze/state)
+        # What this interaction waits for: 'command' (words) or 'look'.
+        self.expect = 'command'
         self.driving = {}    # action name -> whether a goal is running
 
         self.wake_client = self.create_client(Wake, '/interaction/wake')
@@ -170,6 +198,7 @@ class VoiceNode(Node):
         )
         self.gaze_client = self.create_client(GazeDecision, '/gaze/decide')
         self.release_client = self.create_client(Trigger, '/gaze/release')
+        self.open_client = self.create_client(Trigger, '/gaze/open')
         self.create_subscription(
             TaskStatus, '/task/status', self._on_status,
             QoSProfile(
@@ -178,6 +207,9 @@ class VoiceNode(Node):
                 durability=DurabilityPolicy.TRANSIENT_LOCAL,
             ),
         )
+        self.create_subscription(String, '/gaze/dwell', self._on_dwell, 10)
+        self.create_subscription(String, '/gaze/state', self._on_gaze_state,
+                                 10)
         status_qos = QoSProfile(
             depth=1, reliability=ReliabilityPolicy.RELIABLE,
             durability=DurabilityPolicy.TRANSIENT_LOCAL)
@@ -331,19 +363,156 @@ class VoiceNode(Node):
                 return False
             self._on_command(text, None)
             return True
+        if name == 'listen_check':
+            return self._listen_check()
         if name == 'wake':
             self.interaction += 1
+            with self.decision_lock:
+                self.listening_since = None
+                self.decided_by_gaze = False
             return self._on_wake(data['event'], data['turn_to'])
         elif name == 'listening':
+            with self.decision_lock:
+                self.listening_since = time.monotonic()
+                self.decided_by_gaze = False
             self.log(name)
         elif name == 'no_command':
+            with self.decision_lock:
+                self.listening_since = None
             self.log(name)
             self.report('Heard nothing: waiting for the wake word again')
             self._end_listening()
         elif name == 'command':
+            with self.decision_lock:
+                taken = self.decided_by_gaze
+                self.listening_since = None
+            if taken:
+                self.report(f'Ignored "{data["text"]}": the look already '
+                            'decided the task')
+                return None
+            if self.expect == 'look' and bool(
+                    self.get_parameter('look_only').value):
+                self.report(f'Ignored "{data["text"]}": the wake word '
+                            'asked for a look, not words')
+                return None
             return self._on_command(data['text'], data['user_direction'],
                                     data.get('spoken_at'))
         return None
+
+    # ---- a look as a command (gaze_node's /gaze/dwell) ---------------
+
+    def _gaze_tasks(self):
+        tasks = {}
+        for entry in self.get_parameter('gaze_tasks').value:
+            table, _, task_type = str(entry).partition(':')
+            if table and task_type in task_parser.TASK_TYPES:
+                tasks[table.strip()] = task_type.strip()
+        return tasks
+
+    def _on_gaze_state(self, message):
+        try:
+            self.gaze_session = json.loads(message.data).get('session') or ''
+        except ValueError:
+            pass
+
+    def _listen_check(self):
+        """
+        Tell the voice loop to stop listening, wait for a look, or go on.
+
+        'stop': a look decided, or none came in time. 'look': waiting for
+        a look, no speech-to-text. 'hold': words and a look both count;
+        keep listening past the no-speech timeout. None: listen for words.
+        """
+        with self.decision_lock:
+            if self.decided_by_gaze:
+                self.decided_by_gaze = False
+                return 'stop'
+            since = self.listening_since
+            if since is None or self.expect != 'look':
+                return None
+            if (time.monotonic() - since
+                    >= float(self.get_parameter('gaze_hold_s').value)):
+                self.listening_since = None
+                late = True
+            else:
+                late = False
+        if late:
+            self.report('No look at a table in time: waiting for the wake '
+                        'word again')
+            self.log('no_look')
+            threading.Thread(target=self._end_look, daemon=True).start()
+            return 'stop'
+        return 'look' if bool(self.get_parameter('look_only').value) \
+            else 'hold'
+
+    def _end_look(self):
+        self._release_camera()
+        self._end_listening()
+
+    def _open_camera(self):
+        """Ask gaze_node to open its camera for this look."""
+        try:
+            answer = self._call(self.open_client, Trigger.Request())
+        except RuntimeError as problem:
+            self.report(f'Gaze camera: {problem}', warn=True)
+            return
+        self.log('camera_open', success=answer.success,
+                 message=answer.message)
+        if not answer.success:
+            self.report(f'Gaze camera: {answer.message}', warn=True)
+
+    def _on_dwell(self, message):
+        if not bool(self.get_parameter('use_gaze').value):
+            return
+        try:
+            dwell = json.loads(message.data)
+        except ValueError:
+            return
+        task_type = self._gaze_tasks().get(dwell.get('table'))
+        if task_type is None:
+            return
+        with self.decision_lock:
+            if (self.listening_since is None or self.state != 'LISTENING'
+                    or self.expect != 'look'):
+                return      # not waiting for a look, or already decided
+            self.listening_since = None
+            self.decided_by_gaze = True
+        # Not in this callback: the service calls need the spin thread.
+        threading.Thread(target=self._gaze_command,
+                         args=(dwell, task_type), daemon=True).start()
+
+    def _gaze_command(self, dwell, task_type):
+        """Submit the task a look chose, like a spoken one."""
+        table, held = dwell.get('table'), float(dwell.get('held_s') or 0.0)
+        self.report(f'Heard: no words; looked at the {table} table')
+        self.report(f'Gaze: {table} (held {held:.1f} s)')
+        parsed = task_parser.Parsed(
+            'task', task_type, reply={
+                'TURN_OFF_LIGHT': 'Turning off the light.',
+                'THROW_TRASH': 'Taking out the rubbish.',
+            }.get(task_type, ''), source='gaze')
+        self.report(f'Understood as: task {task_type} [by gaze: {table} '
+                    f'table for {held:.1f} s]')
+        self.log_command(f'(looked at the {table} table {held:.1f} s)',
+                         f'task {task_type}', 'gaze', {})
+        try:
+            # The decision is made: close the gaze camera before driving.
+            self._release_camera()
+            response = self._call(self.submit_client, SubmitTask.Request(
+                task_type=task_type, object_name='', description='',
+                location=''))
+            outcome = (f'accepted as {response.task_id}' if response.accepted
+                       else f'rejected: {response.error}')
+            self.log('task_submitted', task_type=task_type, by='gaze',
+                     table=table, held_s=held, accepted=response.accepted,
+                     task_id=response.task_id, error=response.error)
+        except RuntimeError as problem:
+            outcome = f'failed: {problem}'
+            self.log('task_manager_error', error=str(problem))
+        bad = 'reject' in outcome or 'failed' in outcome
+        self.report(f'Result: {outcome}', warn=bad)
+        self.say('Sorry, I cannot do that right now.' if bad
+                 else parsed.reply)
 
     def _on_wake(self, event, turn_to):
         """Report a wake word. Returns 'ignore' if it starts nothing."""
@@ -360,6 +529,13 @@ class VoiceNode(Node):
                        'turning': response.turning,
                        'state': response.state, 'error': response.error}
             word = event.get('wake_word', '?')
+            look = word in [str(w) for w in
+                            self.get_parameter('gaze_wake_words').value]
+            if look and not bool(self.get_parameter('use_gaze').value):
+                self.report(f'Wake word "{word}" asks for a look, but gaze '
+                            'is off: listening for words instead', warn=True)
+                look = False
+            self.expect = 'look' if look else 'command'
             if turn_to is None:
                 where = 'no reliable direction'
             else:
@@ -388,8 +564,14 @@ class VoiceNode(Node):
                     threading.Thread(target=self._wiggle, daemon=True).start()
                 self.report(
                     f'Wake word "{word}": {where}. {action}, '
-                    f'robot is {response.state}'
+                    f'robot is {response.state}; waiting for '
+                    + ('a look at a table' if self.expect == 'look'
+                       else 'a spoken command')
                 )
+                if self.expect == 'look':
+                    # Not in this thread: the voice loop must go on.
+                    threading.Thread(target=self._open_camera,
+                                     daemon=True).start()
         except RuntimeError as problem:
             outcome = {'error': str(problem)}
             self.report(f'Wake word: task manager unreachable: {problem}',
@@ -450,7 +632,7 @@ class VoiceNode(Node):
         return gaze
 
     def _release_camera(self):
-        """Give the OAK-D back to navigation before a task drives."""
+        """Close the gaze camera (or give it back) before a task drives."""
         if not bool(self.get_parameter('use_gaze').value):
             return
         try:
@@ -492,7 +674,8 @@ class VoiceNode(Node):
         self.report(f'Heard: "{text}"{where}' if text
                     else 'Heard: no words')
         # Where the user looked while speaking (gaze_node) joins the words.
-        gaze = None if waiting else self._gaze(spoken_at)
+        gaze = (None if waiting or self.expect != 'look'
+                else self._gaze(spoken_at))
         parsed, location, gaze_note = gaze_fusion.fuse(parsed, text, gaze)
         self.log('command', text=text, parsed=vars(parsed), llm=trace,
                  state=self.state, user_after_turn_deg=after_deg,

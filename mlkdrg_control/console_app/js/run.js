@@ -24,21 +24,28 @@ export function build() {
           <button class="btn danger" id="run-cancel"></button>
         </div>
       </div>
+      <div class="card" id="run-cam-card">
+        <div class="card-head"><div><h2 id="run-cam-title"></h2><span class="fine" id="run-cam-why"></span></div></div>
+        <div id="run-nav-view">
+          <div id="run-cam"></div>
+          <p class="fine" id="run-objects"></p>
+        </div>
+        <div class="gaze-live" id="run-gaze-view" hidden>
+          <div class="cam" id="run-gaze-cam"><img alt=""><div class="cam-empty"></div></div>
+          <div class="gaze-dir"><svg viewBox="-50 -50 100 100" aria-hidden="true">
+            <circle class="pad" r="46"/><line class="axis" x1="-46" y1="0" x2="46" y2="0"/><line class="axis" x1="0" y1="-46" x2="0" y2="46"/>
+            <line class="ray" id="run-gaze-ray" x1="0" y1="0" x2="0" y2="0"/><circle class="tip" id="run-gaze-tip" r="5"/></svg>
+            <div><div class="big" id="run-gaze-face"></div><div class="fine" id="run-gaze-angles"></div></div>
+          </div>
+        </div>
+      </div>
       <div class="card">
         <div class="card-head"><h2>${T('This run', '这次运行')}</h2><a href="#tasks">${T('Breakpoints, start part-way', '设暂停点、从中间开始')}</a></div>
         <div class="track" id="run-steps"></div>
         <dl class="kv" id="run-voice"></dl>
       </div>
-      <div class="card">
-        <div class="card-head"><h2>${T('What it sees', '它看到的')}</h2><span class="fine" id="run-objects"></span></div>
-        <div id="run-cam"></div>
-      </div>
     </div>
     <div class="col">
-      <div class="card" id="run-gaze-card" hidden>
-        <div class="card-head"><h2>${T('Gaze', '视线')}</h2><a href="#system">${T('Switch', '开关')}</a></div>
-        <div id="run-gaze"></div>
-      </div>
       <div class="card">
         <h2>${T('The four tasks', '它会做的四件事')}</h2>
         <div id="run-ready"></div>
@@ -60,6 +67,10 @@ export function build() {
     </div>
   </div>`;
   camera.mount('run-cam', ['detect', 'rgb']);
+  const img = $('run-gaze-cam').querySelector('img');
+  img.addEventListener('load', () => { gazePic.busy = false; gazePic.shown = true; gazeCam(); });
+  img.addEventListener('error', () => { gazePic.busy = false; gazeCam(); });
+  gazeCam();
   $('run-start').addEventListener('click', () => startRun());
   $('run-arm-mode').addEventListener('click', async () => {
     const button = $('run-arm-mode');
@@ -132,17 +143,35 @@ export function update() {
     .filter(([key]) => voice[key]).map(([key, label]) => `<dt>${label}</dt><dd>${esc(key === 'understood' ? understood(voice[key]) : key === 'table' ? tableChoice(voice[key]) : S(voice[key]))}</dd>`);
   draw('run-voice', lines.join(''));
 
-  // ---- gaze, while it is switched on
+  // ---- the camera in use: navigation's while the robot drives, lines
+  // up or picks; otherwise the gaze camera (face and gaze), if it watches
   const gaze = snap.gaze || {};
-  $('run-gaze-card').hidden = !gaze.running;
-  if (gaze.running) {
-    const table = {left: T('left table', '左边的桌子'), middle: T('middle table', '中间的桌子'), right: T('right table', '右边的桌子')}[gaze.table] || gaze.table;
-    draw('run-gaze', `<div class="ready-row"><div>${T('State', '状态')}</div><b class="${gaze.status}">${esc(S(gaze.detail))}</b></div>
-      <div class="ready-row"><div>${T('Looking at now', '现在看的')}</div><b>${gaze.session === 'running' ? esc(table || T('no table', '没有看桌子')) + (gaze.via_robot ? T(' (through the robot)', '（视线穿过机器人）') : '') : '—'}</b></div>
-      <div class="ready-row"><div>${T('Voice uses gaze', '语音使用视线')}</div><b class="${gaze.use_gaze === false ? 'warn' : ''}">${gaze.use_gaze === true ? T('yes', '是') : gaze.use_gaze === false ? T('no', '否') : '—'}</b></div>`
-      + (gaze.hint ? `<p class="fine">${esc(S(gaze.hint))}</p>` : '')
-      + `<p class="fine">${T('The camera is lent to gaze only while the robot listens; navigation gets it back before the task drives.', '只有机器人聆听时才把相机借给视线，任务开始行驶前会还给导航。')}${gaze.page ? ` <a href="${esc(gaze.page)}" target="_blank" rel="noopener">${T('Gaze page', '视线页面')}</a>` : ''}</p>`);
+  const useGaze = gazeInUse();
+  if (s !== lastState) {
+    if (s === 'ALIGNING' || s === 'MANIPULATING') camera.show('run-cam', 'detect');
+    else if (s === 'NAVIGATING' || s === 'RETURNING') camera.show('run-cam', 'rgb');
+    lastState = s;
   }
+  $('run-nav-view').hidden = useGaze; $('run-gaze-view').hidden = !useGaze;
+  $('run-cam-title').textContent = useGaze ? T('Gaze camera', '视线相机') : T('Navigation camera', '导航相机');
+  $('run-cam-why').textContent = useGaze ? T('The face and where the eyes point, live', '实时人脸和视线朝向')
+    : {NAVIGATING: T('Driving', '行驶中'), RETURNING: T('Returning home', '回原点中'), ALIGNING: T('Lining up with the object', '对准物体中'),
+      MANIPULATING: T('Arm working', '机械臂作业中')}[s] || (gaze.running && gaze.status === 'error' ? T('Gaze: ', '视线：') + S(gaze.detail) : '');
+  if (useGaze) {
+    const face = gaze.source === 'gaze' || gaze.source === 'head';
+    const known = face && typeof gaze.yaw === 'number';
+    const yaw = known ? gaze.yaw : 0, pitch = known && typeof gaze.pitch === 'number' ? gaze.pitch : 0;
+    // The pad is the picture seen from the camera: right is the image's right, up is up; its edge is 60°.
+    const clamp = v => Math.max(-42, Math.min(42, v * 42 / 60));
+    $('run-gaze-ray').setAttribute('x2', clamp(yaw)); $('run-gaze-ray').setAttribute('y2', clamp(-pitch));
+    $('run-gaze-tip').setAttribute('cx', clamp(yaw)); $('run-gaze-tip').setAttribute('cy', clamp(-pitch));
+    $('run-gaze-tip').style.display = known ? '' : 'none';
+    $('run-gaze-face').textContent = face ? T('Face found', '检测到人脸') : T('No face in view', '画面里没有人脸');
+    const side = (v, plus, minus) => `${v >= 0 ? plus : minus} ${Math.abs(v).toFixed(0)}°`;
+    $('run-gaze-angles').textContent = !known ? '' : [T('Looking ', '视线朝向 ') + side(yaw, T('image right', '画面右'), T('image left', '画面左')),
+      side(pitch, T('up', '上'), T('down', '下')), gaze.source === 'head' ? T('from the head', '按头部朝向') : T('from the eyes', '按眼睛')].join(' · ');
+  }
+  gazeCam();
 
   // ---- can each task run
   draw('run-ready', Object.keys(flows.tasks).map(key => {
@@ -173,3 +202,27 @@ function STATUS_WORD(r) {
   if (r.skipped) return T('skipped', '跳过');
   return {done: T('done', '已完成'), now: T('now', '进行中'), paused: T('paused', '已暂停'), failed: T('failed', '失败')}[r.status] || '';
 }
+
+// ---- the gaze picture: asked for a few times a second while gaze
+// watches, from gaze.py through the console (/api/gaze.jpg)
+const gazePic = {busy: false, shown: false};
+let lastState = '';
+const watching = () => !!(store.snap && store.snap.gaze && store.snap.gaze.running && store.snap.gaze.session === 'running');
+// The gaze camera is shown whenever gaze watches, except while navigation's
+// camera is the one in use.
+const NAV_STATES = ['NAVIGATING', 'RETURNING', 'ALIGNING', 'MANIPULATING'];
+const gazeInUse = () => watching() && !NAV_STATES.includes(store.snap.task.state);
+function gazeCam() {
+  const box = $('run-gaze-cam');
+  if (!box) return;
+  box.classList.toggle('on', gazePic.shown);
+  box.classList.toggle('stale', gazePic.shown && !gazeInUse());
+  box.querySelector('.cam-empty').textContent = watching() ? T('Waiting for a picture…', '正在等画面…')
+    : T('Gaze is not watching', '视线相机没在看');
+}
+setInterval(() => {
+  const box = $('run-gaze-cam');
+  if (!box || box.offsetParent === null || gazePic.busy || document.hidden || !store.connected || !gazeInUse()) return;
+  gazePic.busy = true;
+  box.querySelector('img').src = `/api/gaze.jpg?camera&t=${Date.now()}`;
+}, 120);

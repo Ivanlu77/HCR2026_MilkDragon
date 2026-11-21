@@ -86,13 +86,16 @@ def run_robot(min_turn_deg):
     executor = SingleThreadedExecutor()
     executor.add_node(node)
     client = ActionClient(node, MoveTo, '/navigation/move_to')
-    if not client.wait_for_server(timeout_sec=10.0):
+    say('waiting for the MoveTo server (/navigation/move_to)...')
+    # Finding it can take many seconds while the CPU is busy.
+    if not client.wait_for_server(timeout_sec=30.0):
         say('ERROR /navigation/move_to is not running: start the robot stack')
         return 1
     if newest_log() is None:
         say('ERROR no voice log yet: is the voice node running?')
         return 1
-    say('READY')
+    say('READY: say "MilkDragon" or "Hey Nailong"; the robot turns to you. '
+        'Stop ends.')
 
     def turn(degrees):
         goal = MoveTo.Goal(target_type='TURN', yaw_degrees=float(degrees),
@@ -117,16 +120,29 @@ def run_robot(min_turn_deg):
         return 0
 
 
+def describe(event):
+    """How sure the microphones were, and how late the voice loop ran."""
+    parts = [f"direction confidence {event.get('doa_confidence') or 0:.2f}"]
+    if event.get('score') is not None:
+        parts.append(f"word score {event['score']:.2f}")
+    if event.get('backlog_s'):
+        parts.append(f"{event['backlog_s']:.1f} s behind")
+    return ', '.join(parts)
+
+
 def wake_loop(turn, min_turn_deg):
     for record in follow_wakes():
-        word = record.get('wake_event', {}).get('wake_word', '?')
+        event = record.get('wake_event', {})
+        word = event.get('wake_word', '?')
         if record.get('turning'):
             continue    # a started task turns by itself
+        heard = describe(event)
         degrees = record.get('turn_to_deg')
         if degrees is None:
-            say('NODIR', word)
+            say('NODIR', word, f'(no reliable direction: {heard}; '
+                'say it again)')
             continue
-        say('WAKE', word, f'{degrees:+.0f}')
+        say('WAKE', word, f'{degrees:+.0f}', f'deg ({heard})')
         if abs(degrees) < min_turn_deg:
             say('TURNED', '0', 'already facing you')
             continue
@@ -195,7 +211,10 @@ def main():
                         help='do not turn for less than this many degrees')
     args = parser.parse_args()
     if args.robot:
-        return run_robot(args.min_turn)
+        try:
+            return run_robot(args.min_turn)
+        except KeyboardInterrupt:     # stopped before it was ready
+            return 0
     return run_laptop(args.host, args.min_turn)
 
 

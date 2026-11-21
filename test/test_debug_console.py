@@ -551,3 +551,22 @@ def test_gaze_state_says_whether_the_camera_is_lent():
                                            'problem': 'gaze.py exited (1)'})
     assert exited['status'] == 'error'
     assert 'mediapipe' in exited['hint']
+
+
+def test_gaze_state_with_its_own_camera():
+    """Its own OAK-D: nothing is lent, and a slow link is a warning."""
+    always = _gaze_console(
+        ['gaze_node', 'voice_node'],
+        {'session': 'running', 'mode': 'always', 'usb_speed': 'SUPER'},
+        use_gaze=True)
+    assert always['status'] == 'ok' and always['mode'] == 'always'
+    assert 'lent' not in always['detail'] and always['usb_speed'] == 'SUPER'
+    slow = _gaze_console(
+        ['gaze_node', 'voice_node'],
+        {'session': 'idle', 'mode': 'on_demand',
+         'slow_link': 'navigation camera on USB 480 Mbit/s'},
+        use_gaze=True)
+    assert slow['status'] == 'warn' and 'USB 3' in slow['hint']
+    broken = _gaze_console(['gaze_node'], {'session': 'error',
+                                           'mode': 'always'})
+    assert broken['status'] == 'error' and 'plugged in' in broken['hint']

@@ -78,8 +78,11 @@ from pathlib import Path
 import shutil
 import signal
 import subprocess
+import sys
 import threading
 import time
+import urllib.error
+import urllib.request
 
 from ament_index_python.packages import (
     get_package_prefix,
@@ -91,6 +94,7 @@ from mlkdrg_control import (
     arm_motions,
     console_app,
     console_camera,
+    console_load,
     console_prereq,
     console_skin,
     console_tools,
@@ -100,6 +104,7 @@ from mlkdrg_control import (
     robot_env,
 )
 from mlkdrg_control.nav_goal import RTABMAP_INFO
+from mlkdrg_control.xvf_service import default_repo_dir
 from mlkdrg_control.task_fsm import (
     INTERACTION_STEPS, LOCATION_STEPS, TASK_FLOWS,
 )
@@ -140,6 +145,10 @@ CAMERA_KEEP_S = 3.0             # a camera nobody asks for is unsubscribed
 # Training photos taken from the page: <root>/<object>/<time>.jpg.
 PHOTO_ROOT = '~/HCR_ws/photos'
 PHOTO_MAX_AGE_S = 1.0           # a newer camera picture than this, or none
+# The wake-word turn tool: the voice log follower in the source checkout.
+WAKE_TURN_SCRIPT = default_repo_dir() / 'voice' / 'turn_demo.py'
+LOAD_EVERY_S = 1.0              # CPU share is measured over this long
+GAZE_PANELS = ('camera', 'field', 'wall', 'top', 'eyes')   # gaze.py's
 PHOTO_COUNT_S = 2.0             # how often the folders are counted again
 PREREQ_KEEP_S = 3.0             # how long the files read for it are trusted
 DETECTION_STALE_S = 1.5
@@ -205,9 +214,10 @@ SWITCHES = {
     },
     # Which table the user looks at while giving a command (gaze_node,
     # see docs/GAZE.md). Switching it also sets the voice node's
-    # use_gaze, so the two never disagree: a gaze node without the voice
-    # asking it would take the camera while listening and give it back
-    # only when the task has already started driving.
+    # use_gaze, so the two never disagree: with one shared camera, a gaze
+    # node without the voice asking it would take the camera while
+    # listening and give it back only when the task has already started
+    # driving.
     'gaze': {
         'name': 'Gaze (which table the user looks at)',
         'node': 'gaze_node',
@@ -455,6 +465,8 @@ class DebugConsole(Node):
         self.compass = None     # (arrival time, status from the node)
         self.bno = None         # the same, from bno_compass
         self.gaze = None        # (arrival time, /gaze/state from gaze_node)
+        self.load = console_load.Load()
+        self.load_now = (0.0, self.load.read())   # (when, CPU and memory)
         self.addresses = []
         self.driving = None     # (when it ends, (vx, vy, wz)) from the page
         self.going = None       # the drive to a waypoint asked from the page
@@ -924,6 +936,16 @@ class DebugConsole(Node):
             'person': bool(report.get('person')) if report else False,
             'fps': report.get('fps') if report else None,
             'page': report.get('page', '') if report else '',
+            # Where the eyes (or the head) point, from gaze_node.
+            'source': (report.get('source') or '') if report else '',
+            'yaw': report.get('yaw') if report else None,
+            'pitch': report.get('pitch') if report else None,
+            'raw': (report.get('raw') or '') if report else '',
+            'name': (report.get('name') or '') if report else '',
+            # always / on_demand (its own OAK-D) or lent (navigation's).
+            'mode': (report.get('mode') or 'lent') if report else '',
+            'device': (report.get('device') or '') if report else '',
+            'usb_speed': (report.get('usb_speed') or '') if report else '',
             'hint': '',
         }
         if not running:
@@ -933,27 +955,77 @@ class DebugConsole(Node):
         elif report.get('problem'):
             state.update(
                 status='error', detail=report['problem'],
-                hint='Install gaze: venv/bin/python -m pip install '
+                hint='An older gaze program still holds the port: stop it '
+                     '(kill -INT its gaze_node); gaze starts by itself '
+                     'within 5 s' if 'is taken by' in report['problem']
+                else 'Install gaze: venv/bin/python -m pip install '
                      'mediapipe==1.1.1, then venv/bin/python '
                      'gaze/download_models.py (docs/GAZE.md, Setup)')
         elif state['session'] == 'error':
             state.update(
                 status='error', detail='could not open the camera',
                 hint='Check that the camera driver let go of the OAK-D '
-                     '(/oak/stop_camera); see the gaze_node log')
+                     '(/oak/stop_camera); see the gaze_node log'
+                if state['mode'] == 'lent' else
+                'Check that the gaze OAK-D (plugged in directly, serial '
+                'in oak_devices.py) is connected; see the gaze_node log')
         elif 'voice_node' in self.nodes and use_gaze is False:
             state.update(
                 status='warn', detail='voice node does not ask gaze',
                 hint='Switch gaze off and on again here, or start with '
                      '--gaze')
-        else:
+        elif state['mode'] == 'lent':
             state.update(status='ok', detail={
                 'idle': 'ready: camera with navigation',
                 'acquiring': 'taking the camera from navigation',
                 'running': 'watching: camera lent to gaze',
                 'releasing': 'giving the camera back to navigation',
             }.get(state['session'], state['session'] or 'ready'))
+        else:
+            state.update(status='ok', detail={
+                'idle': 'ready: opens its camera while the robot listens',
+                'acquiring': 'opening the gaze camera',
+                'running': 'watching: own camera, always on'
+                if state['mode'] == 'always' else 'watching: own camera',
+                'releasing': 'closing the gaze camera',
+            }.get(state['session'], state['session'] or 'ready'))
+            if report.get('slow_link'):
+                state.update(
+                    status='warn',
+                    hint=f'{report["slow_link"]}: too slow for both cameras '
+                         'at once, so gaze watches only while the robot '
+                         'listens. Plug the cameras into USB 3 ports')
         return state
+
+    def load_state(self):
+        """Return the CPU share and memory use, read at most each second."""
+        when, state = self.load_now
+        if time.monotonic() - when >= LOAD_EVERY_S:
+            state = self.load.read()
+            self.load_now = (time.monotonic(), state)
+        return state
+
+    def gaze_jpeg(self, panel):
+        """
+        Return gaze.py's latest picture of a panel as JPEG bytes, or None.
+
+        ``camera`` is the camera with the face and the gaze drawn on it,
+        ``field`` the room from above with the tables and the ray.
+        """
+        if panel not in GAZE_PANELS or not self.gaze:
+            return None
+        page = self.gaze[1].get('page') or ''
+        if not page.startswith('http://127.0.0.1:'):
+            return None
+        try:
+            with urllib.request.urlopen(
+                    f'{page}/frame/{panel}', timeout=1.0) as reply:
+                # An older gaze.py answers any path with its page.
+                if reply.headers.get_content_type() != 'image/jpeg':
+                    return None
+                return reply.read()
+        except (OSError, urllib.error.URLError):
+            return None
 
     def bno_state(self, now):
         """Return the BNO08x compass's status, detail and info."""
@@ -1101,16 +1173,22 @@ class DebugConsole(Node):
                     ['Voice asks gaze', {True: 'yes', False: 'no'}.get(
                         gaze['use_gaze'], '—')],
                     ['Looking at', gaze['table'] or '—'],
-                    ['Gaze page', gaze['page'] or '—'],
+                    ['Camera', {'always': 'own OAK-D, always on',
+                                'on_demand': 'own OAK-D, while listening',
+                                'lent': "navigation's OAK-D, lent"}.get(
+                        gaze['mode'], '—') + (
+                        f' · {gaze["usb_speed"]}' if gaze['usb_speed']
+                        else '')],
                 ]
                 if gaze['hint']:
                     entry['hint'] = gaze['hint']
                 elif not gaze['running']:
                     entry['hint'] = (
-                        'While the robot listens, the OAK-D is lent to gaze '
-                        'to see which table the user looks at; a FETCH_TABLE '
-                        'then goes to that table. Needs the voice node and '
-                        'the waypoints table_left / table_right')
+                        'Gaze has its own OAK-D (plugged in directly) and '
+                        'sees which table the user looks at while giving a '
+                        'command; a FETCH_TABLE then goes to that table. '
+                        'Needs the voice node and the waypoints table_left '
+                        '/ table_right')
             if key == 'bno':
                 bno = self.bno_state(now)
                 entry['status'] = bno['status']
@@ -2105,6 +2183,8 @@ class DebugConsole(Node):
     def _tool_command(self, executable):
         if executable == '@record':
             return [str(self.get_parameter('record_script').value)]
+        if executable == '@wake_turn':
+            return [sys.executable, '-u', str(WAKE_TURN_SCRIPT), '--robot']
         return [str(Path(get_package_prefix('mlkdrg_control')) / 'lib'
                     / 'mlkdrg_control' / executable)]
 
@@ -2118,7 +2198,9 @@ class DebugConsole(Node):
              'params': {name: list(limits)
                         for name, limits in tool['params'].items()},
              'texts': list(tool.get('texts', {})),
-             'available': key != 'record' or os.path.isfile(script)}
+             'available': (os.path.isfile(script) if key == 'record'
+                           else WAKE_TURN_SCRIPT.is_file()
+                           if key == 'wake_turn' else True)}
             for key, tool in console_tools.TOOLS.items()
         ]
         return state
@@ -2308,6 +2390,7 @@ class DebugConsole(Node):
             },
             'voice': dict(self.voice),
             'gaze': self.gaze_state(time.monotonic()),
+            'load': self.load_state(),
             'drive': dict(
                 zip(('topic', 'listening'), self._drive_output()[1:]),
                 max_linear=DRIVE_MAX_LINEAR, max_angular=DRIVE_MAX_ANGULAR,
@@ -2578,6 +2661,12 @@ def make_handler(console):
                     self._send(200, picture, 'image/png')
             elif path == '/api/camera.jpg':
                 picture = console.camera_jpeg(query.partition('&')[0])
+                if picture is None:
+                    self._json({'error': 'NO_PICTURE'}, 404)
+                else:
+                    self._send(200, picture, 'image/jpeg')
+            elif path == '/api/gaze.jpg':
+                picture = console.gaze_jpeg(query.partition('&')[0])
                 if picture is None:
                     self._json({'error': 'NO_PICTURE'}, 404)
                 else:

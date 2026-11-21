@@ -59,8 +59,25 @@ function words() {
   if (current && VIEWS[current].enter) VIEWS[current].enter();
 }
 
+// CPU and memory of the robot's computer, in the top bar.
+function gauge(id, label, percent) {
+  const known = typeof percent === 'number';
+  $(id).className = 'gauge' + (!known ? ' off' : percent >= 90 ? ' error' : percent >= 75 ? ' warn' : '');
+  $(id).querySelector('.meter i').style.height = (known ? Math.min(100, percent) : 0) + '%';
+  $(id).lastElementChild.textContent = `${label} ${known ? Math.round(percent) + '%' : '—'}`;
+}
+function loads() {
+  const load = (store.connected && store.snap && store.snap.load) || {};
+  const gb = bytes => (bytes / 1024 ** 3).toFixed(1);
+  gauge('load-cpu', 'CPU', load.cpu_percent);
+  gauge('load-mem', T('Mem', '内存'), load.mem_percent);
+  $('chip-load').title = T(`The robot's computer. CPU: all ${load.cores || '?'} cores together.`, `机器人电脑。CPU：${load.cores || '?'} 个核合计。`)
+    + (load.mem_total ? T(` Memory: ${gb(load.mem_used)} of ${gb(load.mem_total)} GB in use.`, ` 内存：已用 ${gb(load.mem_used)} / ${gb(load.mem_total)} GB。`) : '');
+}
+
 function header() {
   const snap = store.snap, link = $('chip-link');
+  loads();
   if (!store.connected || !snap) {
     link.firstElementChild.className = 'dot error';
     link.lastElementChild.textContent = T('Console backend not answering', '控制台后端没有应答');
