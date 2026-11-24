@@ -1,0 +1,89 @@
+"""
+The head camera from the main Jetson, as a LeRobot ZMQ camera. No ROS.
+
+The main Jetson publishes the head picture as a normal JPEG
+(``/arm/head/image/compressed``). LeRobot's ZMQ camera
+(``--robot.cameras={head: {type: zmq, ...}}``) wants JSON messages
+``{"timestamps": {name: t}, "images": {name: base64 JPEG}}`` on a ZMQ PUB
+socket, and decodes the JPEG with ``cv2.imdecode`` without converting the
+colours. So the picture is re-encoded with its channels in RGB order, as
+the data collection's OAK-D stream (``commands/_oak_stream.sh``) did:
+the policy then gets RGB, as in training.
+"""
+
+import base64
+import collections
+import time
+
+
+def to_lerobot_jpeg(jpeg, quality=95):
+    """Return the JPEG re-encoded with RGB channel order, or None."""
+    import cv2
+    import numpy as np
+    picture = cv2.imdecode(np.frombuffer(jpeg, dtype=np.uint8),
+                           cv2.IMREAD_COLOR)
+    if picture is None:
+        return None
+    picture = cv2.cvtColor(picture, cv2.COLOR_BGR2RGB)
+    done, encoded = cv2.imencode('.jpg', picture,
+                                 [cv2.IMWRITE_JPEG_QUALITY, int(quality)])
+    return encoded.tobytes() if done else None
+
+
+def message(jpeg, name='head', now=None):
+    """Return the JSON-ready message LeRobot's ZMQ camera reads."""
+    return {
+        'timestamps': {name: time.time() if now is None else now},
+        'images': {name: base64.b64encode(jpeg).decode('ascii')},
+    }
+
+
+class Rate:
+    """Arrivals of something, for its rate and its age."""
+
+    def __init__(self, clock=time.monotonic, window=2.0):
+        self.clock = clock
+        self.window = window
+        self.times = collections.deque(maxlen=200)
+
+    def add(self):
+        """Record one arrival now."""
+        self.times.append(self.clock())
+
+    def age(self):
+        """Return seconds since the last arrival, or None."""
+        return self.clock() - self.times[-1] if self.times else None
+
+    def hz(self):
+        """Return arrivals per second over the window."""
+        now = self.clock()
+        return sum(1 for t in self.times if now - t <= self.window) / (
+            self.window)
+
+
+class HeadRelay:
+    """Serve the head pictures on a local ZMQ PUB socket."""
+
+    def __init__(self, port, name='head'):
+        import zmq
+        self.name = name
+        self.context = zmq.Context()
+        self.socket = self.context.socket(zmq.PUB)
+        self.socket.setsockopt(zmq.LINGER, 0)
+        self.socket.setsockopt(zmq.SNDHWM, 2)
+        self.socket.bind(f'tcp://127.0.0.1:{int(port)}')
+        self.received = Rate()
+
+    def publish(self, jpeg):
+        """Send one picture (a normal JPEG). Returns whether it was sent."""
+        self.received.add()
+        converted = to_lerobot_jpeg(bytes(jpeg))
+        if converted is None:
+            return False
+        self.socket.send_json(message(converted, self.name))
+        return True
+
+    def close(self):
+        """Close the socket."""
+        self.socket.close(0)
+        self.context.term()
