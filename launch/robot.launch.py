@@ -14,7 +14,7 @@ The whole robot from one launch file.
 
 ``arm`` picks the arm:
 
-* ``none`` (default): no arm. A task that needs it fails at that step.
+* ``none``: no arm. A task that needs it fails at that step.
 * ``remote``: the arm Jetson at ``arm_host`` (docs/ARM_JETSON.md). The
   two arms and their wrist cameras are on it, and it serves
   ``/manipulation/execute`` over the Ethernet link. Here, from
@@ -23,7 +23,7 @@ The whole robot from one launch file.
   ``/arm_station/status``), and the Task Manager checks ``/robot/state``
   before every step, so the base does not drive while the arm Jetson is
   silent or an arm is out.
-* ``local``: the arms, their wrist cameras and the policy on this
+* ``local`` (default): the arms, their wrist cameras and the policy on this
   Jetson: ``arm_station`` runs here with ``config/arm_local.yaml``
   (docs/ARM_JETSON.md, "Local inference"), with the same checks as
   ``remote``.
@@ -150,7 +150,7 @@ def generate_launch_description():
             choices=['task', 'mapping', 'turn'],
         ),
         DeclareLaunchArgument(
-            'arm', default_value='none',
+            'arm', default_value='local',
             choices=['none', 'remote', 'local', 'sim']
         ),
         # sim: MoveTo goals succeed without driving, for dry runs.

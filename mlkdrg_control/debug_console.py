@@ -411,7 +411,7 @@ class DebugConsole(Node):
         # The arm: real (nothing here, or a server started elsewhere),
         # remote (the arm Jetson at arm_host, docs/ARM_JETSON.md), local
         # (arm_station on this Jetson) or sim.
-        declare('arm_mode', 'real')
+        declare('arm_mode', 'local')
         declare('arm_host', '192.168.50.2')
         declare(
             'mouse_device',

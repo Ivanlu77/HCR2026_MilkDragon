@@ -21,7 +21,7 @@ Options:
     ``robot_state`` (``/robot/state``), and makes the Task Manager check
     ``/robot/state`` before every step. ``arm_host`` is its address, for
     the console's link check.
-``arm:=local``
+``arm:=local`` (default)
     The arms, their wrist cameras and the policy on this Jetson: starts
     ``arm_station`` here with ``arm_config`` (default
     ``config/arm_local.yaml``), plus ``arm_head_camera`` and
@@ -30,7 +30,7 @@ Options:
 ``arm:=sim``
     Add the simulated arm and robot state, for running task flows
     without the arm.
-``arm:=real`` (default)
+``arm:=real``
     Start nothing for the arm: whatever serves ``/manipulation/execute``
     is started elsewhere (none: arm steps fail).
 ``pause_after:="['go_to_source', 'pick']"``
@@ -288,7 +288,7 @@ def generate_launch_description():
             'nav', default_value='real', choices=['real', 'sim']
         ),
         DeclareLaunchArgument(
-            'arm', default_value='real',
+            'arm', default_value='local',
             choices=['real', 'remote', 'local', 'sim']
         ),
         # The arm Jetson's address (console's ping); itself with arm:=local.

@@ -44,7 +44,8 @@ overrides the defaults above. Examples:
   start.sh llm:=deepseek
   start.sh arm:=sim          (no arm: its steps succeed without moving)
   start.sh arm:=remote       (the arm Jetson over Ethernet, docs/ARM_JETSON.md)
-  start.sh arm:=local        (arms and policy on this Jetson: config/arm_local.yaml)
+  start.sh arm:=real         (start nothing for the arm; default arm:=local:
+                              arms and policy on this Jetson, config/arm_local.yaml)
   start.sh map:=2            (map set 2; see config/map_sets.yaml)
   start.sh odom:=wheel_gyro  (odometry sources; default: mouse position + wheel yaw)
   start.sh turn_heading:=bno (turns corrected by the BNO08x board; default: phone)
