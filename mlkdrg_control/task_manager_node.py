@@ -214,6 +214,16 @@ class TaskManager(Node):
         goal.timeout_s = float(timeout_s)
         self._send(self.nav_client, goal, command_id)
 
+    def start_back_off(self, command_id, distance_m, timeout_s):
+        """Send a MoveTo goal that drives straight back ``distance_m``."""
+        goal = MoveTo.Goal()
+        goal.task_id = self._task_id()
+        goal.command_id = command_id
+        goal.target_type = 'BACK'
+        goal.x = float(distance_m)
+        goal.timeout_s = float(timeout_s)
+        self._send(self.nav_client, goal, command_id)
+
     def start_arm(self, command_id, operation, target_id, object_name,
                   description, timeout_s):
         """Send an ArmTask goal."""

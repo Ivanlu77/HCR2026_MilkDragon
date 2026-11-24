@@ -1,7 +1,7 @@
 """
 Navigation action server: ``/navigation/move_to`` (``MoveTo.action``).
 
-Three kinds of goal, chosen by ``target_type``:
+Four kinds of goal, chosen by ``target_type``:
 
 ``TURN``
     Turn in place by ``yaw_degrees`` (counter-clockwise positive), closed
@@ -18,6 +18,14 @@ Three kinds of goal, chosen by ``target_type``:
 
     ``turn_heading`` may be changed at run time (the debug console does),
     but not while a goal runs.
+
+``BACK``
+    Drive straight back ``x`` metres (positive), measured on
+    ``back_odom_topic`` (the EKF's position: the floor mouse), at
+    ``back_speed`` m/s. Used after the arm has worked: the
+    base then stands right at the object, and Nav2 would see it as an
+    obstacle ahead and refuse to start. Needs only the base; it is not
+    simulated by ``simulate_navigation``, like ``TURN``.
 
 ``WAYPOINT`` / ``POSE``
     Drive to a named waypoint or a map pose with Nav2's
@@ -134,6 +142,9 @@ class MoveToServer(Node):
         # After Nav2: turn to the goal's heading if off by more than this
         # (degrees, measured in the map). 0 switches the correction off.
         declare('final_heading_tolerance_deg', 2.0)
+        declare('back_speed', 0.1)          # m/s, BACK goals
+        declare('back_max_m', 1.0)          # longer BACK goals are refused
+        declare('back_odom_topic', '/odometry/filtered')
 
         self.map_frame = str(self.get_parameter('map_frame').value)
         self.base_frame = str(self.get_parameter('base_frame').value)
@@ -142,6 +153,7 @@ class MoveToServer(Node):
         self.turn = None      # the turn in progress, run by _turn_tick
         self.estimator = base_turn.HeadingEstimator()
         self.matched = False
+        self.position = None   # (received at, x, y) from back_odom_topic
         heading = str(self.get_parameter('turn_heading').value)
         if heading not in TURN_HEADINGS:
             raise ValueError(
@@ -159,6 +171,10 @@ class MoveToServer(Node):
         self.create_subscription(
             Odometry, str(self.get_parameter('wheel_odom_topic').value),
             self._on_wheel_odom, 50, callback_group=self.group,
+        )
+        self.create_subscription(
+            Odometry, str(self.get_parameter('back_odom_topic').value),
+            self._on_position, 50, callback_group=self.group,
         )
         # Both compasses, so that either can be chosen at run time; only
         # the chosen one is used.
@@ -230,6 +246,10 @@ class MoveToServer(Node):
     def _now(self):
         return self.get_clock().now().nanoseconds * 1e-9
 
+    def _on_position(self, message):
+        position = message.pose.pose.position
+        self.position = (self._now(), position.x, position.y)
+
     def _on_wheel_odom(self, message):
         self.estimator.add_wheel(
             stamp_seconds(message.header.stamp),
@@ -268,6 +288,8 @@ class MoveToServer(Node):
             if goal.target_type == 'TURN':
                 result.turned_degrees = await self._turn(
                     handle, goal.yaw_degrees, goal.timeout_s)
+            elif goal.target_type == 'BACK':
+                await self._back_off(handle, goal.x, goal.timeout_s)
             elif goal.target_type in ('WAYPOINT', 'POSE'):
                 await self._navigate(handle)
             else:
@@ -407,6 +429,72 @@ class MoveToServer(Node):
                 stage='TURNING',
                 angle_remaining_degrees=math.degrees(error),
             ))
+
+    # ---- backing off -------------------------------------------------
+
+    async def _back_off(self, handle, distance, timeout_s=0.0):
+        """Drive straight back ``distance`` metres on back_odom_topic."""
+        param = self.get_parameter
+        if (not math.isfinite(distance) or distance <= 0
+                or distance > float(param('back_max_m').value)):
+            raise GoalError('INVALID_TARGET')
+        speed = abs(float(param('back_speed').value))
+        if speed <= 0:
+            raise GoalError('INVALID_TARGET')
+        odom_timeout = float(param('odom_timeout_s').value)
+        period = 1.0 / float(param('control_rate_hz').value)
+        timeout = timeout_s if timeout_s > 0 else 3.0 * distance / speed + 3.0
+
+        def position():
+            if self.position is None:
+                return None
+            received, x, y = self.position
+            if self._now() - received > odom_timeout:
+                return None
+            return x, y
+
+        deadline = time.monotonic() + 2.0
+        start = position()
+        while start is None:
+            if time.monotonic() > deadline:
+                raise GoalError('NO_ODOMETRY')
+            await self._sleep(0.05)
+            start = position()
+
+        self.get_logger().info(
+            f'Backing off {distance:.2f} m at {speed:.2f} m/s')
+        feedback = MoveTo.Feedback(stage='MOVING')
+        deadline = time.monotonic() + timeout
+        command = Twist()
+        command.linear.x = -speed
+        travelled = 0.0
+        ticks = 0
+        while True:
+            now = position()
+            if now is None:
+                failure = 'NO_ODOMETRY'
+            else:
+                travelled = math.hypot(now[0] - start[0], now[1] - start[1])
+                failure = None
+            if failure is None and travelled >= distance:
+                break
+            if handle.is_cancel_requested:
+                failure = 'CANCELED'
+            elif failure is None and time.monotonic() > deadline:
+                failure = 'TIMEOUT'
+            if failure:
+                self._stop_base()
+                self.get_logger().info(
+                    f'Backed off {travelled:.2f} of {distance:.2f} m')
+                raise GoalError(failure)
+            self.cmd_pub.publish(command)
+            ticks += 1
+            if ticks % 10 == 0:
+                feedback.distance_remaining_m = float(distance - travelled)
+                handle.publish_feedback(feedback)
+            await self._sleep(period)
+        self._stop_base()
+        self.get_logger().info(f'Backed off {travelled:.2f} m')
 
     # ---- navigation --------------------------------------------------
 

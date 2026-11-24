@@ -102,20 +102,19 @@ Step names are what breakpoints and `/task/status.step` use.
 
 | Task | Steps after `turn_to_user` and `listen` |
 |---|---|
-| `FETCH_BOX` / `FETCH_TABLE` | `go_to_source` → `pick` → `go_to_user` → `present_tray` → `wait_take` → `return_home` |
+| `FETCH_BOX` / `FETCH_TABLE` | `go_to_source` → `pick` → `go_to_user` → `wait_take` → `return_home` |
 | `TURN_OFF_LIGHT` | `go_to_switch` → `switch_off` → `return_home` |
-| `THROW_TRASH` | `go_to_user` → `present_tray` → `wait_load` → `go_to_bin` → `drop` → `return_home` |
+| `THROW_TRASH` | `go_to_user` → `wait_load` → `go_to_bin` → `drop` → `return_home` |
 
 | Step | Goal sent |
 |---|---|
 | `go_to_source` | MoveTo `WAYPOINT` `box` or `table` |
 | `go_to_user` / `go_to_bin` / `go_to_switch` / `return_home` | MoveTo `WAYPOINT` `user_delivery` / `rubbish_bin` / `light_switch` / `home` |
-| `present_tray` | MoveTo `TURN` 180° |
 | `pick` / `drop` / `switch_off` | ArmTask `PICK_TO_TRAY` / `DROP_TRASH` / `TURN_OFF_LIGHT`, with `target_id` = the last waypoint |
 | `wait_take` / `wait_load` | none: waits for `CONFIRM` |
 
-The `user_delivery` waypoint should leave the robot **facing** the user;
-`present_tray` then turns the tray round. The table is `TASK_FLOWS` in
+The `user_delivery` waypoint should leave the tray within the user's
+reach: there is no turn before the hand-over. The table is `TASK_FLOWS` in
 `mlkdrg_control/task_fsm.py`.
 
 ## 5. Breakpoints

@@ -46,6 +46,9 @@ class FakeIo:
             ('nav', command_id, target_type, waypoint, yaw_degrees)
         )
 
+    def start_back_off(self, command_id, distance_m, timeout_s):
+        self.goals.append(('nav', command_id, 'BACK', '', distance_m))
+
     def start_arm(self, command_id, operation, target_id, object_name,
                   description, timeout_s):
         self.goals.append(
@@ -85,7 +88,7 @@ class FakeIo:
 def setup():
     """Return a state machine with fake io and clock."""
     io, clock = FakeIo(), FakeClock()
-    return TaskFsm(io, FsmConfig(), clock), io, clock
+    return TaskFsm(io, FsmConfig(back_off_m=0.0), clock), io, clock
 
 
 def finish(fsm, io, success=True, error=''):
@@ -223,21 +226,18 @@ def test_turn_off_light_flow(setup):
 
 
 def test_throw_trash_collects_from_the_user_first(setup):
-    """Drive to the user, present the tray, wait, then go to the bin."""
+    """Drive to the user, wait for the trash, then go to the bin."""
     fsm, io, _ = setup
     fsm.submit('THROW_TRASH')
     assert io.goals[-1][2:4] == ('WAYPOINT', 'user_delivery')
     finish(fsm, io)
-    assert io.goals[-1][2:5] == ('TURN', '', 180.0)
-    assert fsm.state == 'NAVIGATING'
-    finish(fsm, io)
     assert fsm.state == 'WAIT_LOAD'
-    assert len(io.goals) == 2
+    assert len(io.goals) == 1
 
     # A wake word now must not turn the tray away from the user.
     assert fsm.wake(True, 170.0) == (True, False, '')
     assert fsm.state == 'WAIT_LOAD'
-    assert len(io.goals) == 2
+    assert len(io.goals) == 1
     assert fsm.control('', 'CONFIRM') == (True, 'NAVIGATING', '')
     assert io.goals[-1][2:4] == ('WAYPOINT', 'rubbish_bin')
     finish(fsm, io)
@@ -248,7 +248,7 @@ def test_throw_trash_collects_from_the_user_first(setup):
     assert fsm.state == 'IDLE'
 
 
-def test_fetch_presents_the_tray_and_waits_for_the_user(setup):
+def test_fetch_waits_for_the_user_at_the_delivery_point(setup):
     """A fetch task goes home only after the user says they took it."""
     fsm, io, _ = setup
     fsm.submit('FETCH_TABLE', object_name='pen', description='red')
@@ -257,8 +257,6 @@ def test_fetch_presents_the_tray_and_waits_for_the_user(setup):
     assert io.goals[-1] == ('arm', 'arm_002', 'PICK_TO_TRAY', 'table', 'pen')
     finish(fsm, io)
     assert io.goals[-1][3] == 'user_delivery'
-    finish(fsm, io)
-    assert io.goals[-1][2:5] == ('TURN', '', 180.0)
     finish(fsm, io)
     assert fsm.state == 'WAIT_TAKE'
 
@@ -405,7 +403,7 @@ def test_missing_server_fails_after_a_short_wait(setup):
 
 def checked(io, clock):
     """Return a state machine that checks /robot/state."""
-    return TaskFsm(io, FsmConfig(require_robot_state=True), clock)
+    return TaskFsm(io, FsmConfig(require_robot_state=True, back_off_m=0.0), clock)
 
 
 def test_base_does_not_move_with_the_arms_out():
@@ -505,7 +503,8 @@ def test_tray_emptying_on_the_way_is_a_failure():
 def paused_setup(*steps, start_at=''):
     """Return a state machine with breakpoints after ``steps``."""
     io, clock = FakeIo(), FakeClock()
-    config = FsmConfig(debug_pause_after=steps, debug_start_at=start_at)
+    config = FsmConfig(debug_pause_after=steps, debug_start_at=start_at,
+                       back_off_m=0.0)
     return TaskFsm(io, config, clock), io, clock
 
 
@@ -520,9 +519,7 @@ def test_breakpoint_pauses_after_a_step_until_continue():
     assert len(io.goals) == 1
     assert fsm.submit('TURN_OFF_LIGHT') == (False, '', 'BUSY')
     assert fsm.wake(True, 90.0) == (False, False, 'BUSY')
-    assert fsm.control('', 'CONTINUE') == (True, 'NAVIGATING', '')
-    assert io.goals[-1][2] == 'TURN'
-    finish(fsm, io)
+    assert fsm.control('', 'CONTINUE') == (True, 'WAIT_LOAD', '')
     assert fsm.state == 'WAIT_LOAD'
 
 
@@ -545,9 +542,8 @@ def test_breakpoint_after_a_hand_over():
     fsm, io, _ = paused_setup('wait_load')
     fsm.submit('THROW_TRASH')
     finish(fsm, io)
-    finish(fsm, io)
     assert fsm.control('', 'CONFIRM') == (True, 'PAUSED', '')
-    assert len(io.goals) == 2
+    assert len(io.goals) == 1
 
 
 def test_breakpoints_in_the_interaction():
@@ -626,7 +622,7 @@ def test_start_at_must_be_a_step_of_the_task():
 def gated():
     """Return a state machine where a wake word needs ARM first."""
     io, clock = FakeIo(), FakeClock()
-    return TaskFsm(io, FsmConfig(wake_needs_start=True), clock), io, clock
+    return TaskFsm(io, FsmConfig(wake_needs_start=True, back_off_m=0.0), clock), io, clock
 
 
 def test_wake_word_starts_nothing_until_armed(gated):
@@ -699,7 +695,7 @@ def test_without_the_gate_any_wake_word_is_taken(setup):
 def aligning():
     """Return a state machine that aligns at the box and the table."""
     io, clock = FakeIo(), FakeClock()
-    config = FsmConfig(align_waypoints=('box', 'table'))
+    config = FsmConfig(align_waypoints=('box', 'table'), back_off_m=0.0)
     return TaskFsm(io, config, clock), io, clock
 
 
@@ -726,8 +722,6 @@ def test_align_only_at_the_listed_waypoints(aligning):
     finish(fsm, io)               # align
     finish(fsm, io)               # pick
     assert io.goals[-1][2:4] == ('WAYPOINT', 'user_delivery')
-    finish(fsm, io)
-    assert io.goals[-1][2:5] == ('TURN', '', 180.0)
     finish(fsm, io)
     fsm.control('', 'CONFIRM')
     finish(fsm, io)               # home
@@ -819,3 +813,60 @@ def test_breakpoint_after_the_drive_comes_after_its_align(aligning):
     finish(fsm, io)
     assert fsm.state == 'PAUSED'
     assert fsm.control('', 'CONTINUE') == (True, 'MANIPULATING', '')
+
+
+# ---- backing off after the arm ----------------------------------------
+
+
+@pytest.fixture
+def backing():
+    """Return a state machine that backs off 0.3 m after the arm."""
+    io, clock = FakeIo(), FakeClock()
+    return TaskFsm(io, FsmConfig(back_off_m=0.3), clock), io, clock
+
+
+def test_fetch_backs_off_after_the_pick_before_driving_on(backing):
+    """The base leaves the object straight back, then drives to the user."""
+    fsm, io, _ = backing
+    fsm.submit('FETCH_BOX', 'cup')
+    finish(fsm, io)               # box
+    finish(fsm, io)               # pick
+    assert io.goals[-1][2:5] == ('BACK', '', 0.3)
+    assert fsm.state == 'NAVIGATING'
+    assert fsm.status()['step'] == 'back_off'
+    finish(fsm, io)               # back off
+    assert io.goals[-1][2:4] == ('WAYPOINT', 'user_delivery')
+
+
+@pytest.mark.parametrize('task, before', [
+    ('TURN_OFF_LIGHT', 2),        # switch, switch_off
+    ('THROW_TRASH', 4),           # user, wait_load, bin, drop
+])
+def test_every_arm_operation_is_followed_by_a_back_off(backing, task, before):
+    fsm, io, _ = backing
+    fsm.submit(task)
+    for _ in range(before):
+        if fsm.state == 'WAIT_LOAD':
+            fsm.control('', 'CONFIRM')
+        else:
+            finish(fsm, io)
+    assert io.goals[-1][2] == 'BACK'
+    finish(fsm, io)
+    assert io.goals[-1][2:4] == ('WAYPOINT', 'home')
+
+
+def test_a_failed_back_off_fails_the_task(backing):
+    fsm, io, _ = backing
+    fsm.submit('TURN_OFF_LIGHT')
+    finish(fsm, io)               # switch
+    finish(fsm, io)               # switch_off
+    finish(fsm, io, False, 'NO_ODOMETRY')
+    assert fsm.state == 'FAILED'
+
+
+def test_no_back_off_when_the_distance_is_zero(setup):
+    fsm, io, _ = setup            # back_off_m=0
+    fsm.submit('FETCH_BOX', 'cup')
+    finish(fsm, io)               # box
+    finish(fsm, io)               # pick
+    assert io.goals[-1][2:4] == ('WAYPOINT', 'user_delivery')

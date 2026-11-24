@@ -211,8 +211,8 @@ that step: the robot stands still and no timeout runs.
 | Task | Steps |
 |---|---|
 | Before every task | `turn_to_user`, `listen` |
-| `FETCH_BOX`, `FETCH_TABLE` | `go_to_source`, `pick`, `go_to_user`, `present_tray`, `wait_take`, `return_home` |
-| `THROW_TRASH` | `go_to_user`, `present_tray`, `wait_load`, `go_to_bin`, `drop`, `return_home` |
+| `FETCH_BOX`, `FETCH_TABLE` | `go_to_source`, `pick`, `go_to_user`, `wait_take`, `return_home` |
+| `THROW_TRASH` | `go_to_user`, `wait_load`, `go_to_bin`, `drop`, `return_home` |
 | `TURN_OFF_LIGHT` | `go_to_switch`, `switch_off`, `return_home` |
 
 In the console:
@@ -247,7 +247,7 @@ Suggested order for bringing the robot up:
 | 1. Direction and turn | `nomap --hw --voice`, breakpoint `turn_to_user` | The robot faces the speaker. If not, calibrate the direction |
 | 2. Understanding | `sim --voice`, LLM mode, breakpoint on `understand` | The task shown matches what was said |
 | 3. Each drive | `full arm:=sim`, single step | Position and heading at every waypoint |
-| 4. Hand-over | same, breakpoint `present_tray` | The tray faces the user after the 180° turn |
+| 4. Hand-over | same, breakpoint `go_to_user` | The tray is within the user's reach on arrival |
 | 5. Arm | `nav:=sim`, Start here at `pick`, `drop` or `switch_off` | Place the robot by hand; only the arm works |
 | 6. Whole task | no breakpoints | Runs through |
 
