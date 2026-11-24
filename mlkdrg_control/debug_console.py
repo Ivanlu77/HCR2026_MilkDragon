@@ -23,7 +23,7 @@ into the phone app), which phone is sending, and whether its readings
 are being used. A module that something else started (a launch file) is
 shown as running but cannot be switched off from the page. To add a
 switch, add an entry to ``SWITCHES``. The BNO08x board's compass
-(``bno_compass``, a GY-BNO08X on a USB Arduino Nano) is another.
+(``esp32_imu``, a GY-BNO08X on a USB ESP32-C3) is another.
 
 The page also chooses what corrects the wheel heading when the MoveTo
 server turns in place (``turn_heading``, see ``TURN_HEADINGS``): the
@@ -82,6 +82,7 @@ import sys
 import threading
 import time
 import urllib.error
+from urllib.parse import parse_qs
 import urllib.request
 
 from ament_index_python.packages import (
@@ -91,11 +92,13 @@ from ament_index_python.packages import (
 from geometry_msgs.msg import Twist
 from mlkdrg_control import (
     align_slots,
-    arm_motions,
+    arm_instructions,
     console_app,
+    console_arm,
     console_camera,
     console_load,
     console_prereq,
+    console_probe,
     console_skin,
     console_tools,
     map_sets,
@@ -126,14 +129,13 @@ from rclpy.qos import (
 )
 from rtabmap_msgs.msg import Info as RtabmapInfo
 from rtabmap_msgs.srv import LoadDatabase
-from sensor_msgs.msg import CameraInfo, CompressedImage, Image, Imu, JointState
+from sensor_msgs.msg import CameraInfo, CompressedImage, Image, Imu
 from std_msgs.msg import Bool, Empty, String
 from std_srvs.srv import Trigger
 from tf2_ros import Buffer, TransformException, TransformListener
-from trajectory_msgs.msg import JointTrajectory
 from xlerobot_interfaces.action import ApproachObject, ArmTask, MoveTo
-from xlerobot_interfaces.msg import RobotState, TaskStatus
-from xlerobot_interfaces.srv import SubmitTask, TaskControl
+from xlerobot_interfaces.msg import ArmStationStatus, RobotState, TaskStatus
+from xlerobot_interfaces.srv import ArmCommand, SubmitTask, TaskControl
 
 try:    # the identification packages are built separately
     from object_locator_interfaces.msg import DetectedObjectArray
@@ -162,7 +164,8 @@ CALL_TIMEOUT_S = 3.0
 LOAD_TIMEOUT_S = 90.0           # RTAB-Map reading a large database
 LOGGED_NODES = (
     'task_manager', 'move_to_server', 'voice_node', 'sim_robot',
-    'phone_compass', 'bno_compass',
+    'phone_compass', 'esp32_imu', 'safety_stop', 'robot_state',
+    'arm_head_camera',
 )
 # Where the global costmap comes from: Nav2 while navigating, the
 # display-only costmap while mapping (launch/mapping_costmap.launch.py).
@@ -208,8 +211,8 @@ SWITCHES = {
     },
     'bno': {
         'name': 'BNO08x compass',
-        'node': 'bno_compass',
-        'executable': 'bno_compass',
+        'node': 'esp32_imu',
+        'executable': 'esp32_imu',
         'params_file': 'config/odometry_sensors.yaml',
     },
     # Which table the user looks at while giving a command (gaze_node,
@@ -241,6 +244,7 @@ SWITCHES = {
 # What each kind of step needs, as ids of the checks below.
 STEP_NEEDS = {
     'TURN': ['task_manager', 'move_to', 'base'],
+    'BACK': ['task_manager', 'move_to', 'base'],
     'LISTEN': ['task_manager'],
     'NAVIGATE': ['task_manager', 'move_to', 'navigation'],
     'MANIPULATE': ['task_manager', 'arm_server'],
@@ -442,10 +446,11 @@ class DebugConsole(Node):
             'wheel_port',
             '/dev/serial/by-id/usb-1a86_USB_Single_Serial_58CD176774-if00',
         )
-        declare(
-            'arm_port',
-            '/dev/serial/by-id/usb-1a86_USB_Single_Serial_58CD176748-if00',
-        )
+        # The arm: real (nothing here, or a server started elsewhere),
+        # remote (the arm Jetson at arm_host, docs/ARM_JETSON.md), local
+        # (arm_station on this Jetson) or sim.
+        declare('arm_mode', 'local')
+        declare('arm_host', '192.168.50.2')
         declare(
             'mouse_device',
             '/dev/input/by-id/usb-PixArt_HP_USB_Optical_Mouse-event-mouse',
@@ -458,12 +463,13 @@ class DebugConsole(Node):
         self.robot_state = None
         self.remote = {}        # (node, parameter) -> value, None if unknown
         self.nodes = set()
+        self.running = {}       # node name -> its namespace
         self.events = collections.deque(maxlen=300)
         self.event_count = 0
         self.voice = {}         # the voice node's latest lines, by kind
         self.children = {}      # switch id -> the process started for it
         self.compass = None     # (arrival time, status from the node)
-        self.bno = None         # the same, from bno_compass
+        self.bno = None         # the same, from esp32_imu
         self.gaze = None        # (arrival time, /gaze/state from gaze_node)
         self.load = console_load.Load()
         self.load_now = (0.0, self.load.read())   # (when, CPU and memory)
@@ -512,8 +518,17 @@ class DebugConsole(Node):
         self._watch('/phone/imu', Imu)
         self._watch('/bno/imu', Imu)
         self._watch('/oak/rgb/camera_info', CameraInfo)
-        self._watch('/so101/joint_states', JointState, self._on_joints)
-        self._watch('/so101/policy_trajectory', JointTrajectory)
+        # The arm Jetson (console_arm): its status, and the head camera
+        # this Jetson sends it.
+        self._watch('/arm/head/image/compressed', CompressedImage)
+        self._watch('/arm_station/status', ArmStationStatus,
+                    self._on_station)
+        self.station = None         # (message, arrival, clock skew)
+        self.arm_mode = str(self.get_parameter('arm_mode').value)
+        self.pinger = console_arm.Pinger(
+            str(self.get_parameter('arm_host').value))
+        if self.arm_mode == 'remote':
+            self.pinger.start()
         self._watch('/robot/state', RobotState, self._on_robot_state)
         self.create_subscription(
             TaskStatus, '/task/status', self._on_status,
@@ -538,6 +553,9 @@ class DebugConsole(Node):
             Bool, '/safety/stop_active', self._on_stop_active, latched
         )
         self.create_subscription(Bool, '/estop', self._on_estop, 5)
+        # Latched by safety_stop: still known after this page restarts.
+        self.create_subscription(
+            Bool, '/safety/estop_latched', self._on_estop, latched)
         self.stop_pub = self.create_publisher(Empty, '/stop', 5)
         # Which sources the odometry filter fuses; odom_select reports it
         # and changes it.
@@ -546,9 +564,22 @@ class DebugConsole(Node):
             String, '/odom/mode', self._on_odom_mode, latched)
         self.odom_pub = self.create_publisher(String, '/odom/set_mode', 5)
         self.estop_pub = self.create_publisher(Bool, '/estop', 5)
+        # The voice node's wake-word test (Debug > Voice): the live score
+        # and direction, and the wake words heard.
+        self.voice_live = None      # (arrival, message)
+        # (number, arrival, score) of every /voice/live, for the graph:
+        # the page asks every few tenths of a second for what is new.
+        self.voice_scores = collections.deque(maxlen=200)
+        self.voice_seq = 0
+        self.wake_heard = collections.deque(maxlen=20)
+        self.create_subscription(
+            String, '/voice/live', self._on_voice_live, 10)
+        self.create_subscription(
+            String, '/voice/wake_heard', self._on_wake_heard,
+            QoSProfile(depth=20, reliability=ReliabilityPolicy.RELIABLE,
+                       durability=DurabilityPolicy.TRANSIENT_LOCAL))
 
         # ---- what the arm, the detector and the tools need ----
-        declare('motions_file', str(arm_motions.DEFAULT_PATH))
         declare('reference_dir', str(Path.home() / '.ros'))
         declare('slots_file', '')       # empty: config/align_slots.yaml
         declare('robot_env_file', str(robot_env.DEFAULT_PATH))
@@ -556,7 +587,7 @@ class DebugConsole(Node):
         # A recording script (the DataCollection branch's
         # commands/record.sh); empty: recording is not offered.
         declare('record_script', '')
-        self.joints = None          # the arm's measured joints
+        self.instructions = None    # the arm's sentences, read once
         self.arm_job = None         # an arm operation asked from the page
         self.arm_count = 0
         self.detections = None      # (arrival time, [objects])
@@ -633,6 +664,13 @@ class DebugConsole(Node):
         self.drive_direct = self.create_publisher(Twist, DRIVE_TOPIC, 10)
         self.drive_mux = self.create_publisher(Twist, DRIVE_MUX_TOPIC, 10)
         self.create_timer(1.0 / DRIVE_RATE_HZ, self._drive_tick)
+        # The Debug workspace: the one module the page has open.
+        self.probe = console_probe.Probe(self)
+        self.trigger_clients = {}
+        # The arm's policy by hand: load / start / stop / unload.
+        self.arm_command = self.create_client(
+            ArmCommand, '/arm_station/command')
+        self.create_timer(0.5, lambda: self.probe.tick(self.running))
         self.create_timer(1.0, self._refresh)
         self._refresh()
 
@@ -671,8 +709,19 @@ class DebugConsole(Node):
     def _on_robot_state(self, message):
         self.robot_state = message
 
-    def _on_joints(self, message):
-        self.joints = list(message.position)
+    def _on_station(self, message):
+        stamp = (message.header.stamp.sec
+                 + message.header.stamp.nanosec * 1e-9)
+        self.station = (message, time.monotonic(),
+                        console_arm.clock_skew(stamp, console_arm.now_s()))
+
+    def station_summary(self, now=None):
+        """Return the arm Jetson's last status for the page, or None."""
+        if self.station is None:
+            return None
+        message, at, skew = self.station
+        now = time.monotonic() if now is None else now
+        return console_arm.station_summary(message, now - at, skew)
 
     def _on_detections(self, message):
         self.detections = (time.monotonic(), [
@@ -699,9 +748,11 @@ class DebugConsole(Node):
             self.status = message
 
     def _on_log(self, message):
-        if message.name in LOGGED_NODES and message.level >= Log.INFO:
+        if message.level >= Log.INFO:
             level = ('ERROR' if message.level >= Log.ERROR else
                      'WARN' if message.level >= Log.WARN else 'INFO')
+            self.probe.log(message.name, level, message.msg, time.time())
+        if message.name in LOGGED_NODES and message.level >= Log.INFO:
             with self.lock:
                 self._event(level, message.name, message.msg)
                 if message.name == 'voice_node':
@@ -716,7 +767,8 @@ class DebugConsole(Node):
         })
 
     def _refresh(self):
-        self.nodes = {name for name, _ in self.get_node_names_and_namespaces()}
+        self.running = dict(self.get_node_names_and_namespaces())
+        self.nodes = set(self.running)
         self.addresses = local_addresses()
         for node, names in self.wanted.items():
             client = self.getters[node]
@@ -775,8 +827,6 @@ class DebugConsole(Node):
 
         path_check('wheel_serial', 'Wheel servo serial port', 'wheel_port',
                    'Check the servo driver board USB cable')
-        path_check('arm_serial', 'Arm serial port', 'arm_port',
-                   'Check the SO-101 driver board USB cable')
         path_check('mouse_dev', 'Optical mouse (odometry)', 'mouse_device',
                    'Install config/99-mlkdrg-odom-mouse.rules, then replug')
 
@@ -805,6 +855,16 @@ class DebugConsole(Node):
                 add(hardware, 'mic_usb', 'reSpeaker microphone array', 'warn',
                     'connected, cannot read the sound direction',
                     'Install config/99-mlkdrg-respeaker.rules, then replug')
+
+        if (self.arm_mode in ('remote', 'local')
+                or self.station is not None):
+            head = self.arrivals['/arm/head/image/compressed']
+            for row in console_arm.checks(
+                    self.station_summary(now),
+                    str(self.get_parameter('arm_host').value),
+                    self.pinger.ok, head.rate(now),
+                    local=self.arm_mode == 'local'):
+                add(hardware, *row)
 
         def running(ready, detail='running'):
             return ('ok', detail) if ready else ('off', 'not started')
@@ -845,8 +905,6 @@ class DebugConsole(Node):
             *running(self.arm.server_is_ready(),
                      'simulated' if 'sim_robot' in self.nodes
                      else 'running'))
-        add(software, 'arm_bridge', 'Arm driver /so101/joint_states',
-            *self._topic('/so101/joint_states', now))
         status, detail = self._topic('/robot/state', now)
         state = self.robot_state
         if status == 'ok' and state is not None:
@@ -1029,7 +1087,7 @@ class DebugConsole(Node):
 
     def bno_state(self, now):
         """Return the BNO08x compass's status, detail and info."""
-        running = 'bno_compass' in self.nodes or self._owned('bno')
+        running = 'esp32_imu' in self.nodes or self._owned('bno')
         topic_status, rate = self._topic('/bno/imu', now)
         report = None
         if self.bno and now - self.bno[0] < 3.0:
@@ -1052,7 +1110,7 @@ class DebugConsole(Node):
             return {'status': 'error',
                     'detail': f'cannot open the serial port: '
                               f'{report["error"]}',
-                    'hint': 'Check the Arduino Nano USB cable',
+                    'hint': 'Check the ESP32 USB cable',
                     'info': info}
         age = report['reading_age_s']
         if age is None or age > 2.0:
@@ -1061,7 +1119,7 @@ class DebugConsole(Node):
             if report['log']:
                 detail += f' (board: {report["log"]})'
             return {'status': 'warn', 'detail': detail,
-                    'hint': 'Check the GY-BNO08X wiring to the Nano',
+                    'hint': 'Check the GY-BNO08X wiring to the ESP32',
                     'info': info}
         if report['bearing_deg'] is None:
             return {'status': 'warn',
@@ -1919,15 +1977,14 @@ class DebugConsole(Node):
         """
         Return what the tasks need beyond running modules.
 
-        Read from the files the arm server and the alignment use, at most
-        every ``PREREQ_KEEP_S`` seconds.
+        The arm's part comes from the arm Jetson's status; the alignment's
+        from its files, read at most every ``PREREQ_KEEP_S`` seconds.
         """
         read_at, value = self.prereq
         now = time.monotonic()
         if value is not None and now - read_at < PREREQ_KEEP_S:
             return self._without_arm_gaps(value)
-        arm = console_prereq.arm_state(
-            str(self.get_parameter('motions_file').value))
+        arm = console_arm.prerequisites(self.station_summary())
         folders = align_slots.model_folders(
             get_package_share_directory('mlkdrg_control'),
             Path(get_package_prefix('mlkdrg_control')).parent.parent,
@@ -1977,19 +2034,13 @@ class DebugConsole(Node):
         return {**value, 'gaps': gaps}
 
     def arm_state(self):
-        """Return the arm's joints and the operation run from the page."""
-        status, _ = self._topic('/so101/joint_states', time.monotonic())
-        joints = self.joints if status == 'ok' else None
-        count = len(arm_motions.JOINTS)
+        """Return the arm server and the operation run from the page."""
         with self.lock:
             job = self.arm_job and {
                 key: self.arm_job[key]
                 for key in ('operation', 'stage', 'done', 'error')
             }
         return {
-            'names': list(arm_motions.JOINTS),
-            'joints': ([round(float(v), 1) for v in joints[:count]]
-                       if joints and len(joints) >= count else None),
             'server': self.arm.server_is_ready(),
             'use_arm': self.remote.get(('task_manager', 'use_arm')),
             'job': job,
@@ -2005,8 +2056,6 @@ class DebugConsole(Node):
                 return {'ok': False, 'error': 'BUSY'}
             if self.arm_job and not self.arm_job['done']:
                 return {'ok': False, 'error': 'ARM_BUSY'}
-        if enabled and not self.arm_state()['joints']:
-            return {'ok': False, 'error': 'NO_JOINT_STATES'}
         if enabled and not self.arm.server_is_ready():
             return {'ok': False, 'error': 'ARM_SERVER_UNAVAILABLE'}
         parameter = Parameter('use_arm', Parameter.Type.BOOL, enabled)
@@ -2022,48 +2071,51 @@ class DebugConsole(Node):
         self._note('INFO', 'Arm steps enabled' if enabled else 'Arm steps skipped')
         return {'ok': True}
 
-    def arm_teach(self, body):
-        """
-        Save the arm's measured pose, as ``arm_teach`` does.
+    def _instruction(self, operation):
+        """Return the sentence the Task Manager would send for it."""
+        if self.instructions is None:
+            path = (Path(get_package_share_directory('mlkdrg_control'))
+                    / 'config' / 'arm_instructions.yaml')
+            try:
+                self.instructions = arm_instructions.load(path)
+            except (OSError, ValueError):
+                self.instructions = {}
+        return arm_instructions.instruction(self.instructions, operation)
 
-        ``what``: ``stow``, ``add``, ``undo`` or ``clear``; the last three
-        with an ``operation``.
-        """
-        what = str(body.get('what', ''))
+    def arm_model(self, body):
+        """Load, start, stop or unload the arm's policy (ArmCommand)."""
+        command = str(body.get('command', '')).upper()
+        if command not in ('LOAD', 'START', 'STOP', 'UNLOAD'):
+            return {'ok': False, 'error': 'UNKNOWN_COMMAND'}
         operation = str(body.get('operation', ''))
-        if what not in ('stow', 'add', 'undo', 'clear'):
-            return {'ok': False, 'error': 'UNKNOWN_TEACH_COMMAND'}
-        if what != 'stow' and operation not in arm_motions.OPERATIONS:
+        if command == 'LOAD' and operation not in arm_instructions.OPERATIONS:
             return {'ok': False, 'error': 'UNKNOWN_OPERATION'}
-        path = str(self.get_parameter('motions_file').value)
+        if command in ('LOAD', 'START') and self._task_running():
+            return {'ok': False, 'error': 'BUSY'}
+        if not self.arm_command.service_is_ready():
+            return {'ok': False, 'error': 'ARM_STATION_UNAVAILABLE'}
+        request = ArmCommand.Request()
+        request.command, request.operation = command, operation
+        instruction = str(body.get('instruction', '')).strip()
+        if command == 'START' and not instruction and operation:
+            instruction = self._instruction(operation)
+        request.instruction = instruction
         try:
-            motions = arm_motions.load(path)
-        except (ValueError, OSError) as error:
-            return {'ok': False, 'error': f'MOTIONS_FILE: {error}'}
-        poses = motions['operations'].setdefault(operation, []) \
-            if operation else None
-        if what in ('stow', 'add'):
-            pose = self.arm_state()['joints']
-            if pose is None:
-                return {'ok': False, 'error': 'NO_JOINT_STATES'}
-            if what == 'stow':
-                motions['stow'] = pose
-            else:
-                poses.append(pose)
-        elif what == 'undo' and poses:
-            poses.pop()
-        elif what == 'clear':
-            poses.clear()
-        try:
-            arm_motions.save(motions, path)
-        except OSError as error:
-            return {'ok': False, 'error': f'MOTIONS_FILE: {error}'}
-        self.prereq = (0.0, None)
-        self._note('INFO', f'Arm teaching: {what} {operation}'.rstrip())
-        return {'ok': True}
+            request.duration_s = max(float(body.get('duration_s') or 0), 0.0)
+        except (TypeError, ValueError):
+            return {'ok': False, 'error': 'BAD_DURATION'}
+        self._note('INFO', f'Arm policy: {command} {operation}'.strip())
+        # LOAD reads both arms first (a few seconds); the rest answer at once.
+        reply = self._call(self.arm_command, request, 60.0)
+        if reply is None:
+            return {'ok': False, 'error': 'ARM_STATION_TIMEOUT'}
+        if not reply.success:
+            self._note('WARN', f'Arm policy {command}: {reply.error}')
+        return {'ok': bool(reply.success), 'error': reply.error,
+                'message': reply.message}
 
     def arm_run(self, body):
-        """Run one taught arm operation, or stop it. Returns a reply."""
+        """Run one arm operation, or stop it. Returns a reply."""
         if body.get('stop'):
             with self.lock:
                 job = self.arm_job
@@ -2073,7 +2125,7 @@ class DebugConsole(Node):
                     job['handle'].cancel_goal_async()
             return {'ok': True}
         operation = str(body.get('operation', ''))
-        if operation not in arm_motions.OPERATIONS:
+        if operation not in arm_instructions.OPERATIONS:
             return {'ok': False, 'error': 'UNKNOWN_OPERATION'}
         if self._task_running():
             return {'ok': False, 'error': 'BUSY'}
@@ -2093,6 +2145,7 @@ class DebugConsole(Node):
             task_id='debug_console',
             command_id=f'console_arm_{self.arm_count:03d}',
             operation=operation, target_id='console',
+            instruction=self._instruction(operation),
         )
 
         def finish(error):
@@ -2273,22 +2326,159 @@ class DebugConsole(Node):
             self._note('WARN', f'Restarting {service} from the console')
         return {'ok': True}
 
-    def policy_state(self):
-        """Return the state of the arm's policy link (ARM_INFERENCE.md)."""
+    def arm_station_state(self):
+        """Return the arm Jetson's side for the page (console_arm)."""
         now = time.monotonic()
-        arrivals = self.arrivals['/so101/policy_trajectory']
-        age = arrivals.age(now)
         return {
-            'bridge': 'so101_bridge' in self.nodes,
-            'joints': self._topic('/so101/joint_states', now)[1],
-            'head': self.count_publishers(
-                '/so101/head/image/compressed') > 0,
-            'wrist': self.count_publishers(
-                '/so101/wrist/image/compressed') > 0,
-            'server': self.count_publishers('/so101/policy_trajectory') > 0,
-            'chunk_age_s': None if age is None else round(age, 1),
-            'chunk_rate_hz': round(arrivals.rate(now), 1),
+            'mode': self.arm_mode,
+            'host': str(self.get_parameter('arm_host').value),
+            'ping': self.pinger.ok,
+            'head_sent_hz': round(
+                self.arrivals['/arm/head/image/compressed'].rate(now), 1),
+            'station': self.station_summary(now),
+            # The sentence each operation's policy is given by default.
+            'instructions': {op: self._instruction(op)
+                             for op in arm_instructions.OPERATIONS},
+            'command_ready': self.arm_command.service_is_ready(),
         }
+
+    def modules_state(self, checks):
+        """Return the Debug workspace's list of modules."""
+        index = {c['id']: c for g in ('hardware', 'software')
+                 for c in checks[g]}
+        return [{
+            'id': m['id'], 'name': m['name'], 'page': m['page'],
+            'start': m['start'], 'checks': list(m['checks']),
+            'cameras': list(m.get('cameras', ())),
+            'actions': list(m.get('actions', ())),
+            'status': console_probe.module_status(m, self.nodes, index),
+        } for m in console_probe.MODULES]
+
+    def module_state(self, query):
+        """Return one module for the Debug workspace (GET /api/module)."""
+        asked = parse_qs(query)
+        module_id = (asked.get('id') or [''])[0]
+        open_topics = [t for t in (asked.get('open') or [''])[0].split(',')
+                       if t]
+        parameters = (asked.get('params') or ['0'])[0] == '1'
+        if not self.probe.want(module_id, open_topics, parameters):
+            return None
+        reply = self.probe.report(module_id, self.running)
+        if module_id == 'arm_link':
+            reply['arm'] = self.arm_link_state()
+        return reply
+
+    def arm_link_state(self):
+        """Return what this Jetson gives the arm Jetson, for the page."""
+        safety = self.safety_state()
+        return {
+            'robot_state': self.robot_observations(),
+            'stop_active': safety['stop_active'],
+            'estop': safety['estop'],
+            'head_sent_hz': round(self.arrivals[
+                '/arm/head/image/compressed'].rate(time.monotonic()), 1),
+            'instructions': {op: self._instruction(op)
+                             for op in arm_instructions.OPERATIONS},
+            'buffers': console_arm.socket_buffers(),
+        }
+
+    def _on_voice_live(self, message):
+        try:
+            live = json.loads(message.data)
+        except ValueError:
+            return
+        now = time.monotonic()
+        with self.lock:
+            self.voice_live = (now, live)
+            self.voice_seq += 1
+            self.voice_scores.append(
+                (self.voice_seq, now, float(live.get('score') or 0.0)))
+
+    def _on_wake_heard(self, message):
+        try:
+            heard = json.loads(message.data)
+        except ValueError:
+            return
+        with self.lock:
+            # A console started late gets the history again: keep one each.
+            if not any(h.get('time') == heard.get('time')
+                       for h in self.wake_heard):
+                self.wake_heard.append(heard)
+
+    def voice_test_state(self, query):
+        """
+        Return the live wake score and direction (GET /api/voice_test).
+
+        ``after=<n>``: only the scores after number n, for the graph.
+        """
+        try:
+            after = int((parse_qs(query).get('after') or ['0'])[0])
+        except ValueError:
+            after = 0
+        now = time.monotonic()
+        with self.lock:
+            heard = list(self.wake_heard)
+            live = None
+            if self.voice_live is not None:
+                arrival, message = self.voice_live
+                live = dict(message, age_s=round(now - arrival, 2))
+            scores = [[n, round(now - t, 2), round(score, 3)]
+                      for n, t, score in self.voice_scores if n > after]
+        return {'live': live, 'heard': heard[::-1], 'scores': scores,
+                'seq': self.voice_seq,
+                'running': 'voice_node' in self.nodes}
+
+    def voice_test(self, body):
+        """Set the voice node's test mode, threshold or min confidence."""
+        values = []
+        if 'test' in body:
+            values.append(Parameter('wake_test', Parameter.Type.BOOL,
+                                    bool(body['test'])))
+        for key, name, low, high in (
+                ('threshold', 'threshold', 0.05, 0.95),
+                ('min_confidence', 'min_doa_confidence', 0.0, 1.0)):
+            if key in body:
+                try:
+                    value = float(body[key])
+                except (TypeError, ValueError):
+                    return {'ok': False, 'error': 'BAD_VALUE'}
+                values.append(Parameter(name, Parameter.Type.DOUBLE,
+                                        min(high, max(low, value))))
+        if body.get('clear'):
+            with self.lock:
+                self.wake_heard.clear()
+        if not values:
+            return {'ok': True}
+        response = self._call(self.set_voice_params, SetParameters.Request(
+            parameters=[v.to_parameter_msg() for v in values]))
+        if response is None:
+            return {'ok': False, 'error': 'VOICE_NODE_UNAVAILABLE'}
+        for result in response.results:
+            if not result.successful:
+                return {'ok': False,
+                        'error': result.reason or 'PARAMETER_REJECTED'}
+        return {'ok': True}
+
+    def module_action(self, body):
+        """Call one of the Debug workspace's test services."""
+        action = str(body.get('action', ''))
+        if action not in console_probe.ACTIONS:
+            return {'ok': False, 'error': 'UNKNOWN_ACTION'}
+        service, timeout = console_probe.ACTIONS[action]
+        client = self.trigger_clients.get(service)
+        if client is None:
+            client = self.trigger_clients[service] = self.create_client(
+                Trigger, service)
+        if not client.service_is_ready():
+            return {'ok': False, 'error': 'SERVICE_UNAVAILABLE',
+                    'service': service}
+        self._note('INFO', f'Debug: calling {service}')
+        reply = self._call(client, Trigger.Request(), timeout)
+        if reply is None:
+            return {'ok': False, 'error': 'SERVICE_TIMEOUT',
+                    'service': service}
+        return {'ok': True, 'success': bool(reply.success),
+                'message': reply.message, 'service': service}
 
     def safety_state(self):
         """Return what the page shows about the safety stop."""
@@ -2423,7 +2613,8 @@ class DebugConsole(Node):
             'cameras': self.camera_sources(),
             'tools': self.tools_state(),
             'config': self.config_state(),
-            'policy': self.policy_state(),
+            'arm_station': self.arm_station_state(),
+            'modules': self.modules_state(checks),
             'events': events,
         }
 
@@ -2608,11 +2799,13 @@ def make_handler(console):
         '/api/stop': console.stop,
         '/api/estop': console.emergency_stop,
         '/api/arm/mode': console.set_arm_mode,
-        '/api/arm/teach': console.arm_teach,
         '/api/arm/run': console.arm_run,
+        '/api/arm/model': console.arm_model,
         '/api/align': console.align,
         '/api/tool': console.tool,
         '/api/config': console.config,
+        '/api/module/action': console.module_action,
+        '/api/voice_test': console.voice_test,
     }
 
     class Handler(BaseHTTPRequestHandler):
@@ -2671,6 +2864,14 @@ def make_handler(console):
                     self._json({'error': 'NO_PICTURE'}, 404)
                 else:
                     self._send(200, picture, 'image/jpeg')
+            elif path == '/api/module':
+                reply = console.module_state(query)
+                if reply is None:
+                    self._json({'error': 'UNKNOWN_MODULE'}, 404)
+                else:
+                    self._json(reply)
+            elif path == '/api/voice_test':
+                self._json(console.voice_test_state(query))
             elif path == '/api/state':
                 after = 0
                 if query.startswith('after='):

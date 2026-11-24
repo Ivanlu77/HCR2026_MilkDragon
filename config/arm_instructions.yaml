@@ -1,0 +1,10 @@
+# The sentence the arm Jetson's policy is given for each arm operation
+# (ArmTask.instruction, see docs/ARM_JETSON.md). A language-conditioned
+# policy (SmolVLA) only works well with the wording it was trained on, so
+# copy the task text of the training dataset here. ACT ignores it.
+#
+# {object}: the object the user asked for (empty: "object"); {place}: the
+# waypoint the robot is at (box, table, light_switch, rubbish_bin).
+PICK_TO_TRAY: "Pick and place the vial from the table to the platform."
+TURN_OFF_LIGHT: "Press the light switch."
+DROP_TRASH: "Pick up the rubbish from the platform and drop it in the bin."

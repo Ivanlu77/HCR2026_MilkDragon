@@ -10,7 +10,7 @@ from std_msgs.msg import String
 
 PARAMS = {'use_gaze': True, 'gaze_wake_words': ['hey_nailong'],
           'look_only': True, 'gaze_hold_s': 15.0, 'gaze_max_s': 28.0,
-          'wake_wiggle': False,
+          'wake_wiggle': False, 'min_doa_confidence': 0.5, 'wake_test': False,
           'gaze_tasks': ['left:TURN_OFF_LIGHT', 'right:THROW_TRASH']}
 
 
@@ -24,7 +24,8 @@ def _node(**params):
         listening_since=None, watching_since=None, decided_by_gaze=False,
         interaction=0,
         wake_client='wake', open_client='open', release_client='release',
-        submit_client='submit', calls=calls, reports=reports)
+        submit_client='submit', calls=calls, reports=reports,
+        wake_pub=SimpleNamespace(publish=lambda message: None))
     node.get_parameter = lambda name: SimpleNamespace(value=values[name])
 
     def call(client, request, timeout=3.0):

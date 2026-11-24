@@ -4,7 +4,6 @@ import sys
 import time
 
 from mlkdrg_control import (
-    arm_motions,
     console_camera,
     console_prereq,
     console_tools,
@@ -12,21 +11,6 @@ from mlkdrg_control import (
 )
 from mlkdrg_control.task_fsm import TASK_FLOWS
 import pytest
-
-
-def test_arm_state_counts_taught_poses(tmp_path):
-    path = tmp_path / 'motions.yaml'
-    assert console_prereq.arm_state(path) == {
-        'stow': False, 'error': '',
-        'operations': {name: 0 for name in arm_motions.OPERATIONS},
-    }
-    arm_motions.save({'stow': [0.0] * 6, 'operations': {
-        'PICK_TO_TRAY': [[1.0] * 6, [2.0] * 6]}}, path)
-    state = console_prereq.arm_state(path)
-    assert state['stow'] and state['operations']['PICK_TO_TRAY'] == 2
-    assert state['operations']['DROP_TRASH'] == 0
-    path.write_text('stow: [1, 2]\n')
-    assert console_prereq.arm_state(path)['error']
 
 
 def test_align_state_reads_slots_models_and_references(tmp_path):

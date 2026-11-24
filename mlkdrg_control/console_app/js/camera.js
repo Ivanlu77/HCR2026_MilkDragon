@@ -2,7 +2,7 @@
 // while it is on screen, and for nothing while it is not.
 import {$, T, esc, store} from './core.js';
 
-const NAMES = {detect: ['Detections', '识别画面'], rgb: ['Camera', '相机'], head: ['Policy: head', '策略：头部'], wrist: ['Policy: wrist', '策略：腕部']};
+const NAMES = {detect: ['Detections', '识别画面'], rgb: ['Camera', '相机'], head: ['Arm: head', '机械臂：头部']};
 const widgets = {};     // element id -> {source, sources, busy, shown}
 
 export function mount(id, sources) {

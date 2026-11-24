@@ -9,10 +9,12 @@ find_package(action_msgs REQUIRED)
 rosidl_generate_interfaces(${PROJECT_NAME}
   "msg/RobotState.msg"
   "msg/TaskStatus.msg"
+  "msg/ArmStationStatus.msg"
   "srv/SubmitTask.srv"
   "srv/TaskControl.srv"
   "srv/Wake.srv"
   "srv/GazeDecision.srv"
+  "srv/ArmCommand.srv"
   "action/MoveTo.action"
   "action/ArmTask.action"
   "action/ApproachObject.action"

@@ -1,0 +1,21 @@
+# Drive the arm's policy by hand (/arm_station/command): the console's
+# Load / Start / Stop / Unload. A task's ArmTask goal does the same steps
+# itself (load if needed, start, wait, return).
+#
+# LOAD    load `operation`'s checkpoint and connect both arms. The arms
+#         must be in the stow pose: where they are now is where every run
+#         brings them back to. Another loaded model is unloaded first.
+# START   run the loaded policy for `duration_s` (0: its configured
+#         duration) with `instruction` ('' : its configured sentence).
+#         `operation` may be '' or must be the loaded one.
+# STOP    end the run: the arms go back to where they were at LOAD and
+#         hold there; the model stays loaded.
+# UNLOAD  go back, let go of the arms (torque off), free the GPU.
+string command
+string operation
+string instruction
+float32 duration_s
+---
+bool success
+string error          # a code, e.g. NOT_LOADED, BASE_NOT_STOPPED ('' on success)
+string message

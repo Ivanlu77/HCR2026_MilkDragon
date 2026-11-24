@@ -1,0 +1,391 @@
+"""Tests for the arm station's ROS-free parts."""
+
+import base64
+import json
+from pathlib import Path
+import sys
+import textwrap
+import time
+
+from arm_station import config as settings
+from arm_station import head_relay
+from arm_station.supervisor import (
+    check_problem, Inputs, load_problem, PolicyProcess, run_json,
+    run_problem, start_problem, stop_reason,
+)
+from arm_station.worker import PolicyWorker
+import pytest
+
+PACKAGED = Path(__file__).resolve().parents[1] / 'config' / (
+    'arm_station.yaml')
+STOW = {side: {joint: 0.0 for joint in settings.JOINTS}
+        for side in settings.SIDES}
+
+
+def checkpoint(folder, kind):
+    folder.mkdir(parents=True)
+    (folder / 'config.json').write_text(json.dumps({'type': kind}))
+    return folder
+
+
+def make_config(tmp_path):
+    config = settings.Config(
+        left_port=str(tmp_path / 'left'), right_port=str(tmp_path / 'right'),
+        left_wrist_camera=str(tmp_path / 'lw'),
+        right_wrist_camera='2', lerobot_python='/venv/bin/python')
+    config.policies['PICK_TO_TRAY'] = settings.Policy(
+        path=str(checkpoint(tmp_path / 'act', 'act')), duration_s=60,
+        instruction='Pick it.', extra_args=['--policy.n_action_steps=50'])
+    config.policies['DROP_TRASH'] = settings.Policy(path='')
+    return config
+
+
+def good_inputs(config):
+    return Inputs(
+        main_age_s=0.1, base_stopped=True, head_age_s=0.05,
+        devices={name: True for name in (
+            'left_arm', 'right_arm', 'left_wrist', 'right_wrist')},
+        ready=settings.ready_operations(config), stow_set=True)
+
+
+# ---- config --------------------------------------------------------------
+
+def test_the_packaged_settings_load():
+    config = settings.load(PACKAGED)
+    assert set(config.policies) == set(settings.OPERATIONS)
+    assert config.policies['PICK_TO_TRAY'].duration_s == 60
+    assert not config.lerobot_python.startswith('~')
+
+
+def test_settings_refuse_typos(tmp_path):
+    path = tmp_path / 'a.yaml'
+    path.write_text('left_prot: /dev/x\n')
+    with pytest.raises(ValueError):
+        settings.load(path)
+    path.write_text('policies:\n  PICK: {path: x}\n')
+    with pytest.raises(ValueError):
+        settings.load(path)
+    path.write_text('policies:\n  PICK_TO_TRAY: {pth: x}\n')
+    with pytest.raises(ValueError):
+        settings.load(path)
+
+
+def test_only_checkpoints_that_exist_are_ready(tmp_path):
+    config = make_config(tmp_path)
+    config.policies['TURN_OFF_LIGHT'] = settings.Policy(
+        path=str(tmp_path / 'missing'))
+    assert settings.ready_operations(config) == {'PICK_TO_TRAY': 'act'}
+
+
+def test_devices_are_there_when_their_nodes_exist(tmp_path):
+    config = make_config(tmp_path)
+    (tmp_path / 'left').write_text('')
+    found = settings.devices(config)
+    assert found['left_arm'] and not found['right_arm']
+    assert not found['left_wrist']
+
+
+def test_the_policy_fits_in_the_goal_timeout(tmp_path):
+    config = make_config(tmp_path)
+    assert settings.duration(config, 'PICK_TO_TRAY', 0.0) == 60.0
+    assert settings.duration(config, 'PICK_TO_TRAY', 200.0) == 60.0
+    # 45 s to load and 10 s to come back: 80 s leave 25 s to act.
+    assert settings.duration(config, 'PICK_TO_TRAY', 80.0) == 25.0
+    assert settings.duration(config, 'PICK_TO_TRAY', 30.0) == 0.0
+
+
+def test_the_rollout_command_is_the_dual_arm_one(tmp_path):
+    config = make_config(tmp_path)
+    command = settings.rollout_command(
+        config, 'PICK_TO_TRAY', 'Pick the vial.', 25.0)
+    assert command[:3] == ['/venv/bin/python', '-m', 'commands.mixed_rollout']
+    assert '--robot.type=mixed_so_follower' in command
+    assert f'--robot.left_arm_config.port={tmp_path / "left"}' in command
+    assert '--task=Pick the vial.' in command
+    assert '--duration=25.0' in command
+    assert command[-1] == '--policy.n_action_steps=50'
+    left = next(arg for arg in command
+                if arg.startswith('--robot.left_arm_config.cameras='))
+    right = next(arg for arg in command
+                 if arg.startswith('--robot.right_arm_config.cameras='))
+    assert f"index_or_path: '{tmp_path / 'lw'}'" in left
+    assert 'index_or_path: 2,' in right       # a number stays a number
+    head = next(arg for arg in command if arg.startswith('--robot.cameras='))
+    assert 'type: zmq' in head and 'port: 5555' in head
+    assert 'camera_name: head' in head
+    # No instruction from the main Jetson: the policy's own.
+    assert '--task=Pick it.' in settings.rollout_command(
+        config, 'PICK_TO_TRAY', '', 25.0)
+
+
+def test_stow_pose_is_saved_and_compared(tmp_path):
+    path = tmp_path / 'stow.yaml'
+    assert settings.load_stow(path) is None
+    settings.save_stow(path, STOW)
+    assert settings.load_stow(path) == STOW
+    near = {side: {'responding': True, 'joints': {
+        joint: 5.0 for joint in settings.JOINTS}} for side in settings.SIDES}
+    assert settings.stowed(near, STOW, 8.0) is True
+    near['right']['joints']['elbow_flex'] = 30.0
+    assert settings.stowed(near, STOW, 8.0) is False
+    near['right'] = {'responding': False, 'joints': None}
+    assert settings.stowed(near, STOW, 8.0) is None
+    assert settings.stowed(None, STOW, 8.0) is None
+    assert settings.stowed(near, None, 8.0) is None
+
+
+# ---- when to start, when to stop --------------------------------------
+
+def test_start_is_refused_for_each_missing_piece(tmp_path):
+    config = make_config(tmp_path)
+    assert start_problem(good_inputs(config), 'PICK_TO_TRAY', config) == ''
+    cases = [
+        ({'busy': True}, 'ARM_BUSY'),
+        ({'estop_latched': True}, 'ESTOP_LATCHED'),
+        ({'estop_latched': True, 'busy': True}, 'ESTOP_LATCHED'),
+        ({'stop_active': True}, 'SAFETY_STOP'),
+        ({'main_age_s': None}, 'MAIN_JETSON_SILENT'),
+        ({'main_age_s': 3.0}, 'MAIN_JETSON_SILENT'),
+        ({'base_stopped': False}, 'BASE_NOT_STOPPED'),
+        ({'devices': {'left_arm': True, 'right_arm': False}},
+         'ARM_NOT_CONNECTED'),
+        ({'devices': {'left_arm': True, 'right_arm': True,
+                      'left_wrist': True}}, 'WRIST_CAMERA_MISSING'),
+        ({'head_age_s': 2.0}, 'NO_HEAD_IMAGES'),
+        ({'stow_set': False}, 'NO_STOW_POSE'),
+    ]
+    for change, expected in cases:
+        inputs = good_inputs(config)
+        for name, value in change.items():
+            setattr(inputs, name, value)
+        assert start_problem(inputs, 'PICK_TO_TRAY', config) == expected
+    assert start_problem(good_inputs(config), 'DROP_TRASH', config) == (
+        'NO_POLICY')
+
+
+def test_the_arms_must_answer_and_start_stowed():
+    reading = {side: {'responding': True} for side in settings.SIDES}
+    assert check_problem(reading, True) == ''
+    assert check_problem(reading, False) == 'NOT_STOWED_AT_START'
+    assert check_problem(reading, None) == 'NOT_STOWED_AT_START'
+    reading['left']['responding'] = False
+    assert check_problem(reading, True) == 'ARM_NOT_RESPONDING'
+    assert check_problem(None, True) == 'ARM_NOT_RESPONDING'
+
+
+def test_a_running_policy_stops_for_the_right_reason(tmp_path):
+    config = make_config(tmp_path)
+    inputs = good_inputs(config)
+    assert stop_reason(inputs, config, False, False) == ''
+    assert stop_reason(inputs, config, True, False) == 'CANCELED'
+    assert stop_reason(inputs, config, False, True) == 'TIMEOUT'
+    inputs.head_age_s = 1.5
+    assert stop_reason(inputs, config, False, False) == 'HEAD_IMAGES_LOST'
+    inputs.main_age_s = 1.5
+    assert stop_reason(inputs, config, False, False) == 'MAIN_JETSON_LOST'
+    inputs.stop_active = True
+    assert stop_reason(inputs, config, False, False) == 'SAFETY_STOP'
+    # The hard stop wins over everything.
+    inputs.estop_latched = True
+    assert stop_reason(inputs, config, True, True) == 'ESTOP_HOLD'
+
+
+# ---- the process -------------------------------------------------------
+
+STAND_IN = textwrap.dedent("""
+    import signal, sys, time
+    def stop(*_):
+        print('going back', flush=True)
+        sys.exit(0)
+    signal.signal(signal.SIGINT, stop)
+    print('acting', flush=True)
+    time.sleep(30)
+""")
+
+
+def test_stop_lets_the_policy_end_and_kill_does_not(tmp_path):
+    command = [sys.executable, '-c', STAND_IN]
+    process = PolicyProcess(command, str(tmp_path), tmp_path / 'a.log')
+    time.sleep(0.5)
+    assert process.running()
+    process.stop()
+    process.stop()                      # once only
+    assert process.wait(timeout=5) == 0
+    assert 'going back' in process.tail()
+    assert 'going back' in (tmp_path / 'a.log').read_text()
+
+    process = PolicyProcess(command, str(tmp_path), tmp_path / 'b.log')
+    time.sleep(0.5)
+    process.kill()
+    assert process.wait(timeout=5) == -9
+    assert process.killed and 'going back' not in process.tail()
+
+
+def test_run_json_takes_the_last_json_line(tmp_path):
+    script = 'print("loading"); print(\'{"left": {"responding": true}}\')'
+    assert run_json([sys.executable, '-c', script], str(tmp_path)) == {
+        'left': {'responding': True}}
+    assert run_json([sys.executable, '-c', 'print("no")'],
+                    str(tmp_path)) is None
+    assert run_json(['/does/not/exist'], str(tmp_path)) is None
+
+
+# ---- head relay ----------------------------------------------------------
+
+def test_the_head_picture_reaches_lerobot_in_rgb():
+    cv2 = pytest.importorskip('cv2')
+    np = pytest.importorskip('numpy')
+    picture = np.zeros((480, 640, 3), np.uint8)
+    picture[:, :, 2] = 200                       # red, in OpenCV's BGR
+    jpeg = cv2.imencode('.jpg', picture)[1].tobytes()
+    converted = head_relay.to_lerobot_jpeg(jpeg)
+    # LeRobot decodes with imdecode and no conversion: it must get RGB.
+    seen = cv2.imdecode(np.frombuffer(converted, np.uint8), cv2.IMREAD_COLOR)
+    assert seen[240, 320, 0] > 150 and seen[240, 320, 2] < 50
+    message = head_relay.message(converted, now=12.5)
+    assert message['timestamps'] == {'head': 12.5}
+    assert base64.b64decode(message['images']['head']) == converted
+    assert head_relay.to_lerobot_jpeg(b'not a jpeg') is None
+
+
+def test_rate_and_age():
+    now = [10.0]
+    rate = head_relay.Rate(clock=lambda: now[0])
+    assert rate.age() is None and rate.hz() == 0
+    for _ in range(10):
+        rate.add()
+        now[0] += 0.1
+    assert rate.age() == pytest.approx(0.1)
+    assert rate.hz() == pytest.approx(5.0)
+
+
+# ---- the policy kept loaded ---------------------------------------------
+
+def test_loading_needs_the_arms_and_running_needs_the_robot(tmp_path):
+    config = make_config(tmp_path)
+    inputs = good_inputs(config)
+    assert load_problem(inputs, 'PICK_TO_TRAY') == ''
+    assert load_problem(inputs, 'DROP_TRASH') == 'NO_POLICY'
+    assert load_problem(inputs) == ''           # any operation
+    # Loading does not care about the base or the heartbeat...
+    inputs.base_stopped, inputs.main_age_s = False, None
+    assert load_problem(inputs, 'PICK_TO_TRAY') == ''
+    # ...but LeRobot reads a head picture as it connects.
+    head, inputs.head_age_s = inputs.head_age_s, None
+    assert load_problem(inputs, 'PICK_TO_TRAY') == 'NO_HEAD_IMAGES'
+    inputs.head_age_s = head
+    # ...a run does.
+    assert run_problem(inputs, config) == 'MAIN_JETSON_SILENT'
+    inputs.main_age_s = 0.1
+    assert run_problem(inputs, config) == 'BASE_NOT_STOPPED'
+    inputs.stow_set = False
+    assert load_problem(inputs, 'PICK_TO_TRAY') == 'NO_STOW_POSE'
+
+
+def test_the_worker_command_is_the_rollout_one_without_a_duration(tmp_path):
+    config = make_config(tmp_path)
+    command = settings.worker_command(config, 'PICK_TO_TRAY', 'Pick it.')
+    rollout = settings.rollout_command(config, 'PICK_TO_TRAY', 'Pick it.', 0)
+    assert command[:3] == ['/venv/bin/python', '-m', 'commands.policy_worker']
+    assert command[3:] == rollout[3:]
+
+
+# A stand-in for commands/policy_worker.py: the same lines in and out.
+WORKER = textwrap.dedent("""
+    import json, sys, time
+    def emit(event, **f):
+        print('@@ ' + json.dumps({'event': event, **f}), flush=True)
+    emit('loading'); print('some LeRobot log line', flush=True)
+    emit('loaded', load_s=0.5, policy_type='act', gpu_mb=200.0)
+    emit('ready', at_start_pose=True)
+    for line in sys.stdin:
+        cmd = json.loads(line)['cmd']
+        if cmd == 'start':
+            emit('running', task=json.loads(line)['task'], duration_s=5.0)
+            emit('stats', gpu_mb=210.0, rss_mb=1900.0, cpu_percent=70.0,
+                 inference_ms=64.0, inference_hz=0.6, control_hz=30.0)
+        elif cmd == 'stop':
+            emit('returning'); time.sleep(0.1); emit('ready', at_start_pose=True)
+        elif cmd == 'unload':
+            emit('unloading'); emit('unloaded', failed=False); break
+""")
+
+
+def test_the_worker_handle_follows_load_run_stop_unload(tmp_path):
+    worker = PolicyWorker([sys.executable, '-c', WORKER], str(tmp_path),
+                          tmp_path / 'w.log', 'PICK_TO_TRAY')
+    assert worker.wait_for(lambda w: w.state == 'READY', 5)
+    assert worker.loaded() and worker.load_s == 0.5
+    assert worker.policy_type == 'act' and worker.at_start_pose
+    worker.start('Pick it.', 5)
+    assert worker.wait_for(lambda w: w.state == 'RUNNING', 5)
+    assert worker.instruction == 'Pick it.' and worker.duration_s == 5.0
+    assert worker.elapsed_s() is not None and not worker.at_start_pose
+    assert worker.wait_for(lambda w: w.stats.get('control_hz') == 30.0, 5)
+    worker.stop()
+    assert worker.wait_for(lambda w: w.state == 'READY', 5)
+    assert worker.at_start_pose and worker.elapsed_s() is None
+    worker.unload()
+    assert worker.wait_for(lambda w: not w.alive(), 5)
+    assert worker.wait_for(lambda w: w.exit_code is not None, 5)
+    assert worker.state == 'UNLOADED' and not worker.loaded()
+    assert 'some LeRobot log line' in (tmp_path / 'w.log').read_text()
+    assert worker.tail() == ['some LeRobot log line']
+
+
+def test_a_killed_worker_is_unloaded_and_a_dead_one_failed(tmp_path):
+    worker = PolicyWorker([sys.executable, '-c', WORKER], str(tmp_path),
+                          tmp_path / 'k.log', 'PICK_TO_TRAY')
+    assert worker.wait_for(lambda w: w.state == 'READY', 5)
+    worker.kill()
+    assert worker.wait_for(lambda w: w.exit_code is not None, 5)
+    assert worker.state == 'UNLOADED' and worker.killed
+
+    crash = 'import sys; print("@@ {\\"event\\": \\"loading\\"}"); sys.exit(3)'
+    worker = PolicyWorker([sys.executable, '-c', crash], str(tmp_path),
+                          tmp_path / 'c.log', 'PICK_TO_TRAY')
+    assert worker.wait_for(lambda w: w.exit_code is not None, 5)
+    assert worker.state == 'FAILED' and '3' in worker.error
+
+
+
+def test_the_rate_can_be_read_while_arrivals_come_in():
+    from arm_station.head_relay import Rate
+    import threading
+    rate, stop, failures = Rate(), threading.Event(), []
+
+    def arrive():
+        while not stop.is_set():
+            rate.add()
+
+    thread = threading.Thread(target=arrive)
+    thread.start()
+    try:
+        for _ in range(20000):
+            rate.hz()
+            rate.age()
+    except RuntimeError as error:
+        failures.append(error)
+    finally:
+        stop.set()
+        thread.join()
+    assert not failures
+
+
+def test_going_to_stow_is_slow_smooth_and_ends_on_the_pose():
+    import importlib
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    tool = importlib.import_module('commands.arm_tool')
+    rest = {joint: 0.0 for joint in tool.JOINTS}
+    out = dict(rest, shoulder_lift=-60.0, gripper=40.0)
+    start, target = {'left': out, 'right': rest}, {'left': rest, 'right': rest}
+    goals = tool.plan_stow(start, target, speed_deg_s=20.0, min_s=4.0)
+    assert len(goals) == 4 * 30                       # 60 deg at 20 deg/s: 3 s < 4 s
+    assert goals[-1] == target
+    lift = [g['left']['shoulder_lift'] for g in goals]
+    speeds = [abs(b - a) * 30 for a, b in zip([-60.0] + lift, lift)]
+    assert max(speeds) <= 1.5 * 60.0 / 4.0 + 1e-6      # smoothstep peak
+    assert speeds[0] < 0.5                            # no jump at the start
+    far = tool.plan_stow({'left': dict(rest, elbow_flex=120.0), 'right': rest},
+                         target, speed_deg_s=20.0, min_s=4.0)
+    assert len(far) == 6 * 30                         # 120 deg at 20 deg/s

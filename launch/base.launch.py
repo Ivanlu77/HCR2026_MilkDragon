@@ -197,10 +197,10 @@ def generate_launch_description():
         ],
     )
 
-    # BNO08x board on a USB Nano: gyro-fused, drift-free heading.
+    # BNO08x board on a USB ESP32-C3: gyro-fused, drift-free heading.
     bno = Node(
         package='mlkdrg_control',
-        executable='bno_compass',
+        executable='esp32_imu',
         # auto: only in the odometry modes that fuse the board.
         condition=IfCondition(PythonExpression([
             "'", LaunchConfiguration('use_bno'),
@@ -294,7 +294,9 @@ def generate_launch_description():
         #   wheel_gyro     wheel encoders + OAK-D gyro
         #   wheel_bno      wheel encoders + BNO08x board
         #   fused          wheels, mice, gyro and compass together
-        DeclareLaunchArgument('odom', default_value='mice'),
+        # mouse_bno: the one mouse fitted gives the position, the BNO08x
+        # IMU the heading (mice needs the second mouse, no longer fitted).
+        DeclareLaunchArgument('odom', default_value='mouse_bno'),
         # Empty: the file of the odom mode. A file name from config/ here
         # replaces it.
         DeclareLaunchArgument('ekf_config', default_value=''),

@@ -428,49 +428,6 @@ def test_robot_observations_count_only_what_is_valid_and_fresh():
     assert DebugConsole.robot_observations(console) is None
 
 
-def teach_console(tmp_path, joints=(1.0, 2.0, 3.0, 4.0, 5.0, 60.0)):
-    path = tmp_path / 'motions.yaml'
-    console = SimpleNamespace(
-        get_parameter=lambda name: SimpleNamespace(value=str(path)),
-        arm_state=lambda: {'joints': None if joints is None
-                           else list(joints)},
-        prereq=(1.0, 'old'), _note=lambda *_: None, path=path,
-    )
-    return console
-
-
-def test_teaching_saves_the_measured_pose_like_arm_teach(tmp_path):
-    from mlkdrg_control import arm_motions
-    console = teach_console(tmp_path)
-    assert DebugConsole.arm_teach(console, {'what': 'stow'})['ok']
-    for _ in range(2):
-        assert DebugConsole.arm_teach(
-            console, {'what': 'add', 'operation': 'PICK_TO_TRAY'})['ok']
-    assert DebugConsole.arm_teach(
-        console, {'what': 'undo', 'operation': 'PICK_TO_TRAY'})['ok']
-    motions = arm_motions.load(console.path)
-    assert motions['stow'] == [1.0, 2.0, 3.0, 4.0, 5.0, 60.0]
-    assert len(motions['operations']['PICK_TO_TRAY']) == 1
-    # What the page shows is read again after a change.
-    assert console.prereq == (0.0, None)
-    assert DebugConsole.arm_teach(
-        console, {'what': 'clear', 'operation': 'PICK_TO_TRAY'})['ok']
-    assert arm_motions.load(console.path)['operations']['PICK_TO_TRAY'] == []
-
-
-def test_teaching_refuses_what_it_cannot_save(tmp_path):
-    silent = teach_console(tmp_path, joints=None)
-    assert DebugConsole.arm_teach(silent, {'what': 'stow'}) == {
-        'ok': False, 'error': 'NO_JOINT_STATES'}
-    assert not silent.path.exists()
-    console = teach_console(tmp_path)
-    assert DebugConsole.arm_teach(
-        console, {'what': 'add', 'operation': 'DANCE'})['error'] == (
-        'UNKNOWN_OPERATION')
-    assert DebugConsole.arm_teach(
-        console, {'what': 'forget'})['error'] == 'UNKNOWN_TEACH_COMMAND'
-
-
 def test_nav_speed_is_a_bounded_percentage():
     """The page's navigation speed is clamped and must be a number."""
     assert nav_speed_percent({'percent': 60}) == 60.0

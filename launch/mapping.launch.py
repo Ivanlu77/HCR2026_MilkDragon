@@ -181,7 +181,7 @@ def generate_launch_description():
         # Odometry sources for the EKF: mice, mouse_compass, mouse_bno,
         # mouse_wheel, wheel, wheel_gyro, wheel_bno or fused. See
         # base.launch.py.
-        DeclareLaunchArgument('odom', default_value='mouse_compass'),
+        DeclareLaunchArgument('odom', default_value='mouse_bno'),
         DeclareLaunchArgument('ekf_config', default_value=''),
         DeclareLaunchArgument('use_compass', default_value='auto'),
         # The BNO08x board's node; auto: in the odom modes that fuse it.

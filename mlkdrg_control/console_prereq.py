@@ -2,37 +2,16 @@
 What the tasks need beyond running modules, for the console. No ROS.
 
 A task can have every module up and every waypoint marked and still fail
-half-way: the arm was never taught the motion, the detector does not know
-the object, or no target distance was saved for the place. This module
-reads those three from the files the robot itself uses, so that the
-console can say so before the run instead of after.
+half-way: the arm Jetson has no policy for the operation, the detector
+does not know the object, or no target distance was saved for the place.
+The arm's part comes from the arm Jetson's status (console_arm); this
+module reads the other two from the files the robot itself uses, so that
+the console can say so before the run instead of after.
 """
 
 from pathlib import Path
 
-from mlkdrg_control import align_slots, arm_motions
-
-
-def arm_state(motions_file=arm_motions.DEFAULT_PATH):
-    """
-    Return what the arm has been taught.
-
-    ``{'stow': bool, 'operations': {name: pose count}, 'error': str}``;
-    ``error`` is set when the file cannot be read.
-    """
-    try:
-        motions = arm_motions.load(motions_file)
-    except (ValueError, OSError) as error:
-        return {'stow': False, 'error': str(error), 'operations': {
-            name: 0 for name in arm_motions.OPERATIONS}}
-    return {
-        'stow': motions['stow'] is not None,
-        'error': '',
-        'operations': {
-            name: len(motions['operations'].get(name) or [])
-            for name in arm_motions.OPERATIONS
-        },
-    }
+from mlkdrg_control import align_slots
 
 
 def reference_depth(path):
@@ -79,8 +58,9 @@ def task_gaps(steps, arm, slots):
     Return what one task's steps lack, as ``[(kind, name), ...]``.
 
     ``steps`` are ``(kind, target, name)`` as in ``task_fsm.TASK_FLOWS``.
+    ``arm`` is ``console_arm.prerequisites``.
     Kinds: ``'stow'`` (no stow pose: the base will not move),
-    ``'motion'`` (arm operation with no taught poses), ``'reference'``
+    ``'motion'`` (arm operation with no policy), ``'reference'``
     (a place whose object the detector knows but with no saved
     distance: the run would fail there with NO_REFERENCE).
     A place whose object the detector does not know is not a gap: the

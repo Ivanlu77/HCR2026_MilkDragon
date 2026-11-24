@@ -41,7 +41,7 @@ export function build() {
       <div class="card">
         <h2>${T('What each task still needs', '每个任务还差什么')}</h2>
         <div id="t-ready"></div>
-        <p class="fine">${T('Checked: the modules each step uses, the places it drives to, the arm motions taught, and the alignment distance where the detector knows the object. Where it does not know the object, the arm starts straight after the drive.', '检查了：每一步用到的模块、要去的路点、已示教的机械臂动作，以及识别模型认识目标处的对准距离。模型不认识目标的地方，导航到位后直接动手臂。')}</p>
+        <p class="fine">${T('Checked: the modules each step uses, the places it drives to, the arm Jetson\'s policies, and the alignment distance where the detector knows the object. Where it does not know the object, the arm starts straight after the drive.', '检查了：每一步用到的模块、要去的路点、机械臂 Jetson 上的策略，以及识别模型认识目标处的对准距离。模型不认识目标的地方，导航到位后直接动手臂。')}</p>
       </div>
     </div>
   </div>`;
@@ -140,7 +140,7 @@ export function update() {
   draw('t-ready', Object.keys(flows.tasks).map(key => {
     const r = taskReadiness(key);
     return `<div class="need ${r.ready ? 'ok' : 'error'}"><b>${esc(taskName(key))}</b>
-      ${r.ready ? `<span>${T('Modules running, places marked, arm taught.', '模块在运行，路点已标，机械臂已示教。')}</span>` : ''}
+      ${r.ready ? `<span>${T('Modules running, places marked, arm policies ready.', '模块在运行，路点已标，机械臂策略已就绪。')}</span>` : ''}
       ${r.places.length ? `<span>${esc(T('Places not marked: ', '没标的路点：') + r.places.map(placeLabel).join(T(', ', '、')))} · <a href="#map">${T('mark them', '去标')}</a></span>` : ''}
       ${r.gaps.length ? `<span>${esc(lacks({places: [], modules: [], gaps: r.gaps}).join(T('; ', '；')))} · <a href="#manual">${T('teach / save', '去示教')}</a></span>` : ''}
       ${r.modules.length ? `<span>${esc(T('Not ready: ', '未就绪：') + r.modules.map(S).join(T(', ', '、')))} · <a href="#system">${T('see why', '看原因')}</a></span>` : ''}</div>`;

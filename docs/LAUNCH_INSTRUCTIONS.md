@@ -47,7 +47,7 @@ For `task_manager.launch.py`, directly or through `start.sh`:
 |---|---|---|
 | `enable_hardware` | `false` | `true` writes to the motors; also give `wheel_ids:=[7,8,9]` |
 | `nav` | `real` | `sim`: drives to waypoints succeed after 3 s without moving. Turns stay real |
-| `arm` | `real` | `sim`: simulated arm server and `/robot/state`: arm steps succeed after 2 s and nothing moves. Use it to run everything else without the arm (`start.sh arm:=sim`) |
+| `arm` | `local` | `remote`: the arm Jetson ([ARM_JETSON.md](ARM_JETSON.md)): head camera sent to it, `/robot/state` from `robot_state`, checked before every step (`start.sh arm:=remote`; `arm_host:=` its address). `local`: the same `arm_station` on this Jetson, arms and policy here (`start.sh arm:=local`; settings `config/arm_local.yaml`, `arm_config:=` another file; [ARM_JETSON.md](ARM_JETSON.md#local-inference-armlocal)). `sim`: simulated arm server and `/robot/state`: arm steps succeed after 2 s and nothing moves. `real`: nothing is started for the arm. Default `local`: without LeRobot installed `arm_station` stops at start, `/robot/state` reports the arms as unknown and the base will not drive: use `arm:=real` or `arm:=sim` then |
 | `align_waypoints` | `auto` | After driving to these waypoints, position the base on the object seen there. `auto`: every filled slot of `config/align_slots.yaml` ([ROBOT_STACK.md](ROBOT_STACK.md)); `"['']"`: never |
 | `voice` | `false` | Start the voice node |
 | `gaze` | `false` | Lend the OAK-D to gaze while listening, to see which table the user looks at (`start.sh --gaze`; [GAZE.md](GAZE.md)). `gaze_python`: the Python with DepthAI and MediaPipe (default: the venv) |
@@ -79,9 +79,10 @@ and its turns go through `twist_mux`. Velocity priority: keyboard > turns >
 Nav2. Needs a map and the six waypoints (`home`, `user_delivery`, `box`,
 `table`, `light_switch`, `rubbish_bin`).
 
-`/manipulation/execute` has no real arm server yet: with `arm:=real` the arm
-steps fail with `ARM_SERVER_UNAVAILABLE`. To test real navigation alone, add
-`arm:=sim`.
+The arm steps need the arm Jetson (`arm:=remote`, [ARM_JETSON.md](ARM_JETSON.md)),
+or the arms and policy on this Jetson (`arm:=local`).
+Without it they fail with `ARM_SERVER_UNAVAILABLE`; to test real navigation
+alone, add `arm:=sim`.
 
 ## 2. Run a task
 
@@ -157,8 +158,9 @@ system.
 | **Run** | For the person next to the robot: what is happening, what to do now, and the one button for it (Start, Continue, the hand-over confirmation, Reset). The run's steps, what the voice node heard and understood, the camera picture with the detections, which of the four tasks can run, the safety observations, the latest log lines |
 | **Tasks** | Section 2; breakpoints in section 4. What each task still lacks: modules, waypoints, taught arm motions, saved alignment distances |
 | **Map** | Map set, map, costmap, waypoints, Go; **Drive to a point** sends a pose placed on the map |
-| **Manual** | Keyboard drive (its switch goes off when the workspace is left); a measured turn of 90° or 180°; the fine positioning on a detected object, by hand, and saving a place's target distance; teaching the arm (what `arm_teach` does) and trying an operation |
-| **Policy** | The arm's policy link of [ARM_INFERENCE.md](ARM_INFERENCE.md): bridge, cameras, inference server, chunk rate, and the two pictures the policy gets. Recording demonstrations, where `record_script:=<path>` names the DataCollection branch's `commands/record.sh` |
+| **Manual** | Keyboard drive (its switch goes off when the workspace is left); a measured turn of 90° or 180°; the fine positioning on a detected object, by hand, and saving a place's target distance; trying one arm operation on the arm Jetson |
+| **Arm** | The arm Jetson of [ARM_JETSON.md](ARM_JETSON.md), from the cable to the policy: ping, ROS link both ways, clock difference, each arm and wrist camera, the head camera at both ends, the policy of each operation, the stow pose; and the head picture it gets |
+| **Debug** | One module at a time (base, odometry, heading, OAK-D, RTAB-Map, navigation, voice, detection, arm Jetson link, safety stop, Task Manager), found in the ROS graph from its nodes: which of them run; each topic they publish or listen to, with who is at the other end, its rate, kB/s and, on a click, its latest message (pictures and point clouds are only listened to while their row is open); their services and actions, parameters and log; the module's checks and its camera. For the arm Jetson link, everything this Jetson sends it. `#debug/<module>` opens one directly, e.g. `#debug/arm_link` |
 | **System** | Problems first, each with its hint; hardware (serial ports, mouse, OAK-D, microphone) and software modules with live topic rates; module switches; the settings of the robot service (`~/HCR_ws/robot.env`), with a restart where `sudo -n systemctl restart mlkdrg-robot` is allowed; the calibration tools (`direction_calibrate`, `mouse_distance_test`, `mouse_rotation_calibrate`) started from the page with their output; the log, with a problems-only filter and a search. Green: fine. Yellow: present but with a problem. Red: missing or stalled. Grey: not started |
 
 The page before this one is still at <http://127.0.0.1:8090/classic>
@@ -211,8 +213,8 @@ that step: the robot stands still and no timeout runs.
 | Task | Steps |
 |---|---|
 | Before every task | `turn_to_user`, `listen` |
-| `FETCH_BOX`, `FETCH_TABLE` | `go_to_source`, `pick`, `go_to_user`, `present_tray`, `wait_take`, `return_home` |
-| `THROW_TRASH` | `go_to_user`, `present_tray`, `wait_load`, `go_to_bin`, `drop`, `return_home` |
+| `FETCH_BOX`, `FETCH_TABLE` | `go_to_source`, `pick`, `go_to_user`, `wait_take`, `return_home` |
+| `THROW_TRASH` | `go_to_user`, `wait_load`, `go_to_bin`, `drop`, `return_home` |
 | `TURN_OFF_LIGHT` | `go_to_switch`, `switch_off`, `return_home` |
 
 In the console:
@@ -247,7 +249,7 @@ Suggested order for bringing the robot up:
 | 1. Direction and turn | `nomap --hw --voice`, breakpoint `turn_to_user` | The robot faces the speaker. If not, calibrate the direction |
 | 2. Understanding | `sim --voice`, LLM mode, breakpoint on `understand` | The task shown matches what was said |
 | 3. Each drive | `full arm:=sim`, single step | Position and heading at every waypoint |
-| 4. Hand-over | same, breakpoint `present_tray` | The tray faces the user after the 180° turn |
+| 4. Hand-over | same, breakpoint `go_to_user` | The tray is within the user's reach on arrival |
 | 5. Arm | `nav:=sim`, Start here at `pick`, `drop` or `switch_off` | Place the robot by hand; only the arm works |
 | 6. Whole task | no breakpoints | Runs through |
 

@@ -28,6 +28,8 @@ import json
 from pathlib import Path
 
 from action_msgs.msg import GoalStatus
+from ament_index_python.packages import get_package_share_directory
+from mlkdrg_control import arm_instructions
 from mlkdrg_control.task_fsm import FsmConfig, TaskFsm
 from rcl_interfaces.msg import SetParametersResult
 import rclpy
@@ -80,6 +82,10 @@ class TaskManager(Node):
         log_dir = Path(str(self.get_parameter('log_dir').value))
         log_dir.mkdir(parents=True, exist_ok=True)
         self.log_path = log_dir / f'{datetime.now():%Y%m%d_%H%M%S}.jsonl'
+        # The sentence each arm operation gives the arm's policy.
+        self.declare_parameter('arm_instructions_file', '')
+        self.instructions = self._load_instructions(
+            str(self.get_parameter('arm_instructions_file').value))
 
         self.robot_state_message = None
         self.robot_state_received = None
@@ -212,6 +218,16 @@ class TaskManager(Node):
         goal.timeout_s = float(timeout_s)
         self._send(self.nav_client, goal, command_id)
 
+    def start_back_off(self, command_id, distance_m, timeout_s):
+        """Send a MoveTo goal that drives straight back ``distance_m``."""
+        goal = MoveTo.Goal()
+        goal.task_id = self._task_id()
+        goal.command_id = command_id
+        goal.target_type = 'BACK'
+        goal.x = float(distance_m)
+        goal.timeout_s = float(timeout_s)
+        self._send(self.nav_client, goal, command_id)
+
     def start_arm(self, command_id, operation, target_id, object_name,
                   description, timeout_s):
         """Send an ArmTask goal."""
@@ -222,8 +238,30 @@ class TaskManager(Node):
         goal.target_id = target_id
         goal.object_name = object_name
         goal.description = description
+        goal.instruction = arm_instructions.instruction(
+            self.instructions, operation, object_name, target_id)
         goal.timeout_s = float(timeout_s)
+        self.get_logger().info(
+            f'Arm: {operation}, instruction {goal.instruction!r}')
         self._send(self.arm_client, goal, command_id)
+
+    def _load_instructions(self, path):
+        """Read the arm's sentences; '' is the packaged file."""
+        if not path:
+            path = str(Path(get_package_share_directory('mlkdrg_control'))
+                       / 'config' / 'arm_instructions.yaml')
+        try:
+            table = arm_instructions.load(path)
+        except (OSError, ValueError) as problem:
+            self.get_logger().error(f'Arm instructions unreadable: {problem}')
+            return {}
+        missing = [op for op in arm_instructions.OPERATIONS
+                   if op not in table]
+        if missing:
+            self.get_logger().warn(
+                f'No arm instruction for {", ".join(missing)} in {path}: '
+                'the arm Jetson uses its own default sentence')
+        return table
 
     def start_align(self, command_id, waypoint, timeout_s):
         """Send an ApproachObject goal."""

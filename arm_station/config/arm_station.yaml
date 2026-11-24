@@ -1,0 +1,50 @@
+# The arm Jetson's settings (arm_station). Paths may use ~.
+#
+# The servo boards and cameras by a name that stays the same when they are
+# replugged: ls -l /dev/serial/by-id/ and ls -l /dev/v4l/by-path/
+# (plug each camera in alone to see which is which). by-path names follow
+# the USB port: keep each camera in its port.
+
+robot_id: follower_arm1          # calibration: <robot_id>_left / _right
+left_port: /dev/serial/by-id/usb-1a86_USB_Single_Serial_5AE6085963-if00
+right_port: /dev/serial/by-id/usb-1a86_USB_Single_Serial_58CD176748-if00
+left_wrist_camera: /dev/v4l/by-path/CHANGE-ME-left-wrist-video-index0
+right_wrist_camera: /dev/v4l/by-path/CHANGE-ME-right-wrist-video-index0
+
+# The Python that has LeRobot (and its PyTorch with CUDA).
+lerobot_python: ~/lerobot/.venv/bin/python
+device: cuda
+fps: 30                          # the policy's control rate
+camera_width: 640                # all three cameras, as in training
+camera_height: 480
+camera_fps: 30
+head_zmq_port: 5555              # local feed of the head camera for LeRobot
+
+stow_file: ~/.ros/arm_station_stow.yaml   # ros2 run arm_station teach_stow
+stow_tolerance_deg: 8.0          # every joint this close counts as stowed
+startup_s: 45.0                  # LeRobot loading the policy
+return_s: 10.0                   # the arms going back after the policy
+main_timeout_s: 1.0              # /robot/state silent this long: stop
+head_timeout_s: 1.0              # head pictures silent this long: stop
+idle_check_s: 30.0               # read the arms this often when idle (0: never)
+log_dir: ~/.ros/arm_station_logs
+
+# One checkpoint per arm operation: the pretrained_model folder (with its
+# config.json, which says act or smolvla). An operation without a path is
+# refused with NO_POLICY. duration_s: how long the policy acts. instruction:
+# the task text when the main Jetson sends none (SmolVLA needs the wording
+# of its training data; ACT ignores it). extra_args: more LeRobot options.
+policies:
+  PICK_TO_TRAY:
+    path: ~/arm_models/act_1120_01/040000/pretrained_model
+    duration_s: 60
+    instruction: "Pick and place the vial from the table to the platform."
+    extra_args: ["--policy.n_action_steps=50"]
+  TURN_OFF_LIGHT:
+    path: ""
+    duration_s: 30
+    instruction: "Press the light switch."
+  DROP_TRASH:
+    path: ""
+    duration_s: 40
+    instruction: "Pick up the rubbish from the platform and drop it in the bin."

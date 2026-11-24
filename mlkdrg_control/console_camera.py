@@ -14,9 +14,8 @@ import time
 SOURCES = {
     'detect': ('/object_depth/image', 'raw', 'Detections'),
     'rgb': ('/oak/rgb/image_raw', 'raw', 'Camera'),
-    'head': ('/so101/head/image/compressed', 'compressed', 'Policy: head'),
-    'wrist': ('/so101/wrist/image/compressed', 'compressed',
-              'Policy: wrist'),
+    # What the arm Jetson's policy gets from here (arm_head_camera).
+    'head': ('/arm/head/image/compressed', 'compressed', 'Arm: head'),
 }
 MAX_WIDTH = 960     # wider pictures are halved until they fit
 

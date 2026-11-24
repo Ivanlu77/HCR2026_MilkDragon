@@ -24,6 +24,7 @@ from openwakeword.model import Model
 import command_parser
 from keyword_spotter import create_spotter
 from scipy.signal import resample_poly
+from wake_clip import WakeClip
 from wake_response import SimulatedTurn, WakeResponse, build_wake_event
 from wake_test import (BLOCK_SIZE, DEVICE_HINT, MODEL_PATHS, MUTE_TAIL, SAMPLE_RATE, SOUND_DIR, THRESHOLD,
                        VOICE_DIR, find_device, load_wav, make_beep, output_rate)
@@ -44,6 +45,13 @@ TTS_DIR = VOICE_DIR / "models" / "vits-piper-en_US-amy-low"
 KWS_MODEL = VOICE_DIR / "models" / "sherpa-onnx-kws-zipformer-zh-en-3M-2025-12-20"
 HANDOVER_THRESHOLD = 0.35
 HANDOVER_WORDS = {"OKAY": "okay", "FINISH": "finish", "THANK_YOU": "thank you"}
+# The clip check (wake_clip.py, --no-wake-clip to leave it off) looks at each short stretch of speech heard while
+# waiting for a wake word. Its words -> the openWakeWord model whose answer sound is played and whose name the wake
+# event carries (so "nailong" from the clip asks for a look like hey_nailong does).
+CLIP_SOUNDS = {"nailong": "hey_nailong", "milk_dragon": "MilkDragon"}
+CLIP_SILENCE = 0.3    # a short stretch of speech ends sooner than a command
+CLIP_MAX = 3.0        # longer speech than this is not a wake word: not checked
+LIVE_WINDOW = 0.5     # seconds of direction readings behind the live direction the console shows
 
 
 def make_recognizer():
@@ -65,6 +73,16 @@ def make_vad():
     config.silero_vad.max_speech_duration = MAX_COMMAND
     config.sample_rate = SAMPLE_RATE
     return sherpa_onnx.VoiceActivityDetector(config, buffer_size_in_seconds=MAX_COMMAND + 5)
+
+
+def make_clip_vad():
+    config = sherpa_onnx.VadModelConfig()
+    config.silero_vad.model = str(VAD_MODEL)
+    config.silero_vad.min_silence_duration = CLIP_SILENCE
+    config.silero_vad.min_speech_duration = 0.2
+    config.silero_vad.max_speech_duration = CLIP_MAX
+    config.sample_rate = SAMPLE_RATE
+    return sherpa_onnx.VoiceActivityDetector(config, buffer_size_in_seconds=30)
 
 
 def make_tts():
@@ -125,6 +143,10 @@ def build_parser():
     parser.add_argument("--mic-rate", type=int, default=SAMPLE_RATE,
                         help="local microphone capture rate in Hz (default: 16000)")
     parser.add_argument("--threshold", type=float, default=THRESHOLD)
+    parser.add_argument("--no-wake-clip", action="store_true",
+                        help="don't check each short stretch of speech for 奶龙 / Milk Dragon (wake_clip.py)")
+    parser.add_argument("--wake-clip-threshold", type=float, default=None,
+                        help="probability the clip check needs (default: the one saved with its weights)")
     parser.add_argument("--no-save", action="store_true", help="don't keep recordings in voice/recordings/")
     parser.add_argument("--no-llm", action="store_true", help="only transcribe, don't turn the command into a plan")
     parser.add_argument("--llm", choices=command_parser.PROVIDERS, default="gemini")
@@ -195,7 +217,17 @@ def run(args, turner, on_event=None):
     recognizer = make_recognizer()
     vad = make_vad()
     tts = make_tts()
+    wake_clip = None
+    if not args.no_wake_clip:
+        try:
+            wake_clip = WakeClip(threshold=args.wake_clip_threshold)
+        except Exception as e:  # missing files or packages: the other two wake paths still work
+            print(f"Wake clip check off: {e}")
     print(f"Models loaded in {time.time() - t:.1f}s" + ("" if tts else " (no speech model: the robot will not talk)"))
+    clip_vad = None
+    if wake_clip is not None:
+        print(f"Wake clip check: {', '.join(wake_clip.words)} at probability >= {wake_clip.threshold:.2f}")
+        clip_vad = make_clip_vad()
 
     beep = make_beep(rate)
     # Played to ask the user to say it again. sounds/ask.wav if there is one, else two low beeps.
@@ -242,32 +274,59 @@ def run(args, turner, on_event=None):
             spotter.reset_stream(stream)
         return keyword
 
-    last_score = {}
-
-    def detect_wake_word(samples):
+    def detect_wake_word(samples, now):
+        """Return (model name, score) when this block completes a wake word, else None."""
         audio = np.clip(np.rint(samples * 32768), -32768, 32767).astype(np.int16)
         scores = wake_model.predict(audio)
         name = max(scores, key=scores.get)
-        if scores[name] >= args.threshold:
-            last_score["score"] = round(float(scores[name]), 3)
+        score = float(scores[name])
+        # For the console's wake-word test: every score, and where the sound is coming from right now.
+        on_event("score", word=name, score=score,
+                 direction=directions.estimate(now, LIVE_WINDOW) if directions else None)
+        if score >= args.threshold:
             wake_model.reset()
-            return name
+            return name, round(score, 3)
         return None
 
-    def heard_wake_word(name, now):
+    def clip_wake(samples):
+        """Return (model name, probability) when a short stretch of speech this block completes is a wake word
+        to the clip check, else None (always None with the check off)."""
+        if clip_vad is None:
+            return None
+        clip_vad.accept_waveform(samples)
+        found = None
+        while not clip_vad.empty():
+            segment = np.array(clip_vad.front.samples, dtype=np.float32)
+            clip_vad.pop()
+            if found or len(segment) > CLIP_MAX * SAMPLE_RATE:
+                continue
+            try:
+                word, probability = wake_clip.detect(segment)
+            except Exception as e:  # a failed check must not stop the robot listening
+                print(f"  [wake clip] failed: {e}")
+                continue
+            print(f"  [wake clip] {word or 'no wake word'} ({probability:.2f})")
+            if word:
+                name = CLIP_SOUNDS.get(word)
+                found = (name if name in sounds else next(iter(sounds)), round(float(probability), 3))
+                print(f"\nWake word by clip check: {word} (probability {probability:.3f})")
+        return found
+
+    def heard_wake_word(name, now, score=None, by="model"):
         # Audio still queued behind this block: when the CPU is busy the loop runs late, and the wake word was
         # said that long before now. Direction readings are stamped when they arrive, so look back that far.
         backlog = blocks.qsize() * BLOCK_SIZE / SAMPLE_RATE
         direction = directions.estimate(now - backlog) if directions else None
         frame_id = directions.frame_id if directions else ""
         event = build_wake_event(name, direction, frame_id)
-        event.update(score=last_score.get("score"), backlog_s=round(backlog, 2),
+        event.update(score=score, by=by, backlog_s=round(backlog, 2),
                      dropped_blocks=getattr(audio, "dropped", None))
         print(f"  wake event: {json.dumps(event)}")
         turn_to = direction.yaw_rad if direction and direction.confidence >= args.min_doa_confidence else None
         if use_xvf and turn_to is None:
             print("  [turn] skipped: no reliable direction")
-        if on_event("wake", event=event, turn_to=turn_to) == "ignore":
+        if on_event("wake", event=event, turn_to=turn_to, score=score, by=by,
+                    samples=direction.samples if direction else 0) == "ignore":
             # Nobody is waiting for a wake word: no answer, no beep, no recording.
             print("  [wake] ignored")
             spotter.reset_stream(stream)
@@ -323,19 +382,27 @@ def run(args, turner, on_event=None):
                 if mode == "wake":
                     if on_event("paused"):
                         wake_model.reset()
+                        if clip_vad is not None:
+                            clip_vad.reset()
                         continue
-                    name = detect_wake_word(samples)
-                    if name is None:
+                    found, by = detect_wake_word(samples, now), "model"
+                    clipped = clip_wake(samples) if response is None else None
+                    if found is None and clipped is not None:
+                        found, by = clipped, "clip"
+                        wake_model.reset()
+                    if found is None:
                         continue
-                    response = heard_wake_word(name, now)
+                    if clip_vad is not None:
+                        clip_vad.reset()
+                    response = heard_wake_word(found[0], now, found[1], by)
                     if response is not None:
                         mode = "respond"
                     continue
 
                 # A wake word instead of a command: the user is calling again, usually because the robot is not
                 # facing them. Answer it like the first one, so the robot can turn again and then listen afresh.
-                name = detect_wake_word(samples)
-                if name and (response := heard_wake_word(name, now)) is not None:
+                found = detect_wake_word(samples, now)
+                if found and (response := heard_wake_word(found[0], now, found[1])) is not None:
                     mode = "respond"
                     continue
 

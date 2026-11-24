@@ -1,6 +1,6 @@
 // Manual: drive the base by hand (the panel of drive.js, which the Map
-// workspace shows too), line it up with a detected object, and teach the
-// arm its poses.
+// workspace shows too), line it up with a detected object, and try the
+// arm Jetson's operations one at a time.
 import {$, T, active, choice, draw, esc, explain, notice, operationName, placeLabel, post, save, store} from './core.js';
 import * as camera from './camera.js';
 import * as drive from './drive.js';
@@ -36,10 +36,9 @@ export function build() {
         <p class="fine">${T('The picture in the middle (Camera view) is what is saved, at full size. Drive with the keys on the left and take 100-300 photos: near and far (0.5-3 m), from the sides, in different light. The folder name is the class name the model will learn.', '保存的是中间的相机画面（原始分辨率）。用左边的按键开车，拍 100-300 张：远近（0.5-3 米）、侧面、不同光线都要有。文件夹名就是模型要学的类别名。')}</p>
       </div>
       <div class="card">
-        <h2>${T('Teach the arm', '机械臂示教')}</h2>
-        <p class="fine first">${T('Put the arm where it should be, then record the pose. An operation moves through its poses in order and returns to the stow pose.', '把手臂摆到位，然后记下姿态。执行时按顺序经过这些姿态，最后回到收起姿态。')}</p>
+        <h2>${T('Try an arm operation', '试跑机械臂动作')}</h2>
+        <p class="fine first">${T('Runs one operation the way a task does: loads its model if needed, runs it, brings the arms back. To load once and try several times, or to watch the GPU and timing, use the Arm page.', '像任务里那样跑一次动作：需要时自动加载模型、运行、收臂。想加载一次反复试、或看显存和耗时，到“机械臂”页。')} <a href="#policy">${T('Arm page', '机械臂页')}</a></p>
         <div id="t-arm"></div>
-        <div id="t-joints"></div>
       </div>
     </div>
   </div>`;
@@ -75,16 +74,12 @@ export function build() {
     slot = b.dataset.slot; explain(await post('/api/align', {slot})); update();
   });
   $('t-arm').addEventListener('click', async e => {
-    const b = e.target.closest('[data-teach]'), run = e.target.closest('[data-run]'), halt = e.target.closest('[data-arm-stop]');
+    const run = e.target.closest('[data-run]'), halt = e.target.closest('[data-arm-stop]');
     if (halt) explain(await post('/api/arm/run', {stop: true}));
     else if (run && !run.disabled) {
-      if (store.snap.hardware_enabled && !confirm(T(`Motors are live. The arm will do "${operationName(run.dataset.run)}" now.\nKeep hands away from it.`, `电机已上电，机械臂将立即执行“${operationName(run.dataset.run)}”。\n请不要把手伸到它附近。`))) return;
+      // The arm Jetson's motors are always live.
+      if (!confirm(T(`The arms will do "${operationName(run.dataset.run)}" now.\nKeep hands away from them.`, `机械臂将立即执行“${operationName(run.dataset.run)}”。\n请不要把手伸到它们附近。`))) return;
       explain(await post('/api/arm/run', {operation: run.dataset.run}));
-    } else if (b && !b.disabled) {
-      const what = b.dataset.teach, operation = b.dataset.operation || '';
-      if (what === 'clear' && !confirm(T(`Forget every pose of "${operationName(operation)}"?`, `清空“${operationName(operation)}”的全部姿态？`))) return;
-      if (what === 'stow' && store.snap.prereq.arm.stow && !confirm(T('Replace the stow pose with where the arm is now?', '用手臂现在的位置替换收起姿态？'))) return;
-      explain(await post('/api/arm/teach', {what, operation}));
     }
   });
 }
@@ -157,24 +152,19 @@ export function update() {
       <span class="${s.ready ? (s.depth_m == null ? 'warn' : 'ok') : 'error'}">${s.ready ? (s.depth_m == null ? T('no distance saved', '还没存距离') : T(`holds ${s.depth_m.toFixed(2)} m`, `保持 ${s.depth_m.toFixed(2)} 米`)) : esc(WHY[s.why] || s.why)}</span></button>`).join('')}</div>`
     : `<p class="fine">${T('No alignment slots are configured (config/align_slots.yaml).', '没有配置对准作业点（config/align_slots.yaml）。')}</p>`);
 
-  // ---- teaching the arm
-  const arm = snap.arm || {}, taught = (snap.prereq && snap.prereq.arm) || {stow: false, operations: {}};
-  const job = arm.job, working = job && !job.done, has = !!arm.joints;
-  draw('t-arm', (taught.error ? `<div class="callout error"><b>${T('The motions file cannot be read', '动作文件读不出来')}</b><span>${esc(taught.error)}</span></div>` : '')
-    + `<div class="teach ${taught.stow ? 'ok' : 'unset'}"><div class="top"><div><b>${T('Stow pose', '收起姿态')}</b><span>${taught.stow ? T('taught', '已教') : T('not taught: the base will not move with a real arm', '没教：接真机械臂时底盘不会动')}</span></div>
-        <button class="btn" data-teach="stow" ${has ? '' : 'disabled'}>${taught.stow ? T('Record again', '重记') : T('Record', '记下')}</button></div></div>`
-    + Object.keys(taught.operations).map(op => {
-      const n = taught.operations[op], mine = job && job.operation === op;
-      return `<div class="teach ${n ? '' : 'unset'} ${mine && working ? 'going' : ''}"><div class="top"><div><b>${esc(operationName(op))}</b><span><code>${op}</code> · ${n ? T(`${n} poses`, `${n} 个姿态`) : T('not taught: a task is refused at this step', '没教：任务到这步会被拒绝')}</span></div></div>
-        ${mine ? `<div class="trip ${job.error ? 'error' : working ? '' : 'ok'}">${esc(working ? T('Running: ', '执行中：') + job.stage.toLowerCase() : job.error ? T('Ended: ', '结束：') + job.error : T('Done, arm stowed', '完成，已收臂'))}</div>` : ''}
-        <div class="acts"><button class="btn primary" data-teach="add" data-operation="${op}" ${has && !working ? '' : 'disabled'}>${T('Record pose', '记下当前姿态')}</button>
-          ${mine && working ? `<button class="btn danger solid" data-arm-stop="1">${T('Stop', '停止')}</button>` : `<button class="btn" data-run="${op}" ${n && taught.stow && arm.server && !working && !busy ? '' : 'disabled'}>${T('Try it', '试跑')}</button>`}
-          <button class="btn" data-teach="undo" data-operation="${op}" ${n && !working ? '' : 'disabled'}>${T('Undo last', '撤销一个')}</button>
-          <button class="btn" data-teach="clear" data-operation="${op}" ${n && !working ? '' : 'disabled'}>${T('Clear', '清空')}</button></div></div>`;
+  // ---- the arm Jetson's operations
+  const arm = snap.arm || {}, ready = (snap.prereq && snap.prereq.arm) || {stow: false, operations: {}};
+  const station = (snap.arm_station && snap.arm_station.station) || null;
+  const job = arm.job, working = job && !job.done;
+  const kinds = station ? station.operations : {};
+  draw('t-arm', (ready.error ? `<div class="callout error"><b>${T('The arm station is not reporting', '机械臂服务没有上报')}</b><span>${T('See the Arm workspace for where it breaks.', '在“机械臂”页看断在哪里。')}</span></div>` : '')
+    + `<div class="teach ${ready.stow ? 'ok' : 'unset'}"><div class="top"><div><b>${T('Stow pose', '收起姿态')}</b><span>${ready.stow ? T('set', '已设置') : T('not set: teach it on the Arm page', '没设置：到“机械臂”页示教')}</span></div></div></div>`
+    + Object.keys(ready.operations).map(op => {
+      const n = ready.operations[op], mine = job && job.operation === op;
+      return `<div class="teach ${n ? '' : 'unset'} ${mine && working ? 'going' : ''}"><div class="top"><div><b>${esc(operationName(op))}</b><span><code>${op}</code> · ${n ? T(`policy: ${esc(kinds[op])}`, `策略：${esc(kinds[op])}`) : T('no policy: a task is refused at this step', '没有策略：任务到这步会被拒绝')}</span></div></div>
+        ${mine ? `<div class="trip ${job.error ? 'error' : working ? '' : 'ok'}">${esc(working ? T('Running: ', '执行中：') + job.stage.toLowerCase() : job.error ? T('Ended: ', '结束：') + job.error : T('Done, arms stowed', '完成，已收臂'))}</div>` : ''}
+        <div class="acts">${mine && working ? `<button class="btn danger solid" data-arm-stop="1">${T('Stop', '停止')}</button>` : `<button class="btn" data-run="${op}" ${n && ready.stow && arm.server && !working && !busy ? '' : 'disabled'}>${T('Try it', '试跑')}</button>`}</div></div>`;
     }).join(''));
-  const JOINTS = {shoulder_pan: ['Base', '底座'], shoulder_lift: ['Shoulder', '肩'], elbow_flex: ['Elbow', '肘'], wrist_flex: ['Wrist pitch', '腕俯仰'], wrist_roll: ['Wrist roll', '腕旋转'], gripper: ['Gripper', '夹爪']};
-  draw('t-joints', has ? `<div class="joints">${arm.names.map((name, i) => `<div><b>${arm.joints[i].toFixed(1)}${name === 'gripper' ? '' : '°'}</b><span>${T(...(JOINTS[name] || [name, name]))}</span></div>`).join('')}</div>`
-    : `<p class="fine">${T('No joint angles: the arm bridge is not running, so poses cannot be recorded.', '读不到关节角：机械臂桥没有运行，无法记录姿态。')}</p>`);
 }
 
 // Space takes a photo while this workspace is shown (not while typing).

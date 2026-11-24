@@ -14,9 +14,25 @@ Options:
 ``nav:=sim``
     Waypoint goals succeed without moving, so task flows can be run
     before the map and waypoints exist. Turns are still real.
+``arm:=remote``
+    The arm is on the arm Jetson (docs/ARM_JETSON.md), which serves
+    ``/manipulation/execute`` over the Ethernet link. Adds
+    ``arm_head_camera`` (the head camera for its policy) and
+    ``robot_state`` (``/robot/state``), and makes the Task Manager check
+    ``/robot/state`` before every step. ``arm_host`` is its address, for
+    the console's link check.
+``arm:=local`` (default)
+    The arms, their wrist cameras and the policy on this Jetson: starts
+    ``arm_station`` here with ``arm_config`` (default
+    ``config/arm_local.yaml``), plus ``arm_head_camera`` and
+    ``robot_state`` as with ``remote``. Needs LeRobot installed here
+    (docs/ARM_JETSON.md, "Local inference").
 ``arm:=sim``
     Add the simulated arm and robot state, for running task flows
-    before the arm module exists.
+    without the arm.
+``arm:=real``
+    Start nothing for the arm: whatever serves ``/manipulation/execute``
+    is started elsewhere (none: arm steps fail).
 ``pause_after:="['go_to_source', 'pick']"``
     Breakpoints: stop in PAUSED after these steps until CONTINUE is sent
     on /task/control. ``"['all']"`` pauses after every step.
@@ -45,8 +61,8 @@ Options:
 
 ``turn_heading:=bno``
     What corrects the wheel heading in turns: ``wheel`` (nothing),
-    ``phone`` (the phone compass, default) or ``bno`` (the BNO08x board,
-    whose node the base then starts). The console can change it while
+    ``phone`` (the phone compass) or ``bno`` (the BNO08x IMU, default;
+    the base then starts its node). The console can change it while
     the robot is idle.
 
 ``gaze:=true`` (default: with ``voice:=true``)
@@ -125,7 +141,7 @@ def generate_launch_description():
             str(share / 'launch' / 'base.launch.py')
         ),
         condition=IfCondition(LaunchConfiguration('base')),
-        launch_arguments={
+        launch_arguments=({
             name: LaunchConfiguration(name) for name in (
                 'enable_hardware', 'port', 'wheel_ids', 'wheel_signs',
                 'encoder_signs', 'use_mouse', 'use_compass', 'phone_ip',
@@ -133,7 +149,7 @@ def generate_launch_description():
         } | {'use_bno': PythonExpression([
             "'true' if '", LaunchConfiguration('turn_heading'),
             "' == 'bno' else 'auto'",
-        ])}.items(),
+        ])}).items(),
     )
 
     move_to = Node(
@@ -194,6 +210,31 @@ def generate_launch_description():
         output='screen',
     )
 
+    # The main Jetson's side of the link to arm_station: on the arm Jetson
+    # (remote) or here (local).
+    arm_station_used = PythonExpression([
+        "'", LaunchConfiguration('arm'), "' in ('remote', 'local')"])
+    head_camera = Node(
+        package='mlkdrg_control',
+        executable='arm_head_camera',
+        condition=IfCondition(arm_station_used),
+        output='screen',
+    )
+    robot_state = Node(
+        package='mlkdrg_control',
+        executable='robot_state',
+        condition=IfCondition(arm_station_used),
+        output='screen',
+    )
+    # arm:=local: the arm station itself, on this Jetson.
+    arm_station = Node(
+        package='arm_station',
+        executable='arm_station',
+        condition=IfCondition(chosen('arm', 'local')),
+        output='screen',
+        parameters=[{'config_file': LaunchConfiguration('arm_config')}],
+    )
+
     console = Node(
         package='mlkdrg_control',
         executable='debug_console',
@@ -206,6 +247,8 @@ def generate_launch_description():
             ),
             'wheel_port': LaunchConfiguration('port'),
             'waypoint_file': LaunchConfiguration('waypoint_file'),
+            'arm_mode': LaunchConfiguration('arm'),
+            'arm_host': LaunchConfiguration('arm_host'),
         }],
     )
 
@@ -223,6 +266,10 @@ def generate_launch_description():
             'llm': LaunchConfiguration('llm'),
             'mic_service': LaunchConfiguration('mic_service'),
             'use_gaze': flag('gaze'),
+            'wake_clip': ParameterValue(
+                LaunchConfiguration('wake_clip'), value_type=bool),
+            'wake_clip_threshold': ParameterValue(
+                LaunchConfiguration('wake_clip_threshold'), value_type=float),
         }],
     )
     gaze = Node(
@@ -268,7 +315,7 @@ def generate_launch_description():
         DeclareLaunchArgument('phone_ip', default_value=''),
         # What corrects the wheel heading in turns.
         DeclareLaunchArgument(
-            'turn_heading', default_value='phone',
+            'turn_heading', default_value='bno',
             choices=['wheel', 'phone', 'bno'],
         ),
         DeclareLaunchArgument('cmd_vel_topic', default_value='/cmd_vel'),
@@ -276,7 +323,19 @@ def generate_launch_description():
             'nav', default_value='real', choices=['real', 'sim']
         ),
         DeclareLaunchArgument(
-            'arm', default_value='real', choices=['real', 'sim']
+            'arm', default_value='local',
+            choices=['real', 'remote', 'local', 'sim']
+        ),
+        # The arm Jetson's address (console's ping); itself with arm:=local.
+        DeclareLaunchArgument(
+            'arm_host',
+            default_value=PythonExpression([
+                "'127.0.0.1' if '", LaunchConfiguration('arm'),
+                "' == 'local' else '192.168.50.2'"]),
+        ),
+        # arm:=local: arm_station's settings (ports, cameras, policies).
+        DeclareLaunchArgument(
+            'arm_config', default_value=str(share / 'config' / 'arm_local.yaml')
         ),
         # An empty list cannot be passed as a parameter; '' means none.
         DeclareLaunchArgument('pause_after', default_value="['']"),
@@ -292,7 +351,13 @@ def generate_launch_description():
         ),
         DeclareLaunchArgument('console_host', default_value='127.0.0.1'),
         DeclareLaunchArgument('console_port', default_value='8090'),
-        DeclareLaunchArgument('require_robot_state', default_value='false'),
+        # On by default with arm_station: the base must not drive with
+        # an arm out, nor the arm move with the base driving.
+        DeclareLaunchArgument(
+            'require_robot_state',
+            default_value=PythonExpression([
+                "'", LaunchConfiguration('arm'), "' in ('remote', 'local')"]),
+        ),
         DeclareLaunchArgument('use_arm', default_value='true'),
         # A second wake word from further off straight ahead than this
         # (degrees) turns the robot again. 0 switches that off.
@@ -307,6 +372,11 @@ def generate_launch_description():
         DeclareLaunchArgument(
             'gaze_python', default_value=LaunchConfiguration('venv_python')
         ),
+        # The 奶龙 / Milk Dragon clip classifier (voice/wake_clip.py). Off:
+        # on real command recordings it still takes much ordinary speech
+        # for a wake word. 0: the threshold saved with its weights.
+        DeclareLaunchArgument('wake_clip', default_value='false'),
+        DeclareLaunchArgument('wake_clip_threshold', default_value='0.0'),
         # Which map set's waypoints to use; empty: the active one.
         DeclareLaunchArgument('map', default_value=''),
         OpaqueFunction(function=map_sets.launch_actions),
@@ -316,6 +386,9 @@ def generate_launch_description():
         stop,
         detection,
         sim,
+        head_camera,
+        robot_state,
+        arm_station,
         console,
         voice,
         gaze,

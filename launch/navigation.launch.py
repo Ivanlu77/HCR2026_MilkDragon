@@ -10,8 +10,8 @@ Pipeline:
 
     OAK-D ─┬─> RTAB-Map (localization) ─> /map  and  map -> odom
            └─> /oak/rgbd/points ─> obstacles_detection ─> /obstacles
-    wheels ──> /wheel/odom ─┬─> EKF ─> /odometry/filtered, odom -> base_link
-    IMU ────────────────────┘
+    mouse ──> /mouse/odom (position) ─┬─> EKF ─> /odometry/filtered,
+    IMU ────> /bno/imu (heading) ─────┘          odom -> base_link
 
     Nav2 ─> cmd_vel_nav ─> velocity_smoother ─> cmd_vel_smoothed
          ─> collision_monitor ─> /cmd_vel_nav_safe ──┐
@@ -70,13 +70,11 @@ def generate_launch_description():
         'max_raw_speed': LaunchConfiguration('max_raw_speed'),
         'teleop': LaunchConfiguration('teleop'),
         'teleop_topic': '/cmd_vel_teleop',
-        # auto: wheel encoders in a saved map, where RTAB-Map corrects
-        # the drift; centre mouse + phone compass while building one.
+        # auto: position from the floor mouse, heading from the BNO08x
+        # IMU (mouse_bno), both in a saved map and while building one.
         'odom': PythonExpression([
             "'", LaunchConfiguration('odom'), "' if '",
-            LaunchConfiguration('odom'), "' != 'auto' else ('mouse_compass'"
-            " if '", LaunchConfiguration('mapping'),
-            "'.lower() in ('true', '1') else 'wheel')",
+            LaunchConfiguration('odom'), "' != 'auto' else 'mouse_bno'",
         ]),
         'ekf_config': LaunchConfiguration('ekf_config'),
         'use_compass': LaunchConfiguration('use_compass'),
@@ -213,8 +211,7 @@ def generate_launch_description():
         DeclareLaunchArgument('teleop', default_value='false'),
         # Odometry sources for the EKF: mice, mouse_compass, mouse_bno,
         # mouse_wheel, wheel, wheel_gyro, wheel_bno or fused (see
-        # base.launch.py). auto: wheel,
-        # or mouse_compass with mapping:=true.
+        # base.launch.py). auto: mouse_bno (mouse position, IMU heading).
         DeclareLaunchArgument('odom', default_value='auto'),
         DeclareLaunchArgument('ekf_config', default_value=''),
         DeclareLaunchArgument('use_compass', default_value='auto'),

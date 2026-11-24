@@ -27,7 +27,7 @@ export const STEP_TEXT = {
   go_to_source: 'Drive to the pick-up point', pick: 'Arm picks onto the tray', go_to_user: 'Drive to the user',
   present_tray: 'Turn 180° so the tray faces the user', wait_take: 'Wait for the user to take the item', wait_load: 'Wait for the user to load the trash',
   go_to_bin: 'Drive to the bin', drop: 'Arm drops the trash', go_to_switch: 'Drive to the light switch',
-  switch_off: 'Arm turns off the light', return_home: 'Return home',
+  switch_off: 'Arm turns off the light', back_off: 'Back away from the object', return_home: 'Return home',
 };
 export const ERROR_TEXT = {
   NO_COSTMAP: ['No costmap answers: start navigation (or mapping) first', '没有代价地图响应：请先启动导航（或建图）'],
@@ -45,20 +45,40 @@ export const ERROR_TEXT = {
   INVALID_TASK: 'Choose one of the four tasks first', NOT_STARTED: 'No run was started',
   UNKNOWN_OPERATION: ['The arm has no such operation', '机械臂没有这个动作'], UNKNOWN_TEACH_COMMAND: ['Unknown teaching command', '未知的示教指令'],
   NO_JOINT_STATES: ['The arm reports no joint angles: is the arm bridge running?', '读不到机械臂关节角：机械臂桥在运行吗？'],
-  ARM_SERVER_UNAVAILABLE: ['The arm server is not running (start with arm:=real or arm:=sim)', '机械臂服务没有运行（启动时加 arm:=real 或 arm:=sim）'],
+  ARM_SERVER_UNAVAILABLE: ['Nothing serves /manipulation/execute (start with arm:=local, or arm:=remote and arm_station on the arm Jetson, or arm:=sim)', '没有节点提供 /manipulation/execute（启动时加 arm:=local；或加 arm:=remote 并在机械臂 Jetson 上运行 arm_station；或用 arm:=sim）'],
   UNKNOWN_ODOM_MODE: ['No such odometry mode', '没有这种里程计模式'], NO_ODOM_SELECT: ['The odometry filter is not running under this launch, so it cannot be changed here', '这次启动里没有运行里程计滤波器，这里无法切换'],
   ARM_MODE_DISABLED: ['Arm steps are disabled', '机械臂步骤已关闭'],
   ARM_BUSY: ['The arm is already doing an operation', '机械臂正在执行别的动作'], ALIGN_SERVER_UNAVAILABLE: ['Object alignment is not running (object_depth.launch.py)', '物体对准没有运行（object_depth.launch.py）'],
   TOOL_RUNNING: ['Another tool is running: stop it first', '有别的工具在运行，请先停掉'], UNKNOWN_TOOL: ['No such tool', '没有这个工具'], NO_RECORD_SCRIPT: ['No recording script is configured', '没有配置录制脚本'],
   NOT_LOCALIZED_YET: ['Localize first, then call the robot: it has not matched the map yet. Turn the camera towards a mapped part of the room (Manual), wait for "Localized" at the top, then press Start.', '先定位再叫：机器人还没和地图匹配上。到“手动”页让相机对着建图时看过的地方慢慢转，等顶部显示“已定位”后再点开始。'],
+  // The arm's policy (Arm workspace: load / start / stop / unload).
+  NOT_LOADED: ['No policy is loaded: load one first', '还没有加载模型：先点“加载模型”'],
+  OTHER_POLICY_LOADED: ['Another operation\'s policy is loaded: load this one first', '加载的是另一个动作的模型：先加载这个'],
+  ESTOP_LATCHED: ['The emergency stop is latched: release it first', '急停已锁定：先解除'],
+  SAFETY_STOP: ['A stop is in force (Stop button or "stop")', '停止指令生效中（停止按钮或说了 stop）'],
+  MAIN_JETSON_SILENT: ['No heartbeat (/robot/state): robot_state is not running', '没有心跳（/robot/state）：robot_state 没在运行'],
+  BASE_NOT_STOPPED: ['The base is moving: the arms only work with it still', '底盘在动：底盘停稳后机械臂才会动'],
+  NO_HEAD_IMAGES: ['No head camera pictures (the OAK-D): loading and running both need them', '没有头部相机画面（OAK-D）：加载和推理都需要'],
+  ARM_NOT_CONNECTED: ['An arm\'s servo board is not connected', '有一条机械臂的舵机板没接上'],
+  WRIST_CAMERA_MISSING: ['A wrist camera is not connected', '有一个腕部相机没接上'],
+  NO_STOW_POSE: ['No stow pose: teach it first (Stow pose, right column)', '还没有收起姿态：先在右侧“收起姿态”卡片里示教'],
+  NO_POLICY: ['This operation has no checkpoint (config/arm_local.yaml)', '这个动作没有配置模型（config/arm_local.yaml）'],
+  ARM_NOT_RESPONDING: ['An arm does not answer: check its power', '有一条机械臂没有应答：检查电源'],
+  NOT_STOWED_AT_START: ['The arms are not in the stow pose: every run comes back to where they are at loading', '机械臂不在收起姿态：每次推理结束都会回到加载时的位置'],
+  LOAD_FAILED: ['Loading failed: see the arm station log', '模型加载失败：看 arm_station 的日志'],
+  LOAD_TIMEOUT: ['Loading took too long and was stopped', '加载太久，已停止'],
+  START_FAILED: ['The policy did not start', '策略没有启动'],
+  ARM_STATION_UNAVAILABLE: ['The arm station is not running (start with arm:=local)', 'arm_station 没有运行（用 arm:=local 启动）'],
+  ARM_STATION_TIMEOUT: ['The arm station did not answer in time', 'arm_station 没有及时应答'],
+  UNKNOWN_COMMAND: ['Unknown command', '未知指令'], BAD_DURATION: ['The duration is not a number', '时长不是数字'],
   NOT_WAITING: 'Not waiting for a user confirmation', NOT_FAILED: 'Not in the failed state', NO_ACTIVE_TASK: 'No task is running',
 };
 // Why a task stopped, for the errors of docs/INTERFACE_SPEC.md and
 // docs/ROBOT_STACK.md: [what happened, what to do].
 const FAILURES = {
   NAV_SERVER_UNAVAILABLE: [['The navigation module did not answer', '导航模块没有应答'], ['Check that move_to_server is running (System).', '到“系统”里确认 move_to_server 在运行。']],
-  ARM_SERVER_UNAVAILABLE: [['The arm module did not answer', '机械臂模块没有应答'], ['Start the robot with an arm (arm:=real or arm:=sim).', '启动时带上机械臂（arm:=real 或 arm:=sim）。']],
-  NO_MOTION_TAUGHT: [['The arm has not been taught this motion', '机械臂还没学过这个动作'], ['Teach it: ros2 run mlkdrg_control arm_teach add <OPERATION>.', '先示教：ros2 run mlkdrg_control arm_teach add <动作名>。']],
+  ARM_SERVER_UNAVAILABLE: [['The arm station did not answer', '机械臂服务没有应答'], ['Start with arm:=local (this Jetson), or arm:=remote with arm_station on the arm Jetson (or arm:=sim). The Arm workspace shows where it breaks.', '启动时加 arm:=local（本机推理），或加 arm:=remote 并在机械臂 Jetson 上运行 arm_station（或用 arm:=sim）。“机械臂”页会显示断在哪里。']],
+  NO_POLICY: [['The arm Jetson has no policy for this operation', '机械臂 Jetson 没有这个动作的策略'], ['Set its checkpoint in config/arm_station.yaml on the arm Jetson.', '在机械臂 Jetson 的 config/arm_station.yaml 里设置它的模型。']],
   ARMS_NOT_STOWED: [['The arm finished without folding away', '机械臂做完后没有收起'], ['The base will not move with the arm out. Stow the arm, then reset.', '手臂伸着时底盘不会动。把手臂收好再复位。']],
   NOT_LOCALIZED: [['The robot could not find itself on the map', '机器人没能在地图里找到自己'], ['Turn it towards a part of the room it has seen, or check the map set.', '让它朝向建图时看过的地方，或检查地图集是否选对。']],
   NAV_UNAVAILABLE: [['Navigation (Nav2) is not running', '导航（Nav2）没有运行'], ['Start the robot in task mode.', '用任务模式启动。']],
@@ -247,12 +267,19 @@ export function taskReadiness(task) {
   return {modules: [...modules], places: [...places], gaps, ready: !modules.size && !places.size && !gaps.length};
 }
 export const OPERATION_NAMES = {PICK_TO_TRAY: ['Pick onto the tray', '抓到托盘'], TURN_OFF_LIGHT: ['Press the light switch', '按灯开关'], DROP_TRASH: ['Drop the trash', '倒垃圾']};
+// The arm's policy, as the worker reports it.
+export const MODEL_STATES = {
+  UNLOADED: ['Not loaded', '未加载'], LOADING: ['Loading', '加载中'], READY: ['Ready', '已就绪'],
+  RUNNING: ['Running', '推理中'], RETURNING: ['Going back', '收臂中'], UNLOADING: ['Unloading', '卸载中'], FAILED: ['Failed', '出错'],
+};
+export const modelStateName = state => MODEL_STATES[state] ? T(...MODEL_STATES[state]) : (state || T('unknown', '未知'));
+export const errorText = code => { const known = ERROR_TEXT[code]; return Array.isArray(known) ? T(...known) : S(known || code); };
 export const operationName = op => OPERATION_NAMES[op] ? T(...OPERATION_NAMES[op]) : op;
 // Every reason a task cannot run through yet, as short phrases.
 export function lacks(r) {
   return r.places.map(p => T(`place "${placeLabel(p)}" not marked`, `路点“${placeLabel(p)}”没标`))
-    .concat(r.gaps.map(g => g.kind === 'stow' ? T('arm stow pose not taught', '机械臂收起姿态没教')
-      : g.kind === 'motion' ? T(`arm motion "${operationName(g.name)}" not taught`, `机械臂动作“${operationName(g.name)}”没教`)
+    .concat(r.gaps.map(g => g.kind === 'stow' ? T('arm stow pose not set on the arm Jetson', '机械臂 Jetson 上没设置收起姿态')
+      : g.kind === 'motion' ? T(`no arm policy for "${operationName(g.name)}"`, `机械臂动作“${operationName(g.name)}”没有策略`)
       : T(`no alignment distance saved at "${placeLabel(g.name)}"`, `“${placeLabel(g.name)}”处没存对准距离`)))
     .concat(r.modules.map(m => T(`${S(m)} not ready`, `${S(m)}未就绪`)));
 }

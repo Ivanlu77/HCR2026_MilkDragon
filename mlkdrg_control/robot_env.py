@@ -11,10 +11,10 @@ from pathlib import Path
 DEFAULT_PATH = Path.home() / 'HCR_ws' / 'robot.env'
 CHOICES = {
     'MLKDRG_MODE': ('task', 'mapping', 'turn'),
-    'MLKDRG_ARM': ('none', 'real', 'sim'),
+    'MLKDRG_ARM': ('none', 'remote', 'local', 'sim'),
     'MLKDRG_HARDWARE': ('true', 'false'),
 }
-DEFAULTS = {'MLKDRG_MODE': 'task', 'MLKDRG_ARM': 'none',
+DEFAULTS = {'MLKDRG_MODE': 'task', 'MLKDRG_ARM': 'local',
             'MLKDRG_HARDWARE': 'true', 'MLKDRG_ARGS': ''}
 
 

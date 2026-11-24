@@ -45,10 +45,9 @@ the debug console's Start button). That puts the state machine in
 WAIT_WAKE, where the next wake word is taken. One ``ARM`` is good for one
 task; an interaction that ends without a task goes back to WAIT_WAKE.
 
-The tray is on the robot's back. So to hand something over, the robot
-drives up to the user, turns 180 degrees, and waits (WAIT_LOAD for the
-user to put something on the tray, WAIT_TAKE for the user to take
-something off). The user ends the wait by voice: wake word, then a
+To hand something over, the robot drives up to the user and waits
+(WAIT_LOAD for the user to put something on the tray, WAIT_TAKE for the
+user to take something off). The user ends the wait by voice: wake word, then a
 confirmation, which arrives as ``CONFIRM`` on :meth:`TaskFsm.control`.
 A wake word during such a wait does not turn the robot, since that
 would swing the tray away from the user.
@@ -66,40 +65,41 @@ from dataclasses import dataclass
 import math
 import time
 
-# The tray is behind the robot: after driving up to the user it turns
-# this far so that the tray faces them.
-TRAY_TURN_DEG = 180.0
-
+# After the arm has worked, the base stands right in front of the object,
+# so Nav2 sees an obstacle ahead and will not start: a ``BACK`` step first
+# drives straight back ``back_off_m`` (FsmConfig).
+#
 # Each step is (kind, target, name). The name is what breakpoints and
 # /task/status refer to; it stays the same if steps are added or moved.
 TASK_FLOWS = {
     'FETCH_BOX': [
         ('NAVIGATE', 'box', 'go_to_source'),
         ('MANIPULATE', 'PICK_TO_TRAY', 'pick'),
+        ('BACK', None, 'back_off'),
         ('NAVIGATE', 'user_delivery', 'go_to_user'),
-        ('TURN', TRAY_TURN_DEG, 'present_tray'),
         ('WAIT_TAKE', None, 'wait_take'),
         ('NAVIGATE', 'home', 'return_home'),
     ],
     'FETCH_TABLE': [
         ('NAVIGATE', 'table', 'go_to_source'),
         ('MANIPULATE', 'PICK_TO_TRAY', 'pick'),
+        ('BACK', None, 'back_off'),
         ('NAVIGATE', 'user_delivery', 'go_to_user'),
-        ('TURN', TRAY_TURN_DEG, 'present_tray'),
         ('WAIT_TAKE', None, 'wait_take'),
         ('NAVIGATE', 'home', 'return_home'),
     ],
     'TURN_OFF_LIGHT': [
         ('NAVIGATE', 'light_switch', 'go_to_switch'),
         ('MANIPULATE', 'TURN_OFF_LIGHT', 'switch_off'),
+        ('BACK', None, 'back_off'),
         ('NAVIGATE', 'home', 'return_home'),
     ],
     'THROW_TRASH': [
         ('NAVIGATE', 'user_delivery', 'go_to_user'),
-        ('TURN', TRAY_TURN_DEG, 'present_tray'),
         ('WAIT_LOAD', None, 'wait_load'),
         ('NAVIGATE', 'rubbish_bin', 'go_to_bin'),
         ('MANIPULATE', 'DROP_TRASH', 'drop'),
+        ('BACK', None, 'back_off'),
         ('NAVIGATE', 'home', 'return_home'),
     ],
 }
@@ -122,6 +122,10 @@ class FsmConfig:
 
     nav_timeout_s: float = 180.0
     turn_timeout_s: float = 0.0       # 0: the navigation server decides
+    # How far the base drives straight back after the arm has worked,
+    # before the next drive. 0 or less: no back off.
+    back_off_m: float = 0.3
+    back_off_timeout_s: float = 0.0   # 0: the navigation server decides
     arm_timeout_s: float = 120.0
     # Waypoints at which the base is positioned on the detected object
     # as soon as Nav2 has arrived. Empty: never.
@@ -431,6 +435,11 @@ class TaskFsm:
             self.task['index'] += 1
             self._start_step()
             return
+        if kind == 'BACK' and self.config.back_off_m <= 0:
+            self.io.log('step_skipped', step=self.step)
+            self.task['index'] += 1
+            self._start_step()
+            return
         now = self.clock()
         if kind in WAIT_STATES:
             self.waiting = {
@@ -512,6 +521,11 @@ class TaskFsm:
             self.io.start_navigation(
                 command_id, 'TURN', '', target, self.config.turn_timeout_s,
             )
+        elif kind == 'BACK':
+            self.io.start_back_off(
+                command_id, self.config.back_off_m,
+                self.config.back_off_timeout_s,
+            )
         else:
             self.io.start_navigation(
                 command_id, 'WAYPOINT', target, 0.0,
@@ -547,10 +561,12 @@ class TaskFsm:
             timeout = self.config.align_timeout_s
         elif kind == 'TURN':
             timeout = self.config.turn_timeout_s
+        elif kind == 'BACK':
+            timeout = self.config.back_off_timeout_s
         else:
             timeout = self.config.nav_timeout_s
-        # A turn with timeout 0 is timed by the navigation server; allow
-        # the slowest full turn here.
+        # A turn or back off with timeout 0 is timed by the navigation
+        # server; allow the slowest full turn here.
         limit = timeout if timeout > 0 else 30.0
         self.active = {
             'command_id': command_id,

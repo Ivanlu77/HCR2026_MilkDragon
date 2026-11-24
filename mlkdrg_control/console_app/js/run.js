@@ -1,7 +1,7 @@
 // Run: one task from start to finish, for the person standing next to
 // the robot. What is happening, what they should do now, and the one
 // button that does it.
-import {$, S, STEP_TEXT, T, lacks, tableChoice, understood, active, choice, control, draw, esc, failure, manual, post, explain, startRun, stateTone, stateWords, stepRows, store, taskName, taskReadiness} from './core.js';
+import {$, S, STEP_TEXT, T, lacks, tableChoice, understood, active, choice, control, draw, esc, failure, manual, modelStateName, operationName, post, explain, startRun, stateTone, stateWords, stepRows, store, taskName, taskReadiness} from './core.js';
 import {recentEvents} from './system.js';
 import * as camera from './camera.js';
 
@@ -89,6 +89,16 @@ export function build() {
 
 const yesNo = value => value === null || value === undefined ? `<b class="off">${T('not measured', '没有测量')}</b>`
   : value ? `<b class="ok">${T('yes', '是')}</b>` : `<b class="error">${T('no', '否')}</b>`;
+
+// The arm's policy in one line, with a link to the Arm workspace.
+function armRow(a) {
+  const s = a && a.station, m = s && s.fresh && s.model;
+  if (!a || !['local', 'remote'].includes(a.mode)) return '';
+  const tone = !m || !m.state ? 'off' : {READY: 'ok', FAILED: 'error', UNLOADED: 'off'}[m.state] || 'warn';
+  const text = !s || !s.fresh ? T('not reporting', '没有上报') : !m || !m.state ? T('no worker', '无常驻进程')
+    : modelStateName(m.state) + (m.operation && m.state !== 'UNLOADED' ? ` · ${operationName(m.operation)}` : '');
+  return `<div class="ready-row"><div>${T('Arm policy', '机械臂模型')}<span><a href="#policy">${T('Load, try and unload it on the Arm page', '在“机械臂”页加载、试跑和卸载')}</a></span></div><b class="${tone}">${esc(text)}</b></div>`;
+}
 
 export function update() {
   const {snap, flows} = store, t = snap.task, s = t.state, up = !!s;
@@ -185,6 +195,7 @@ export function update() {
   const robot = snap.robot, safety = snap.safety || {};
   draw('run-safety', `<div class="ready-row"><div>${T('Stop in force', '停止指令生效中')}</div>${safety.estop ? `<b class="error">${T('EMERGENCY STOP', '急停已锁定')}</b>` : safety.stop_active ? `<b class="warn">${T('yes, holding the base', '是，底盘被按住')}</b>` : `<b class="ok">${T('no', '否')}</b>`}</div>
     <div class="ready-row"><div>${T('Safety stop node', '安全停止节点')}</div>${safety.available ? `<b class="ok">${T('running', '运行中')}</b>` : `<b class="warn">${T('not running', '没有运行')}</b>`}</div>`
+    + armRow(snap.arm_station)
     + (robot ? `<div class="ready-row"><div>${T('Base standing still', '底盘已停稳')}</div>${yesNo(robot.base_stopped)}</div>
     <div class="ready-row"><div>${T('Arm stowed', '机械臂已收起')}</div>${yesNo(robot.arms_stowed)}</div>
     <div class="ready-row"><div>${T('Tray (from the task flow: there is no sensor)', '托盘（按流程推断，没有传感器）')}</div><b>${esc({EMPTY: T('empty', '空'), LOADED: T('loaded', '有物品')}[robot.tray] || T('unknown', '未知'))}</b></div>`

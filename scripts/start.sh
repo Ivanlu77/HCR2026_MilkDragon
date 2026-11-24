@@ -47,9 +47,12 @@ overrides the defaults above. Examples:
   start.sh --lan             (console reachable at http://<robot IP>:8090)
   start.sh llm:=deepseek
   start.sh arm:=sim          (no arm: its steps succeed without moving)
+  start.sh arm:=remote       (the arm Jetson over Ethernet, docs/ARM_JETSON.md)
+  start.sh arm:=real         (start nothing for the arm; default arm:=local:
+                              arms and policy on this Jetson, config/arm_local.yaml)
   start.sh map:=2            (map set 2; see config/map_sets.yaml)
-  start.sh odom:=wheel_gyro  (odometry sources; default: wheel encoders)
-  start.sh turn_heading:=bno (turns corrected by the BNO08x board; default: phone)
+  start.sh odom:=wheel_gyro  (odometry sources; default: mouse position + IMU heading)
+  start.sh turn_heading:=phone (turns corrected by the phone; default: the BNO08x IMU)
 
 API keys (GEMINI_API_KEY, ...) can be kept in a .env file in the workspace
 root; this script loads it.
@@ -131,8 +134,9 @@ stamp="$WS/build/.start_sh_stamp"
 build_cmd=(colcon build --symlink-install
     --base-paths src src/HCR2026_MilkDragon/xlerobot_interfaces
         src/HCR2026_MilkDragon/identification
+        src/HCR2026_MilkDragon/arm_station
     --packages-select xlerobot_interfaces object_locator_interfaces
-        object_locator mlkdrg_control
+        object_locator mlkdrg_control arm_station
     --cmake-args -DPython3_EXECUTABLE=/usr/bin/python3)
 
 needs_build() {
@@ -142,6 +146,7 @@ needs_build() {
         xlerobot_interfaces identification/object_locator_interfaces \
         identification/object_locator/setup.py identification/models \
         launch config resource scripts/teleop_terminal.sh \
+        arm_station/setup.py arm_station/launch arm_station/commands \
         -newer "$stamp" -print -quit 2>/dev/null)" ]]
 }
 
@@ -259,7 +264,12 @@ if [[ "$mode" == full ]]; then
         gnome-terminal --title="navigation" -- bash -c "$nav_line"
     else
         nav_log="$WS/log/navigation_$(date +%F_%H-%M-%S).log"
+        # Job control on for this one job: without it bash starts background
+        # jobs with SIGINT ignored, every node inherits that, and neither
+        # Ctrl+C nor cleanup's kill -INT could stop navigation.
+        set -m
         bash -c "$nav_line" >"$nav_log" 2>&1 &
+        set +m
         say "no graphical terminal; navigation runs in the background, log: $nav_log"
     fi
 fi
