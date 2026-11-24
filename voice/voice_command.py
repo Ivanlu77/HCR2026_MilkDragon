@@ -24,6 +24,7 @@ import sounddevice as sd
 from openwakeword.model import Model
 
 import command_parser
+from wake_clip import WakeClip
 from wake_response import SimulatedTurn, WakeResponse, build_wake_event
 from wake_test import (BLOCK_SIZE, DEVICE_HINT, MODEL_PATHS, MUTE_TAIL, SAMPLE_RATE, SOUND_DIR, THRESHOLD,
                        VOICE_DIR, find_device, load_wav, make_beep, output_rate)
@@ -46,7 +47,10 @@ TTS_DIR = VOICE_DIR / "models" / "vits-piper-en_US-amy-low"
 WAKE_PHRASE = re.compile(r"\b(milk|mill|mil|melk|mick|mec|meck|mc|mac|make|nick)[\s-]*dragons?\b|\bmilkdragons?\b",
                          re.IGNORECASE)
 STOP_SILENCE = 0.3    # a spoken "stop" ends sooner than a command
+# The clip check's words (wake_clip.py) -> the openWakeWord model whose answer sound is played for it.
+CLIP_SOUNDS = {"nailong": "hey_nailong", "milk_dragon": "MilkDragon"}
 STOP_MAX = 3.0        # longer speech than this is not a "stop": it is not transcribed
+LIVE_WINDOW = 0.5     # seconds of direction readings behind the live direction the console shows
 
 
 def make_recognizer():
@@ -136,6 +140,10 @@ def build_parser():
     parser.add_argument("--speaker", help="output device index or name substring, or 'default' "
                                           "(default: reSpeaker output, else system default)")
     parser.add_argument("--threshold", type=float, default=THRESHOLD)
+    parser.add_argument("--no-wake-clip", action="store_true",
+                        help="don't check each short stretch of speech for 奶龙 / Milk Dragon (wake_clip.py)")
+    parser.add_argument("--wake-clip-threshold", type=float, default=None,
+                        help="probability the clip check needs (default: the one saved with its weights)")
     parser.add_argument("--no-save", action="store_true", help="don't keep recordings in voice/recordings/")
     parser.add_argument("--no-llm", action="store_true", help="only transcribe, don't turn the command into a plan")
     parser.add_argument("--llm", choices=command_parser.PROVIDERS, default="gemini")
@@ -194,7 +202,15 @@ def run(args, turner, on_event=None):
     vad = make_vad()
     stop_vad = make_stop_vad()
     tts = make_tts()
+    wake_clip = None
+    if not args.no_wake_clip:
+        try:
+            wake_clip = WakeClip(threshold=args.wake_clip_threshold)
+        except Exception as e:  # missing files or packages: the other two wake paths still work
+            print(f"Wake clip check off: {e}")
     print(f"Models loaded in {time.time() - t:.1f}s" + ("" if tts else " (no speech model: the robot will not talk)"))
+    if wake_clip is not None:
+        print(f"Wake clip check: {', '.join(wake_clip.words)} at probability >= {wake_clip.threshold:.2f}")
 
     beep = make_beep(rate)
     # Played to ask the user to say it again. sounds/ask.wav if there is one, else two low beeps.
@@ -233,30 +249,55 @@ def run(args, turner, on_event=None):
     watching = False
     paused = False
 
-    def short_speech(block):
-        """Return what was said in the short stretches of speech this block completes (usually nothing)."""
-        texts = []
+    def short_speech(block, check_wake):
+        """Return (words, clip wake) for each short stretch of speech this block completes (usually none).
+
+        clip wake is (word, probability) when check_wake is set and the clip check takes the stretch for a wake
+        word, else None."""
+        heard = []
         stop_vad.accept_waveform(block.astype(np.float32) / 32768)
         while not stop_vad.empty():
             segment = np.array(stop_vad.front.samples, dtype=np.float32)
             stop_vad.pop()
             if len(segment) > STOP_MAX * SAMPLE_RATE:
                 continue
+            clip_wake = None
+            if check_wake and wake_clip is not None:
+                try:
+                    word, probability = wake_clip.detect(segment)
+                except Exception as e:  # a failed check must not stop the robot listening
+                    print(f"  [wake clip] failed: {e}")
+                    word, probability = None, 0.0
+                print(f"  [wake clip] {word or 'no wake word'} ({probability:.2f})")
+                if word:
+                    clip_wake = (word, probability)
             text = transcribe(recognizer, segment)
             print(f'  [listen] heard {len(segment) / SAMPLE_RATE:.1f}s: "{text}"')
-            if text:
-                texts.append(text)
-        return texts
+            if text or clip_wake:
+                heard.append((text, clip_wake))
+        return heard
 
     def heard_wake_word(block, now, spoken=None):
         """Return the answer in progress if this block completes a wake word, else None.
 
-        spoken: the words, when speech-to-text heard the wake word in what was just said."""
+        spoken: the words, when speech-to-text heard the wake word in what was just said, or (word, probability)
+        when the clip check did."""
         scores = wake_model.predict(block)
         name, score = max(scores.items(), key=lambda kv: kv[1])
-        if spoken is not None:
+        # For the console's wake-word test: every score, and where the sound is coming from right now.
+        on_event("score", word=name, score=float(score),
+                 direction=directions.estimate(now, LIVE_WINDOW) if directions else None)
+        word, by = None, "model"
+        if isinstance(spoken, tuple):
+            word, score = spoken
+            name = CLIP_SOUNDS.get(word) if CLIP_SOUNDS.get(word) in sounds else next(iter(sounds))
+            print(f"\nWake word by clip check: {word} (probability {score:.3f})")
+            by = "clip"
+            wake_model.reset()
+        elif spoken is not None:
             name = "MilkDragon" if "MilkDragon" in sounds else next(iter(sounds))
             print(f'\nWake word by speech-to-text: "{spoken}"')
+            by = "speech"
             wake_model.reset()
         elif score < args.threshold:
             return None
@@ -264,12 +305,13 @@ def run(args, turner, on_event=None):
             print(f"\nWake word: {name} (score {score:.3f})")
         direction = directions.estimate(now) if directions else None
         frame_id = directions.frame_id if directions else ""
-        event = build_wake_event(name, direction, frame_id)
+        event = build_wake_event(word or name, direction, frame_id)
         print(f"  wake event: {json.dumps(event)}")
         turn_to = direction.yaw_rad if direction and direction.confidence >= args.min_doa_confidence else None
         if use_xvf and turn_to is None:
             print("  [turn] skipped: no reliable direction")
-        if on_event("wake", event=event, turn_to=turn_to) == "ignore":
+        if on_event("wake", event=event, turn_to=turn_to, score=None if by == "speech" else float(score), by=by,
+                    samples=direction.samples if direction else 0) == "ignore":
             # Nobody is waiting for a wake word: no answer, no beep, no recording.
             print("  [wake] ignored")
             wake_model.reset()
@@ -311,8 +353,8 @@ def run(args, turner, on_event=None):
                 spoken_wake = None
                 if listen:
                     watch_stop = bool(on_event("watch_stop"))
-                    for words in short_speech(block):
-                        if watch_stop and command_parser.STOP_WORDS.search(words):
+                    for words, clip_wake in short_speech(block, mode == "wake" and response is None):
+                        if watch_stop and words and command_parser.STOP_WORDS.search(words):
                             print(f'\n  STOP heard: "{words}"')
                             on_event("stop", text=words)
                             stop_vad.reset()
@@ -321,8 +363,11 @@ def run(args, turner, on_event=None):
                             while not blocks.empty():  # drop what queued up, our own "Stopping." included
                                 blocks.get_nowait()
                             break
-                        if mode == "wake" and response is None and WAKE_PHRASE.search(words):
-                            spoken_wake = words
+                        if mode == "wake" and response is None:
+                            if clip_wake:
+                                spoken_wake = clip_wake
+                            elif words and WAKE_PHRASE.search(words):
+                                spoken_wake = words
                 if response is not None:
                     if not response.done(now):
                         continue

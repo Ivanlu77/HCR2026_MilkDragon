@@ -372,3 +372,35 @@ pre.msg { margin: 0 0 8px 20px; max-height: 320px; overflow: auto; padding: 10px
 .params dt { word-break: break-all; }
 #view-debug h3 { margin: 12px 0 6px; font-size: 13.5px; font-weight: 600; }
 #d-pfilter { min-height: 32px; width: 140px; }
+
+/* Debug > Voice: wake word and direction test */
+.vt-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 18px 24px; margin-top: 12px; }
+.vt-grid h3, .vt-heard-head h3 { margin: 0 0 8px; font-size: 14px; }
+.vt-score { display: flex; align-items: baseline; gap: 10px; }
+.vt-score b { font: 600 34px/1.1 var(--mono); font-variant-numeric: tabular-nums; }
+.vt-score b.hit { color: var(--ok); }
+.vt-bar { position: relative; height: 14px; margin: 8px 0 10px; border-radius: 999px; background: var(--chip); }
+.vt-bar i { position: absolute; inset: 0 auto 0 0; border-radius: 999px; background: var(--accent); transition: width .12s linear; }
+.vt-bar i.hit { background: var(--ok); }
+.vt-bar s { position: absolute; top: 2px; bottom: 2px; width: 2px; margin-left: -1px; background: var(--muted); opacity: .6; }
+.vt-bar u { position: absolute; top: -4px; bottom: -4px; width: 2px; margin-left: -1px; background: var(--error); }
+.vt-graph { display: block; width: 100%; height: 90px; border-radius: var(--r-s); background: var(--well); }
+.vt-graph polyline { fill: none; stroke: var(--accent); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+.vt-graph line.thr { stroke: var(--error); stroke-dasharray: 4 3; vector-effect: non-scaling-stroke; }
+.vt-graph circle { fill: var(--ok); }
+.vt-slider { display: block; margin-top: 10px; font-size: 13.5px; color: var(--muted); }
+.vt-slider b { color: var(--ink); font-family: var(--mono); }
+.vt-slider input { width: 100%; accent-color: var(--accent); }
+.vt-dial { display: block; width: min(100%, 240px); margin: 0 auto 8px; }
+.vt-dial .ring { fill: var(--well); stroke: var(--outline); } .vt-dial .ring.inner { fill: none; stroke-dasharray: 3 4; }
+.vt-dial .tick { stroke: var(--edge); stroke-width: 2; }
+.vt-dial text { fill: var(--faint); font-size: 11px; text-anchor: middle; }
+.vt-dial .robot { fill: var(--chip); stroke: var(--edge); } .vt-dial .nose { fill: var(--accent); }
+.vt-dial .needle { stroke: var(--accent); stroke-width: 5; stroke-linecap: round; }
+.vt-dial .needle.weak { stroke: var(--warn); }
+.vt-dial .wake { fill: var(--ok); opacity: .45; } .vt-dial .wake.last { opacity: 1; stroke: var(--panel); stroke-width: 2; }
+.vt-heard-head { margin: 16px 0 4px; }
+.vt-table { max-height: 260px; overflow-y: auto; }
+.line.vt-flash { font-weight: 600; animation: vt-flash 1.5s ease-out; }
+@keyframes vt-flash { from { background: var(--ok-tint); } to { background: transparent; } }
+@media (prefers-reduced-motion: reduce) { .line.vt-flash { animation: none; } .vt-bar i { transition: none; } }

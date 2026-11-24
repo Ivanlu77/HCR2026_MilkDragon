@@ -26,6 +26,17 @@ hooks to the Task Manager:
   model is installed: the confirmation, the question back, or a refusal.
 * A wake word the Task Manager refuses with ``NOT_STARTED`` (nobody has
   pressed Start) is ignored: no answer, no beep, nothing recorded.
+* Besides the openWakeWord models and "milk dragon" in the transcribed
+  text, every short stretch of speech is checked by the clip classifier
+  (``voice/wake_clip.py``, parameter ``wake_clip``, off by default),
+  which also knows the Chinese 奶龙.
+* For testing the wake word and the sound direction on their own, the
+  node publishes the live wake score and direction on ``/voice/live``
+  (10 Hz) and every wake word on ``/voice/wake_heard``, both JSON in a
+  ``std_msgs/String``. With ``wake_test`` true a wake word is only
+  reported there: the Task Manager is not told, nothing turns, nothing
+  is recorded. ``threshold`` and ``min_doa_confidence`` can be changed
+  while running.
 
 How a command is understood can be switched while running, which the
 debug console does when a run is started: ``understand`` is ``llm`` (the
@@ -62,7 +73,7 @@ import rclpy
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
-from std_msgs.msg import Empty
+from std_msgs.msg import Empty, String
 from xlerobot_interfaces.msg import TaskStatus
 from xlerobot_interfaces.srv import SubmitTask, TaskControl, Wake
 
@@ -78,6 +89,12 @@ NAVIGATING_STATES = ('NAVIGATING', 'ALIGNING', 'RETURNING')
 DRIVING_ACTIONS = ('/navigation/move_to', '/navigate_to_pose',
                    '/object_approach/align')
 
+
+# Seconds over which /voice/live keeps the highest wake score, so a
+# short peak between two messages is not lost.
+LIVE_PERIOD = 0.1
+# Wake words /voice/wake_heard is kept for, for a console that starts late.
+WAKE_HISTORY = 20
 
 # Priority of the voice process (0 normal, 19 lowest): below navigation.
 VOICE_NICE = 10
@@ -100,6 +117,12 @@ class VoiceNode(Node):
         declare('mic', '')
         declare('speaker', '')
         declare('threshold', 0.35)
+        # Also check each short stretch of speech for 奶龙 / Milk Dragon
+        # with the clip classifier (voice/wake_clip.py). Off by default:
+        # it still takes much ordinary speech for a wake word. Its
+        # threshold: 0 or less uses the one saved with its weights.
+        declare('wake_clip', False)
+        declare('wake_clip_threshold', 0.0)
         declare('llm', 'gemini')
         declare('use_llm', True)
         # llm: understand the command. manual: always start manual_task.
@@ -118,6 +141,8 @@ class VoiceNode(Node):
         declare('speak', True)
         # Answer a wake word with a small left-right turn of the base.
         declare('wake_wiggle', True)
+        # Test the wake word and direction alone: report, start nothing.
+        declare('wake_test', False)
         declare('wiggle_speed', 0.6)      # rad/s
         declare('wiggle_seconds', 0.35)   # each way from the middle
         declare('cmd_vel_topic', '/cmd_vel')
@@ -140,6 +165,20 @@ class VoiceNode(Node):
             Twist, str(self.get_parameter('cmd_vel_topic').value), 5
         )
         self.wiggling = threading.Lock()
+        # The voice loop's parsed arguments: threshold and confidence are
+        # read from them on every block, so changing them takes effect.
+        self.args = None
+        self.calibration = None
+        self.live = {'score': 0.0, 'word': '', 'direction': None,
+                     'scored_at': None}
+        self.live_lock = threading.Lock()
+        self.live_pub = self.create_publisher(String, '/voice/live', 10)
+        self.wake_pub = self.create_publisher(
+            String, '/voice/wake_heard',
+            QoSProfile(depth=WAKE_HISTORY,
+                       reliability=ReliabilityPolicy.RELIABLE,
+                       durability=DurabilityPolicy.TRANSIENT_LOCAL))
+        self.create_timer(LIVE_PERIOD, self._publish_live)
         self.driving = {}    # action name -> whether a goal is running
 
         self.wake_client = self.create_client(Wake, '/interaction/wake')
@@ -304,9 +343,19 @@ class VoiceNode(Node):
                         f'"{data["text"]}"', warn=True)
             self.say('Stopping.')
             return None
+        if name == 'score':
+            with self.live_lock:
+                live = self.live
+                if data['score'] >= live['score'] or live['word'] == '':
+                    live['score'], live['word'] = data['score'], data['word']
+                live['direction'] = data['direction']
+                live['scored_at'] = time.monotonic()
+            return None
         if name == 'wake':
             self.interaction += 1
-            return self._on_wake(data['event'], data['turn_to'])
+            return self._on_wake(data['event'], data['turn_to'],
+                                 data.get('score'), data.get('samples', 0),
+                                 data.get('by'))
         elif name == 'listening':
             self.log(name)
         elif name == 'no_command':
@@ -334,8 +383,32 @@ class VoiceNode(Node):
                         'task: understanding the command instead', warn=True)
         return preset
 
-    def _on_wake(self, event, turn_to):
+    def _on_wake(self, event, turn_to, score=None, samples=0, by=None):
         """Report a wake word. Returns 'ignore' if it starts nothing."""
+        heard = {
+            'time': time.time(), 'word': event.get('wake_word', '?'),
+            'score': score,
+            'by': by or ('model' if score is not None else 'speech'),
+            'yaw_deg': (None if event.get('doa_yaw_rad') is None
+                        else math.degrees(event['doa_yaw_rad'])),
+            'confidence': event.get('doa_confidence') or 0.0,
+            'samples': samples, 'turn_to_deg': (
+                None if turn_to is None else math.degrees(turn_to)),
+            'min_confidence': float(
+                self.get_parameter('min_doa_confidence').value),
+            'robot_state': self.state,
+        }
+        if bool(self.get_parameter('wake_test').value):
+            heard['test'] = True
+            self.wake_pub.publish(String(data=json.dumps(heard)))
+            where = ('no reliable direction' if turn_to is None
+                     else f'{heard["turn_to_deg"]:+.0f} deg')
+            self.report(f'[wake test] "{heard["word"]}" score '
+                        f'{score if score is not None else "-"}, voice '
+                        f'from {where} (confidence {heard["confidence"]:.2f})'
+                        '; nothing started')
+            self.log('wake_test', wake_event=event, **heard)
+            return 'ignore'
         ignored = None
         request = Wake.Request(has_direction=turn_to is not None)
         if turn_to is not None:
@@ -386,7 +459,43 @@ class VoiceNode(Node):
         self.log('wake', wake_event=event, **outcome,
                  turn_to_deg=None if turn_to is None
                  else math.degrees(turn_to))
+        heard.update(test=False, **outcome)
+        self.wake_pub.publish(String(data=json.dumps(heard)))
         return ignored
+
+    def _publish_live(self):
+        """Publish the live wake score and direction (/voice/live)."""
+        param = self.get_parameter
+        if self.args is not None:
+            self.args.threshold = float(param('threshold').value)
+            self.args.min_doa_confidence = float(
+                param('min_doa_confidence').value)
+        now = time.monotonic()
+        with self.live_lock:
+            live = dict(self.live)
+            self.live['score'], self.live['word'] = 0.0, ''
+        direction = live['direction']
+        calibrated = self.calibration
+        message = {
+            'running': self.args is not None,
+            'paused': self.navigating(),
+            'test': bool(param('wake_test').value),
+            'threshold': float(param('threshold').value),
+            'min_confidence': float(param('min_doa_confidence').value),
+            'score': live['score'], 'word': live['word'],
+            'score_age_s': (None if live['scored_at'] is None
+                            else now - live['scored_at']),
+            'yaw_deg': None if direction is None
+            else math.degrees(direction.yaw_rad),
+            'confidence': 0.0 if direction is None else direction.confidence,
+            'samples': 0 if direction is None else direction.samples,
+            'state': self.state,
+            'calibration': None if not calibrated else {
+                'front_device_deg': calibrated.get('front_device_deg'),
+                'sign': calibrated.get('sign'),
+                'source': calibrated.get('source')},
+        }
+        self.live_pub.publish(String(data=json.dumps(message)))
 
     def _ask_or_end(self, kind):
         """
@@ -531,6 +640,7 @@ class VoiceNode(Node):
         mode = str(param('mic_service').value)
         url = str(param('xvf_url').value)
         calibrated = direction_calibration.load()
+        self.calibration = calibrated
         if calibrated:
             print(f'Direction: microphone {calibrated["front_device_deg"]:.1f}'
                   f' deg is the front, sign {int(calibrated["sign"]):+d} '
@@ -568,12 +678,18 @@ class VoiceNode(Node):
                 argv += [f'--{option}', str(param(option).value)]
         if not bool(param('save_recordings').value):
             argv.append('--no-save')
+        if not bool(param('wake_clip').value):
+            argv.append('--no-wake-clip')
+        elif float(param('wake_clip_threshold').value) > 0:
+            argv += ['--wake-clip-threshold',
+                     str(param('wake_clip_threshold').value)]
         parser = argparse.ArgumentParser(
             parents=[voice_command.build_parser()]
         )
         print(f'Log:     {self.log_path}')
+        self.args = parser.parse_args(argv)
         try:
-            voice_command.run(parser.parse_args(argv), self, self.on_event)
+            voice_command.run(self.args, self, self.on_event)
         finally:
             if service is not None:
                 service.stop()

@@ -219,6 +219,7 @@ SWITCHES = {
 # What each kind of step needs, as ids of the checks below.
 STEP_NEEDS = {
     'TURN': ['task_manager', 'move_to', 'base'],
+    'BACK': ['task_manager', 'move_to', 'base'],
     'LISTEN': ['task_manager'],
     'NAVIGATE': ['task_manager', 'move_to', 'navigation'],
     'MANIPULATE': ['task_manager', 'arm_server'],
@@ -512,6 +513,20 @@ class DebugConsole(Node):
             Bool, '/safety/estop_latched', self._on_estop, latched)
         self.stop_pub = self.create_publisher(Empty, '/stop', 5)
         self.estop_pub = self.create_publisher(Bool, '/estop', 5)
+        # The voice node's wake-word test (Debug > Voice): the live score
+        # and direction, and the wake words heard.
+        self.voice_live = None      # (arrival, message)
+        # (number, arrival, score) of every /voice/live, for the graph:
+        # the page asks every few tenths of a second for what is new.
+        self.voice_scores = collections.deque(maxlen=200)
+        self.voice_seq = 0
+        self.wake_heard = collections.deque(maxlen=20)
+        self.create_subscription(
+            String, '/voice/live', self._on_voice_live, 10)
+        self.create_subscription(
+            String, '/voice/wake_heard', self._on_wake_heard,
+            QoSProfile(depth=20, reliability=ReliabilityPolicy.RELIABLE,
+                       durability=DurabilityPolicy.TRANSIENT_LOCAL))
 
         # ---- what the arm, the detector and the tools need ----
         declare('reference_dir', str(Path.home() / '.ros'))
@@ -1961,6 +1976,83 @@ class DebugConsole(Node):
             'buffers': console_arm.socket_buffers(),
         }
 
+    def _on_voice_live(self, message):
+        try:
+            live = json.loads(message.data)
+        except ValueError:
+            return
+        now = time.monotonic()
+        with self.lock:
+            self.voice_live = (now, live)
+            self.voice_seq += 1
+            self.voice_scores.append(
+                (self.voice_seq, now, float(live.get('score') or 0.0)))
+
+    def _on_wake_heard(self, message):
+        try:
+            heard = json.loads(message.data)
+        except ValueError:
+            return
+        with self.lock:
+            # A console started late gets the history again: keep one each.
+            if not any(h.get('time') == heard.get('time')
+                       for h in self.wake_heard):
+                self.wake_heard.append(heard)
+
+    def voice_test_state(self, query):
+        """
+        Return the live wake score and direction (GET /api/voice_test).
+
+        ``after=<n>``: only the scores after number n, for the graph.
+        """
+        try:
+            after = int((parse_qs(query).get('after') or ['0'])[0])
+        except ValueError:
+            after = 0
+        now = time.monotonic()
+        with self.lock:
+            heard = list(self.wake_heard)
+            live = None
+            if self.voice_live is not None:
+                arrival, message = self.voice_live
+                live = dict(message, age_s=round(now - arrival, 2))
+            scores = [[n, round(now - t, 2), round(score, 3)]
+                      for n, t, score in self.voice_scores if n > after]
+        return {'live': live, 'heard': heard[::-1], 'scores': scores,
+                'seq': self.voice_seq,
+                'running': 'voice_node' in self.nodes}
+
+    def voice_test(self, body):
+        """Set the voice node's test mode, threshold or min confidence."""
+        values = []
+        if 'test' in body:
+            values.append(Parameter('wake_test', Parameter.Type.BOOL,
+                                    bool(body['test'])))
+        for key, name, low, high in (
+                ('threshold', 'threshold', 0.05, 0.95),
+                ('min_confidence', 'min_doa_confidence', 0.0, 1.0)):
+            if key in body:
+                try:
+                    value = float(body[key])
+                except (TypeError, ValueError):
+                    return {'ok': False, 'error': 'BAD_VALUE'}
+                values.append(Parameter(name, Parameter.Type.DOUBLE,
+                                        min(high, max(low, value))))
+        if body.get('clear'):
+            with self.lock:
+                self.wake_heard.clear()
+        if not values:
+            return {'ok': True}
+        response = self._call(self.set_voice_params, SetParameters.Request(
+            parameters=[v.to_parameter_msg() for v in values]))
+        if response is None:
+            return {'ok': False, 'error': 'VOICE_NODE_UNAVAILABLE'}
+        for result in response.results:
+            if not result.successful:
+                return {'ok': False,
+                        'error': result.reason or 'PARAMETER_REJECTED'}
+        return {'ok': True}
+
     def module_action(self, body):
         """Call one of the Debug workspace's test services."""
         action = str(body.get('action', ''))
@@ -2296,6 +2388,7 @@ def make_handler(console):
         '/api/tool': console.tool,
         '/api/config': console.config,
         '/api/module/action': console.module_action,
+        '/api/voice_test': console.voice_test,
     }
 
     class Handler(BaseHTTPRequestHandler):
@@ -2354,6 +2447,8 @@ def make_handler(console):
                     self._json({'error': 'UNKNOWN_MODULE'}, 404)
                 else:
                     self._json(reply)
+            elif path == '/api/voice_test':
+                self._json(console.voice_test_state(query))
             elif path == '/api/state':
                 after = 0
                 if query.startswith('after='):

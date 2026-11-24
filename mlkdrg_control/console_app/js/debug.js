@@ -4,10 +4,11 @@
 // also everything this Jetson gives the arm Jetson.
 import {$, S, T, checkIndex, draw, esc, explain, forget, notice, operationName, post, store} from './core.js';
 import * as camera from './camera.js';
+import * as voicetest from './voicetest.js';
 
 const PAGES = {run: ['Run', '运行'], tasks: ['Tasks', '任务调试'], map: ['Map', '地图'], manual: ['Manual', '手动与示教'], policy: ['Arm', '机械臂'], system: ['System', '系统']};
 const ACTIONS = {arm_check: [['Read the arms now', '现在读一次机械臂'], ['The arm Jetson reads both arms\' joints (no torque change) and reports whether they are stowed. Takes a few seconds.', '机械臂 Jetson 读一次两条臂的关节（不改变力矩），并报告是否已收起。要几秒钟。']]};
-let module = '', detail = null, timer = 0, busy = false, camFor = '';
+let module = '', detail = null, timer = 0, busy = false, camFor = '', entered = false;
 const opened = new Set();       // topics whose latest message is shown
 let wantParams = false, paramFilter = '';
 try { module = localStorage.getItem('mlkdrg-debug-module') || ''; } catch (e) { /* private mode */ }
@@ -29,6 +30,7 @@ export function build() {
         <div id="d-checks"></div>
         <div id="d-acts" class="btn-row"></div>
       </div>
+      <div class="card" id="d-voice-card" hidden></div>
       <div class="card" id="d-arm-card" hidden>
         <h2>${T('What the arm Jetson gets from here', '这台发给机械臂 Jetson 的内容')}</h2>
         <div id="d-arm"></div>
@@ -74,6 +76,14 @@ export function build() {
     else explain(reply);
   });
   camFor = '';
+  voicetest.build('d-voice-card');
+}
+
+// The wake-word test polls fast, so only while Voice is open and shown.
+function voiceTest() {
+  const on = entered && module === 'voice';
+  $('d-voice-card').hidden = !on;
+  if (on) voicetest.start(); else voicetest.stop();
 }
 
 // #debug/<module> opens that module (links from the other workspaces).
@@ -85,7 +95,7 @@ function pick(id) {
   try { localStorage.setItem('mlkdrg-debug-module', id); } catch (e) { /* private mode */ }
   if (location.hash !== '#debug/' + id) history.replaceState(null, '', '#debug/' + id);
   for (const key of ['d-topics', 'd-services', 'd-paramlist', 'd-log', 'd-arm', 'd-nodes', 'd-checks', 'd-acts']) forget(key);
-  render(); fetchNow();
+  render(); fetchNow(); voiceTest();
 }
 
 async function fetchNow() {
@@ -100,8 +110,8 @@ async function fetchNow() {
   render();
 }
 
-export function enter() { clearInterval(timer); timer = setInterval(fetchNow, 1000); fetchNow(); }
-export function leave() { clearInterval(timer); timer = 0; }
+export function enter() { clearInterval(timer); timer = setInterval(fetchNow, 1000); fetchNow(); entered = true; voiceTest(); }
+export function leave() { clearInterval(timer); timer = 0; entered = false; voiceTest(); }
 
 const mods = () => (store.snap && store.snap.modules) || [];
 const num = (v, digits = 0) => v == null ? '—' : Number(v).toFixed(digits);
@@ -113,7 +123,7 @@ export function update() { render(); }
 function render() {
   const list = mods();
   if (!list.length) return;
-  if (!list.some(m => m.id === module)) module = list[0].id;
+  if (!list.some(m => m.id === module)) { module = list[0].id; voiceTest(); }
   const m = list.find(x => x.id === module);
   draw('d-list', list.map(x => `<button data-module="${x.id}" class="${x.id === module ? 'on' : ''}" role="option" aria-selected="${x.id === module}">
     <span class="dot ${x.status}"></span><span>${esc(S(x.name))}</span></button>`).join(''));

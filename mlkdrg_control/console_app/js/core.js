@@ -27,7 +27,7 @@ export const STEP_TEXT = {
   go_to_source: 'Drive to the pick-up point', pick: 'Arm picks onto the tray', go_to_user: 'Drive to the user',
   present_tray: 'Turn 180° so the tray faces the user', wait_take: 'Wait for the user to take the item', wait_load: 'Wait for the user to load the trash',
   go_to_bin: 'Drive to the bin', drop: 'Arm drops the trash', go_to_switch: 'Drive to the light switch',
-  switch_off: 'Arm turns off the light', return_home: 'Return home',
+  switch_off: 'Arm turns off the light', back_off: 'Back away from the object', return_home: 'Return home',
 };
 export const ERROR_TEXT = {
   TASK_MANAGER_UNAVAILABLE: 'The Task Manager does not answer: start task_manager.launch.py first',

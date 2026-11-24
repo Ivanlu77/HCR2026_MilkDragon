@@ -236,6 +236,10 @@ def generate_launch_description():
             'cmd_vel_topic': LaunchConfiguration('cmd_vel_topic'),
             'llm': LaunchConfiguration('llm'),
             'mic_service': LaunchConfiguration('mic_service'),
+            'wake_clip': ParameterValue(
+                LaunchConfiguration('wake_clip'), value_type=bool),
+            'wake_clip_threshold': ParameterValue(
+                LaunchConfiguration('wake_clip_threshold'), value_type=float),
         }],
     )
 
@@ -298,6 +302,11 @@ def generate_launch_description():
         DeclareLaunchArgument('speaker', default_value=''),
         DeclareLaunchArgument('llm', default_value='gemini'),
         DeclareLaunchArgument('mic_service', default_value='inprocess'),
+        # The 奶龙 / Milk Dragon clip classifier (voice/wake_clip.py). Off:
+        # on real command recordings it still takes much ordinary speech
+        # for a wake word. 0: the threshold saved with its weights.
+        DeclareLaunchArgument('wake_clip', default_value='false'),
+        DeclareLaunchArgument('wake_clip_threshold', default_value='0.0'),
         # Which map set's waypoints to use; empty: the active one.
         DeclareLaunchArgument('map', default_value=''),
         OpaqueFunction(function=map_sets.launch_actions),
