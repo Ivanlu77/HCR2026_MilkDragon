@@ -215,9 +215,25 @@ board; never give it as an arm port.
 
 1. `sudo apt install python3-zmq` (the node's head relay; `python3-opencv`,
    `python3-yaml` and `python3-numpy` are there already).
-2. LeRobot in its own venv with the Jetson's CUDA PyTorch, at
-   `~/lerobot/.venv` (or set `lerobot_python`), as in the arm-station
-   README, step 2. Not the workspace venv: LeRobot pins its own versions.
+2. LeRobot in its own venv, `~/venvs/lerobot` (`lerobot_python`). Not the
+   workspace venv: LeRobot pins its own versions. JetPack 7.2 has CUDA 13,
+   so PyTorch comes from the official CUDA 13 index, installed first:
+
+   ```bash
+   python3 -m venv ~/venvs/lerobot
+   ~/venvs/lerobot/bin/pip install torch torchvision \
+       --index-url https://download.pytorch.org/whl/cu130
+   git clone https://github.com/huggingface/lerobot.git ~/lerobot
+   cd ~/lerobot && git checkout <the training revision>
+   ~/venvs/lerobot/bin/pip install -e ".[feetech,smolvla]"
+   ```
+
+   Check that pip kept the CUDA torch (`torch.cuda.is_available()`); to
+   stop it replacing torch, add `-c <(~/venvs/lerobot/bin/pip freeze | grep -E '^torch')`
+   to the LeRobot install. This wheel has no Orin (sm_87) build of its
+   own and warns so at start; it runs Orin with its sm_80 code, checked
+   against the CPU on ResNet-18 and a transformer (about 25 ms per ACT-sized
+   step).
 3. Ports and wrist cameras in `config/arm_local.yaml`
    (`ls -l /dev/serial/by-id/ /dev/v4l/by-path/`). Plug the wrist cameras
    in one at a time to tell left from right.
