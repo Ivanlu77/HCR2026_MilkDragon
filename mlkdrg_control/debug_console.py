@@ -409,7 +409,8 @@ class DebugConsole(Node):
             '/dev/serial/by-id/usb-1a86_USB_Single_Serial_58CD176774-if00',
         )
         # The arm: real (nothing here, or a server started elsewhere),
-        # remote (the arm Jetson at arm_host, docs/ARM_JETSON.md) or sim.
+        # remote (the arm Jetson at arm_host, docs/ARM_JETSON.md), local
+        # (arm_station on this Jetson) or sim.
         declare('arm_mode', 'real')
         declare('arm_host', '192.168.50.2')
         declare(
@@ -794,12 +795,14 @@ class DebugConsole(Node):
                     'connected, cannot read the sound direction',
                     'Install config/99-mlkdrg-respeaker.rules, then replug')
 
-        if self.arm_mode == 'remote' or self.station is not None:
+        if (self.arm_mode in ('remote', 'local')
+                or self.station is not None):
             head = self.arrivals['/arm/head/image/compressed']
             for row in console_arm.checks(
                     self.station_summary(now),
                     str(self.get_parameter('arm_host').value),
-                    self.pinger.ok, head.rate(now)):
+                    self.pinger.ok, head.rate(now),
+                    local=self.arm_mode == 'local'):
                 add(hardware, *row)
 
         def running(ready, detail='running'):

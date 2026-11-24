@@ -21,6 +21,12 @@ Options:
     ``robot_state`` (``/robot/state``), and makes the Task Manager check
     ``/robot/state`` before every step. ``arm_host`` is its address, for
     the console's link check.
+``arm:=local``
+    The arms, their wrist cameras and the policy on this Jetson: starts
+    ``arm_station`` here with ``arm_config`` (default
+    ``config/arm_local.yaml``), plus ``arm_head_camera`` and
+    ``robot_state`` as with ``remote``. Needs LeRobot installed here
+    (docs/ARM_JETSON.md, "Local inference").
 ``arm:=sim``
     Add the simulated arm and robot state, for running task flows
     without the arm.
@@ -192,18 +198,29 @@ def generate_launch_description():
         output='screen',
     )
 
-    # The main Jetson's side of the link to the arm Jetson.
+    # The main Jetson's side of the link to arm_station: on the arm Jetson
+    # (remote) or here (local).
+    arm_station_used = PythonExpression([
+        "'", LaunchConfiguration('arm'), "' in ('remote', 'local')"])
     head_camera = Node(
         package='mlkdrg_control',
         executable='arm_head_camera',
-        condition=IfCondition(chosen('arm', 'remote')),
+        condition=IfCondition(arm_station_used),
         output='screen',
     )
     robot_state = Node(
         package='mlkdrg_control',
         executable='robot_state',
-        condition=IfCondition(chosen('arm', 'remote')),
+        condition=IfCondition(arm_station_used),
         output='screen',
+    )
+    # arm:=local: the arm station itself, on this Jetson.
+    arm_station = Node(
+        package='arm_station',
+        executable='arm_station',
+        condition=IfCondition(chosen('arm', 'local')),
+        output='screen',
+        parameters=[{'config_file': LaunchConfiguration('arm_config')}],
     )
 
     console = Node(
@@ -271,9 +288,20 @@ def generate_launch_description():
             'nav', default_value='real', choices=['real', 'sim']
         ),
         DeclareLaunchArgument(
-            'arm', default_value='real', choices=['real', 'remote', 'sim']
+            'arm', default_value='real',
+            choices=['real', 'remote', 'local', 'sim']
         ),
-        DeclareLaunchArgument('arm_host', default_value='192.168.50.2'),
+        # The arm Jetson's address (console's ping); itself with arm:=local.
+        DeclareLaunchArgument(
+            'arm_host',
+            default_value=PythonExpression([
+                "'127.0.0.1' if '", LaunchConfiguration('arm'),
+                "' == 'local' else '192.168.50.2'"]),
+        ),
+        # arm:=local: arm_station's settings (ports, cameras, policies).
+        DeclareLaunchArgument(
+            'arm_config', default_value=str(share / 'config' / 'arm_local.yaml')
+        ),
         # An empty list cannot be passed as a parameter; '' means none.
         DeclareLaunchArgument('pause_after', default_value="['']"),
         DeclareLaunchArgument('align_waypoints', default_value='auto'),
@@ -288,12 +316,12 @@ def generate_launch_description():
         ),
         DeclareLaunchArgument('console_host', default_value='127.0.0.1'),
         DeclareLaunchArgument('console_port', default_value='8090'),
-        # On by default with the arm Jetson: the base must not drive with
+        # On by default with arm_station: the base must not drive with
         # an arm out, nor the arm move with the base driving.
         DeclareLaunchArgument(
             'require_robot_state',
-            default_value=PythonExpression(
-                ["'", LaunchConfiguration('arm'), "' == 'remote'"]),
+            default_value=PythonExpression([
+                "'", LaunchConfiguration('arm'), "' in ('remote', 'local')"]),
         ),
         # A second wake word from further off straight ahead than this
         # (degrees) turns the robot again. 0 switches that off.
@@ -317,6 +345,7 @@ def generate_launch_description():
         sim,
         head_camera,
         robot_state,
+        arm_station,
         console,
         voice,
     ])

@@ -23,6 +23,10 @@ The whole robot from one launch file.
   ``/arm_station/status``), and the Task Manager checks ``/robot/state``
   before every step, so the base does not drive while the arm Jetson is
   silent or an arm is out.
+* ``local``: the arms, their wrist cameras and the policy on this
+  Jetson: ``arm_station`` runs here with ``config/arm_local.yaml``
+  (docs/ARM_JETSON.md, "Local inference"), with the same checks as
+  ``remote``.
 * ``sim``: the simulated arm (``sim_robot``), for trying the task flows.
 
 ``align_waypoints`` lists the waypoints at which the base is positioned
@@ -108,7 +112,8 @@ def generate_launch_description():
         turn_heading=LaunchConfiguration('turn_heading'),
         # Before `arm`: arguments are set in order, and the one below
         # replaces `arm` for everything after it.
-        require_robot_state=PythonExpression(["'", arm, "' == 'remote'"]),
+        require_robot_state=PythonExpression(
+            ["'", arm, "' in ('remote', 'local')"]),
         # none: nothing serves the arm (task_manager.launch.py's real).
         arm=PythonExpression([
             "'real' if '", arm, "' == 'none' else '", arm, "'"
@@ -145,7 +150,8 @@ def generate_launch_description():
             choices=['task', 'mapping', 'turn'],
         ),
         DeclareLaunchArgument(
-            'arm', default_value='none', choices=['none', 'remote', 'sim']
+            'arm', default_value='none',
+            choices=['none', 'remote', 'local', 'sim']
         ),
         # sim: MoveTo goals succeed without driving, for dry runs.
         DeclareLaunchArgument(
@@ -153,7 +159,11 @@ def generate_launch_description():
         ),
         DeclareLaunchArgument('enable_hardware', default_value='false'),
         # The arm Jetson's address on the Ethernet link (console's ping).
-        DeclareLaunchArgument('arm_host', default_value='192.168.50.2'),
+        DeclareLaunchArgument(
+            'arm_host',
+            default_value=PythonExpression([
+                "'127.0.0.1' if '", arm, "' == 'local' else '192.168.50.2'"]),
+        ),
         DeclareLaunchArgument('wheel_ids', default_value='[7, 8, 9]'),
         DeclareLaunchArgument('voice', default_value='true'),
         # Odometry sources: mice, mouse_compass, mouse_bno, mouse_wheel,

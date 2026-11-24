@@ -200,7 +200,7 @@ function armLink(a) {
   const flag = (v, good) => v == null ? ['off', T('not known', '未知')] : [v === good ? 'ok' : 'warn', v ? yes : no];
   const buf = a.buffers || {values: {}};
   const kb = v => v == null ? '?' : `${Math.round(v / 1024)} kB`;
-  return row(T('Heartbeat', '心跳'), '/robot/state · 10 Hz', r ? 'ok' : 'error', r ? T('sent', '在发') : T('not sent: start with arm:=remote', '没在发：用 arm:=remote 启动'))
+  return row(T('Heartbeat', '心跳'), '/robot/state · 10 Hz', r ? 'ok' : 'error', r ? T('sent', '在发') : T('not sent: start with arm:=local or arm:=remote', '没在发：用 arm:=local 或 arm:=remote 启动'))
     + (r ? row(T('Base stopped', '底盘已停'), T('the arm only starts with the base still', '底盘不动时机械臂才会开始'), ...flag(r.base_stopped, true))
       + row(T('Safety OK', '安全正常'), '', ...flag(r.safety_ok, true))
       + row(T('Tray', '托盘'), T('from the task flow (no sensor)', '按任务流程推断（没有传感器）'), '', esc(r.tray))

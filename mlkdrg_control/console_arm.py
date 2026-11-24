@@ -12,6 +12,10 @@ apart what can go wrong on the way, from the cable to the policy:
    camera), the policy for each operation, the stow pose;
 4. the head camera on the way there, from both ends;
 5. the two clocks, from the status message's stamp.
+
+With ``arm:=local`` arm_station runs on this Jetson instead
+(config/arm_local.yaml): there is no cable and one clock, so 1 and 5 are
+left out.
 """
 
 import subprocess
@@ -94,7 +98,7 @@ def prerequisites(summary):
     }
 
 
-def checks(summary, host, ping_ok, head_sent_hz):
+def checks(summary, host, ping_ok, head_sent_hz, local=False):
     """
     Return the console's checks of the arm Jetson, in the order they fail.
 
@@ -102,10 +106,14 @@ def checks(summary, host, ping_ok, head_sent_hz):
 
     ``ping_ok`` is True / False, or None before the first ping;
     ``head_sent_hz`` the rate this Jetson publishes the head camera at.
+    ``local``: arm_station runs on this Jetson (arm:=local), so there is
+    no network to ping and no second clock.
     """
     rows = []
     name = 'Arm Jetson network'
-    if ping_ok is None:
+    if local:
+        pass
+    elif ping_ok is None:
         rows.append(('arm_net', name, 'off', f'{host}: checking', ''))
     elif ping_ok:
         rows.append(('arm_net', name, 'ok', f'{host} answers ping', ''))
@@ -114,36 +122,42 @@ def checks(summary, host, ping_ok, head_sent_hz):
                      'Check the Ethernet cable, that the arm Jetson is on, '
                      'and both static addresses (docs/ARM_JETSON.md)'))
 
+    station_name = 'Arm station (this Jetson)' if local else (
+        'Arm Jetson ROS link')
     if summary is None or not summary['fresh']:
         if summary is None:
             detail = 'no /arm_station/status'
         else:
             detail = f'silent for {summary["age_s"]:.0f} s'
-        hint = ('Ping works, so it is ROS: same ROS_DOMAIN_ID on both, '
-                'firewall, and arm_station running on the arm Jetson'
-                if ping_ok else
-                'Start arm_station on the arm Jetson')
-        rows.append(('arm_station', 'Arm Jetson ROS link', 'error',
-                     detail, hint))
+        if local:
+            hint = ('arm_station has not started here: see its output in '
+                    'the launch terminal (config/arm_local.yaml, '
+                    'python3-zmq)')
+        elif ping_ok:
+            hint = ('Ping works, so it is ROS: same ROS_DOMAIN_ID on both, '
+                    'firewall, and arm_station running on the arm Jetson')
+        else:
+            hint = 'Start arm_station on the arm Jetson'
+        rows.append(('arm_station', station_name, 'error', detail, hint))
         return rows
 
     state = summary['state']
     status = {'FAULT': 'error', 'HOLDING': 'error'}.get(state, 'ok')
     detail = state.lower() + (f': {summary["detail"]}'
                               if summary['detail'] else '')
-    rows.append(('arm_station', 'Arm Jetson ROS link', status, detail,
+    rows.append(('arm_station', station_name, status, detail,
                  'Emergency stop latched: release it here'
                  if summary['estop_latched'] else ''))
     skew = summary['skew_s']
-    if skew is not None and abs(skew) > CLOCK_SKEW_WARN_S:
+    if not local and skew is not None and abs(skew) > CLOCK_SKEW_WARN_S:
         rows.append(('arm_clock', 'Arm Jetson clock', 'warn',
                      f'{skew:+.1f} s from this one',
                      'Sync the two clocks (chrony, docs/ARM_JETSON.md)'))
     if not summary['main_link_ok']:
         rows.append(('arm_back', 'Arm Jetson hears this one', 'error',
                      'no /robot/state there',
-                     'Start with arm:=remote (robot_state), or check DDS '
-                     'in that direction'))
+                     'Start with arm:=remote or arm:=local (robot_state), '
+                     'or check DDS in that direction'))
 
     checked = summary['check_age_s']
     for side in ('left', 'right'):
@@ -188,11 +202,14 @@ def checks(summary, host, ping_ok, head_sent_hz):
         'arm_policy', 'Arm policies', 'ok' if ready else 'error',
         ', '.join(f'{op} ({summary["operations"][op]})' for op in ready)
         or 'none configured',
-        '' if ready else "Set the checkpoints in the arm Jetson's "
-        'config/arm_station.yaml'))
+        '' if ready else (
+            'Set the checkpoints in config/arm_local.yaml' if local else
+            "Set the checkpoints in the arm Jetson's "
+            'config/arm_station.yaml')))
     if not summary['stow_pose_set']:
         rows.append(('arm_stow', 'Arm stow pose', 'warn', 'not taught',
-                     'On the arm Jetson: ros2 run arm_station teach_stow'))
+                     ('' if local else 'On the arm Jetson: ')
+                     + 'ros2 run arm_station teach_stow'))
     return rows
 
 

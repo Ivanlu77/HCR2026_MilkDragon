@@ -1,7 +1,8 @@
 // Arm: the arm Jetson (docs/ARM_JETSON.md). Its two arms and wrist
 // cameras are on it; this Jetson sends it the head camera and the arm
 // operations over the Ethernet link. The rows go from the cable to the
-// policy, so the first red one is where the link breaks.
+// policy, so the first red one is where the link breaks. With arm:=local
+// the same arm_station runs on this Jetson: no cable, no second clock.
 import {$, T, draw, esc, operationName, store} from './core.js';
 import * as camera from './camera.js';
 
@@ -41,18 +42,20 @@ export function update() {
   const a = store.snap.arm_station;
   if (!a) return;
   const s = a.station, fresh = s && s.fresh;
+  const local = a.mode === 'local';
   const ping = a.ping == null ? ['off', T('checking', '检测中')] : a.ping ? ['ok', T('answers', '能 ping 通')] : ['error', T('no answer', 'ping 不通')];
-  let link = row(T('Network', '网络'), esc(a.host), ...ping)
-    + row(T('ROS link', 'ROS 链路'), '/arm_station/status',
+  let link = (local ? '' : row(T('Network', '网络'), esc(a.host), ...ping))
+    + row(local ? T('Arm station (this Jetson)', '机械臂服务（本机）') : T('ROS link', 'ROS 链路'), '/arm_station/status',
       fresh ? 'ok' : 'error',
       fresh ? T('arriving', '在收到') : s ? T(`silent for ${s.age_s.toFixed(0)} s`, `已 ${s.age_s.toFixed(0)} 秒没收到`) : T('never seen', '从没收到'));
   if (fresh) {
     link += row(T('It hears this Jetson', '它能收到这台'), '/robot/state', s.main_link_ok ? 'ok' : 'error', s.main_link_ok ? T('yes', '能') : T('no', '收不到'))
-      + row(T('Clock difference', '时钟差'), '', s.skew_s != null && Math.abs(s.skew_s) > 0.5 ? 'warn' : 'ok', s.skew_s == null ? '—' : `${s.skew_s >= 0 ? '+' : ''}${s.skew_s.toFixed(2)} s`)
+      + (local ? '' : row(T('Clock difference', '时钟差'), '', s.skew_s != null && Math.abs(s.skew_s) > 0.5 ? 'warn' : 'ok', s.skew_s == null ? '—' : `${s.skew_s >= 0 ? '+' : ''}${s.skew_s.toFixed(2)} s`))
       + row(T('State', '状态'), esc(s.detail || ''), s.state === 'FAULT' || s.state === 'HOLDING' ? 'error' : s.state === 'IDLE' ? 'ok' : 'warn', esc(s.state))
       + row(T('Emergency hold', '急停保持'), '', s.estop_latched ? 'error' : 'ok', s.estop_latched ? T('latched', '已锁定') : T('clear', '未触发'));
   }
-  if (a.mode !== 'remote') link = `<p class="fine first">${T(`Not started with arm:=remote (now: ${esc(a.mode)}).`, `没有用 arm:=remote 启动（现在是 ${esc(a.mode)}）。`)}</p>` + link;
+  if (local) link = `<p class="fine first">${T('arm:=local: the arms and the policy run on this Jetson (config/arm_local.yaml).', 'arm:=local：机械臂和策略都在本机运行（config/arm_local.yaml）。')}</p>` + link;
+  else if (a.mode !== 'remote') link = `<p class="fine first">${T(`Not started with arm:=remote or arm:=local (now: ${esc(a.mode)}).`, `没有用 arm:=remote 或 arm:=local 启动（现在是 ${esc(a.mode)}）。`)}</p>` + link;
   draw('p-link', link);
 
   if (!fresh) {

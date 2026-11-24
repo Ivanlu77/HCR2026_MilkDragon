@@ -47,7 +47,7 @@ For `task_manager.launch.py`, directly or through `start.sh`:
 |---|---|---|
 | `enable_hardware` | `false` | `true` writes to the motors; also give `wheel_ids:=[7,8,9]` |
 | `nav` | `real` | `sim`: drives to waypoints succeed after 3 s without moving. Turns stay real |
-| `arm` | `real` | `remote`: the arm Jetson ([ARM_JETSON.md](ARM_JETSON.md)): head camera sent to it, `/robot/state` from `robot_state`, checked before every step (`start.sh arm:=remote`; `arm_host:=` its address). `sim`: simulated arm server and `/robot/state`: arm steps succeed after 2 s and nothing moves. `real`: nothing is started for the arm |
+| `arm` | `real` | `remote`: the arm Jetson ([ARM_JETSON.md](ARM_JETSON.md)): head camera sent to it, `/robot/state` from `robot_state`, checked before every step (`start.sh arm:=remote`; `arm_host:=` its address). `local`: the same `arm_station` on this Jetson, arms and policy here (`start.sh arm:=local`; settings `config/arm_local.yaml`, `arm_config:=` another file; [ARM_JETSON.md](ARM_JETSON.md#local-inference-armlocal)). `sim`: simulated arm server and `/robot/state`: arm steps succeed after 2 s and nothing moves. `real`: nothing is started for the arm |
 | `align_waypoints` | `auto` | After driving to these waypoints, position the base on the object seen there. `auto`: every filled slot of `config/align_slots.yaml` ([ROBOT_STACK.md](ROBOT_STACK.md)); `"['']"`: never |
 | `voice` | `false` | Start the voice node |
 | `llm` | `gemini` | `gemini`, `deepseek` or `openai` (keys: [SETUP.md](SETUP.md)) |
@@ -78,7 +78,8 @@ and its turns go through `twist_mux`. Velocity priority: keyboard > turns >
 Nav2. Needs a map and the six waypoints (`home`, `user_delivery`, `box`,
 `table`, `light_switch`, `rubbish_bin`).
 
-The arm steps need the arm Jetson (`arm:=remote`, [ARM_JETSON.md](ARM_JETSON.md)).
+The arm steps need the arm Jetson (`arm:=remote`, [ARM_JETSON.md](ARM_JETSON.md)),
+or the arms and policy on this Jetson (`arm:=local`).
 Without it they fail with `ARM_SERVER_UNAVAILABLE`; to test real navigation
 alone, add `arm:=sim`.
 

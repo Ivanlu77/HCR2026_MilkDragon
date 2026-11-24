@@ -26,6 +26,11 @@ The arm Jetson's software is on its own branch, **`arm-station`**: the
 `xlerobot_interfaces` must stay the same: after changing a message here,
 copy the folder there and rebuild both.
 
+The same `arm_station` package is also in this repository
+(`arm_station/`), so it can run **on this Jetson** instead: see
+[Local inference](#local-inference-armlocal) at the end. Keep the two
+copies of `arm_station` the same as well.
+
 ## 1. Connect the two Jetsons
 
 1. Ethernet cable between them. Static addresses on that port, no gateway:
@@ -181,3 +186,50 @@ A policy that crashes gives `POLICY_FAILED`.
 A policy that ran to its end counts as a success; nothing checks whether
 the object is on the tray. The Task Manager then checks the tray state, as
 before.
+
+## Local inference (`arm:=local`)
+
+Everything in one Jetson: the two arms, their wrist cameras and the policy
+run on the main Jetson, with no arm Jetson and no cable.
+
+```text
+OAK-D ── arm_head_camera ── /arm/head/image/compressed ──► arm_station ── ZMQ 127.0.0.1:5555 ──┐
+Task Manager ── /manipulation/execute ──────────────────►   │                                ▼
+safety_stop, robot_state ── stops, /robot/state ────────►   └─ lerobot rollout (ACT/SmolVLA) ── arms, wrist cameras
+```
+
+It is the same `arm_station` node as on the arm Jetson, with the same
+checks before a start and the same reasons to stop, started by
+`task_manager.launch.py` (and `robot.launch.py`) when `arm:=local`. Its
+settings are `config/arm_local.yaml` (`arm_config:=` another file).
+`arm_head_camera` and `robot_state` start as with `remote`, and the Task
+Manager checks `/robot/state` before every step. The console's Arm page
+leaves out the network and clock rows.
+
+**USB ports.** The two servo boards and the two wrist cameras are on this
+Jetson next to the OAK-D, the wheels' servo board, the mouse and the
+microphone array: use a powered USB hub. `58CD176774` is the wheels'
+board; never give it as an arm port.
+
+**Set up, once:**
+
+1. `sudo apt install python3-zmq` (the node's head relay; `python3-opencv`,
+   `python3-yaml` and `python3-numpy` are there already).
+2. LeRobot in its own venv with the Jetson's CUDA PyTorch, at
+   `~/lerobot/.venv` (or set `lerobot_python`), as in the arm-station
+   README, step 2. Not the workspace venv: LeRobot pins its own versions.
+3. Ports and wrist cameras in `config/arm_local.yaml`
+   (`ls -l /dev/serial/by-id/ /dev/v4l/by-path/`). Plug the wrist cameras
+   in one at a time to tell left from right.
+4. Calibration: `follower_arm1_left.json` and `follower_arm1_right.json`
+   in `~/.cache/huggingface/lerobot/calibration/robots/so_follower/`
+   (`robot_id: follower_arm1`).
+5. Checkpoints: each operation's `pretrained_model` folder, path under
+   `policies:`. `checkpoints/` in this repository is not in git.
+6. Build (`start.sh` builds `arm_station` with the rest), start with
+   `./start.sh arm:=local`, then teach the stow pose:
+   `ros2 run arm_station teach_stow --release`.
+
+The policy shares the GPU with navigation and the object detector: watch
+`tegrastats` during the first operations.
+

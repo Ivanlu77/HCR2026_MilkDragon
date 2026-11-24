@@ -3,7 +3,7 @@
 #
 # Settings come from ~/HCR_ws/robot.env (optional), for example:
 #   MLKDRG_MODE=task          task | mapping | turn
-#   MLKDRG_ARM=none           none | remote | sim
+#   MLKDRG_ARM=none           none | remote | local | sim
 #   MLKDRG_HARDWARE=true      false: nothing moves
 #   MLKDRG_ARGS="console_host:=0.0.0.0"
 # and API keys from ~/HCR_ws/.env (DEEPSEEK_API_KEY=... or GEMINI_API_KEY=...).

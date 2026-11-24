@@ -71,7 +71,7 @@ window.MLKDRG_TEXT = {
   'OAK-D camera': ['Depth camera', '深度相机'], 'reSpeaker microphone array': ['Microphone array', '麦克风阵列'], 'Task Manager': ['Mission manager', '任务管理'],
   'MoveTo server (turns / navigation)': ['Motion service', '运动服务'], 'Base drive /wheel/odom': ['Base drive', '底盘驱动'], 'Mouse odometry /mouse/odom': ['Floor odometry', '地面里程计'],
   'Phone compass /phone/imu': ['Phone compass', '手机指南针'], 'OAK-D image /oak/rgb': ['Camera stream', '相机画面'], 'RTAB-Map localization': ['Localization', '定位'],
-  'Waypoint navigation': ['Waypoint navigation', '路点导航'], 'Arm server /manipulation/execute': ['Arm service', '机械臂服务'], 'Arm Jetson network': ['Arm Jetson network', '机械臂 Jetson 网络'], 'Arm Jetson ROS link': ['Arm Jetson link', '机械臂 Jetson 链路'],
+  'Waypoint navigation': ['Waypoint navigation', '路点导航'], 'Arm server /manipulation/execute': ['Arm service', '机械臂服务'], 'Arm Jetson network': ['Arm Jetson network', '机械臂 Jetson 网络'], 'Arm Jetson ROS link': ['Arm Jetson link', '机械臂 Jetson 链路'], 'Arm station (this Jetson)': ['Arm station (local)', '机械臂服务（本机）'],
   'Arm Jetson clock': ['Arm Jetson clock', '机械臂 Jetson 时钟'], 'Arm Jetson hears this one': ['Arm Jetson hears us', '机械臂 Jetson 收得到这台'],
   'Left arm (on the arm Jetson)': ['Left arm', '左臂'], 'Right arm (on the arm Jetson)': ['Right arm', '右臂'],
   'Left wrist camera': ['Left wrist camera', '左腕相机'], 'Right wrist camera': ['Right wrist camera', '右腕相机'],
@@ -129,7 +129,7 @@ window.MLKDRG_TEXT = {
   'Task mode (task_manager.launch.py, navigation.launch.py)': ['Task mode (task_manager.launch.py, navigation.launch.py)', '任务模式（task_manager.launch.py、navigation.launch.py）'],
   'Start with voice:=true': ['Start with voice:=true', '启动时加 voice:=true'],
   'object_depth.launch.py next to the robot launch': ['object_depth.launch.py next to the robot launch', '在整机启动之外再启动 object_depth.launch.py'],
-  'Start with arm:=remote; arm_station on the arm Jetson': ['Start with arm:=remote; arm_station on the arm Jetson', '启动时加 arm:=remote，并在机械臂 Jetson 上运行 arm_station'],
+  'Start with arm:=local, or arm:=remote and arm_station on the arm Jetson': ['Start with arm:=local, or arm:=remote and arm_station on the arm Jetson', '启动时加 arm:=local（本机推理），或加 arm:=remote 并在机械臂 Jetson 上运行 arm_station'],
   'Started by task_manager.launch.py': ['Started by task_manager.launch.py', '由 task_manager.launch.py 启动'], 'task_manager.launch.py': ['task_manager.launch.py', 'task_manager.launch.py'],
   'large: open the row to listen': ['large: open the row to listen', '数据量大：点开这一行才订阅'],
 };

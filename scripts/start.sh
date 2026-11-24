@@ -44,6 +44,7 @@ overrides the defaults above. Examples:
   start.sh llm:=deepseek
   start.sh arm:=sim          (no arm: its steps succeed without moving)
   start.sh arm:=remote       (the arm Jetson over Ethernet, docs/ARM_JETSON.md)
+  start.sh arm:=local        (arms and policy on this Jetson: config/arm_local.yaml)
   start.sh map:=2            (map set 2; see config/map_sets.yaml)
   start.sh odom:=wheel_gyro  (odometry sources; default: mouse position + wheel yaw)
   start.sh turn_heading:=bno (turns corrected by the BNO08x board; default: phone)
@@ -125,8 +126,9 @@ stamp="$WS/build/.start_sh_stamp"
 build_cmd=(colcon build --symlink-install
     --base-paths src src/HCR2026_MilkDragon/xlerobot_interfaces
         src/HCR2026_MilkDragon/identification
+        src/HCR2026_MilkDragon/arm_station
     --packages-select xlerobot_interfaces object_locator_interfaces
-        object_locator mlkdrg_control
+        object_locator mlkdrg_control arm_station
     --cmake-args -DPython3_EXECUTABLE=/usr/bin/python3)
 
 needs_build() {
@@ -136,6 +138,7 @@ needs_build() {
         xlerobot_interfaces identification/object_locator_interfaces \
         identification/object_locator/setup.py identification/models \
         launch config resource scripts/teleop_terminal.sh \
+        arm_station/setup.py arm_station/launch arm_station/commands \
         -newer "$stamp" -print -quit 2>/dev/null)" ]]
 }
 

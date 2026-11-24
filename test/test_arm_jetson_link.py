@@ -207,6 +207,19 @@ def test_console_names_each_device_the_arm_jetson_misses():
     assert found['arm_head'] == 'error'
 
 
+def test_console_local_station_has_no_network_or_clock_rows():
+    # arm:=local: not started yet, no ping row, a hint about this Jetson.
+    rows = console_arm.checks(None, '127.0.0.1', None, 30.0, local=True)
+    assert statuses(rows) == {'arm_station': 'error'}
+    assert 'arm_local.yaml' in rows[0][4]
+    # Running, with a large "skew" that must not count here.
+    summary = console_arm.station_summary(station(), 0.2, 2.0)
+    found = statuses(console_arm.checks(summary, '127.0.0.1', None, 30.0,
+                                        local=True))
+    assert 'arm_net' not in found and 'arm_clock' not in found
+    assert set(found.values()) == {'ok'}
+
+
 def test_console_reads_the_arm_prerequisites_from_the_station():
     assert console_arm.prerequisites(None)['error']
     stale = console_arm.station_summary(station(), 5.0)

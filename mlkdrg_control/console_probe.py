@@ -74,7 +74,8 @@ MODULES = (
                 'robot_state'),
      'page': 'policy', 'cameras': ('head',),
      'actions': ('arm_check',),
-     'start': 'Start with arm:=remote; arm_station on the arm Jetson'},
+     'start': 'Start with arm:=local, or arm:=remote and arm_station '
+              'on the arm Jetson'},
     {'id': 'safety', 'name': 'Safety stop',
      'nodes': ('safety_stop',), 'checks': (), 'page': 'system',
      'start': 'Started by task_manager.launch.py'},
