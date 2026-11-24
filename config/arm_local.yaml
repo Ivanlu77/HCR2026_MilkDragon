@@ -10,10 +10,12 @@
 robot_id: follower_arm1          # calibration: <robot_id>_left / _right
 left_port: /dev/serial/by-id/usb-1a86_USB_Single_Serial_5AE6085963-if00
 right_port: /dev/serial/by-id/usb-1a86_USB_Single_Serial_58CD176748-if00
-# The two eMeet C950 webcams. Which is which is not checked yet: plug them
-# in one at a time, or swap these two lines if the pictures are swapped.
-left_wrist_camera: /dev/v4l/by-path/platform-3610000.usb-usbv2-0:2.1.2:1.0-video-index0
-right_wrist_camera: /dev/v4l/by-path/platform-3610000.usb-usbv2-0:2.4:1.0-video-index0
+# The two eMeet C950 webcams, by USB port. Checked 2026-11-24 by unplugging
+# the left one: the right one is on port 2.1.2. The right one's serial is the
+# generic SN0001 (if the left one's is too, /dev/v4l/by-id cannot tell them
+# apart), so they are kept by port: keep each in its USB port.
+left_wrist_camera: /dev/v4l/by-path/platform-3610000.usb-usbv2-0:2.4:1.0-video-index0
+right_wrist_camera: /dev/v4l/by-path/platform-3610000.usb-usbv2-0:2.1.2:1.0-video-index0
 
 # The Python that has LeRobot (and its PyTorch with CUDA).
 lerobot_python: ~/venvs/lerobot/bin/python   # torch cu130 here; LeRobot: pip install -e ~/lerobot
