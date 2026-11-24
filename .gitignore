@@ -67,3 +67,6 @@ Thumbs.db
 # Voice: downloaded models (voice/download_models.py) and saved recordings
 /voice/models/
 /voice/recordings/
+
+# Arm policy checkpoints (large; copied in by hand)
+/checkpoints/
