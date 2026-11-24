@@ -5,6 +5,7 @@ Dataset keys use left_ and right_; stock motor IDs are 1-6 on each bus.
 
 from dataclasses import dataclass
 import logging
+import time
 
 from lerobot.robots.bi_so_follower import BiSOFollower, BiSOFollowerConfig
 from lerobot.robots.config import RobotConfig
@@ -17,6 +18,35 @@ SO101_MOTOR_NAMES = (
     "shoulder_pan", "shoulder_lift", "elbow_flex", "wrist_flex", "wrist_roll", "gripper",
 )
 logger = logging.getLogger(__name__)
+
+# A camera whose newest frame is older than LeRobot's limit (0.5 s for the
+# wrist cameras, 1 s for the head) made get_observation() raise: the run
+# failed, and so did the move back to the start pose, which reads an
+# observation first, leaving the arms where they were. Now an old frame is
+# used, with a warning, up to STALE_LIMIT_MS; a camera that is really gone
+# is the arm station's to stop for (head_timeout_s, the arms going back).
+STALE_LIMIT_MS = 10000
+
+
+def tolerate_stale_frames(cameras):
+    """Let each camera's read_latest() return an old frame up to the limit."""
+    for name, camera in cameras.items():
+        original = camera.read_latest
+        warned = [0.0]
+
+        def read_latest(*args, _original=original, _name=name, _warned=warned,
+                        **kwargs):
+            try:
+                return _original(*args, **kwargs)
+            except TimeoutError as error:
+                frame = _original(max_age_ms=STALE_LIMIT_MS)
+                now = time.monotonic()
+                if now - _warned[0] > 2.0:
+                    _warned[0] = now
+                    logger.warning('%s: using an old frame (%s)', _name, error)
+                return frame
+
+        camera.read_latest = read_latest
 
 
 def _check_calibration_ids(calibration: dict) -> None:
@@ -120,6 +150,7 @@ class MixedSOFollower(BiSOFollower):
         except BaseException:
             _close_both_arms(self.right_arm, self.left_arm, suppress_errors=True)
             raise
+        tolerate_stale_frames(self.cameras)
 
     def disconnect(self) -> None:
         _close_both_arms(self.right_arm, self.left_arm, suppress_errors=False)
