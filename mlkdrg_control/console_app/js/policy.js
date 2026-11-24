@@ -9,7 +9,7 @@
 //   Stop   end the run: the arms go back to where they were at Load
 //   Unload go back, torque off, free the GPU
 // A task's arm step does the same by itself (loading when needed).
-import {$, T, draw, errorText, esc, explain, modelStateName, operationName, post, store} from './core.js';
+import {$, T, draw, errorText, esc, explain, modelStateName, notice, operationName, post, store} from './core.js';
 import * as camera from './camera.js';
 
 const OPERATIONS = ['PICK_TO_TRAY', 'TURN_OFF_LIGHT', 'DROP_TRASH'];
@@ -56,6 +56,15 @@ export function build() {
         <div id="p-link"></div>
       </div>
       <div class="card">
+        <h2>${T('Stow pose', '收起姿态')}</h2>
+        <div id="p-stow"></div>
+        <div class="btn-row">
+          <button class="btn" id="p-release">${T('1. Let go (torque off)', '1. 松开机械臂（断力矩）')}</button>
+          <button class="btn primary" id="p-teach">${T('2. Save as stow pose', '2. 保存为收起姿态')}</button>
+        </div>
+        <p class="fine">${T('Let go of the arms, put both on their rests by hand, then save. Every load needs the arms there. Only with no model loaded.', '先松开机械臂，用手把两条臂摆到收起位置，再保存。每次加载模型都要求机械臂在这个位置。只能在没有加载模型时示教。')}</p>
+      </div>
+      <div class="card">
         <h2>${T('Arms and wrist cameras', '机械臂与腕部相机')}</h2>
         <div id="p-arm"></div>
       </div>
@@ -69,6 +78,12 @@ export function build() {
   $('p-op').addEventListener('change', e => { chosen = e.target.value; edited = false; fillInstruction(true); update(); });
   $('p-instr').addEventListener('input', e => { instruction = e.target.value; edited = true; });
   $('p-load').addEventListener('click', load);
+  $('p-release').addEventListener('click', () => {
+    if (confirm(T('Turn the arms\' torque off? Hold them: they fall under their own weight.', '断开机械臂力矩？请先扶住机械臂：断力后它们会因重力落下。'))) armAction('arm_release');
+  });
+  $('p-teach').addEventListener('click', () => {
+    if (confirm(T('Save where both arms are now as the stow pose?', '把两条臂现在的位置保存为收起姿态？'))) armAction('arm_teach_stow');
+  });
   $('p-start').addEventListener('click', start);
   $('p-stop').addEventListener('click', () => send({command: 'STOP'}));
   $('p-unload').addEventListener('click', () => {
@@ -79,6 +94,15 @@ export function build() {
 async function send(body) {
   sending = true; update();
   try { explain(await post('/api/arm/model', body)); } finally { sending = false; update(); }
+}
+
+async function armAction(action) {
+  sending = true; update();
+  try {
+    const r = await post('/api/module/action', {action});
+    if (r.ok && r.success) notice(action === 'arm_release' ? T('Torque off: put the arms on their rests, then save.', '已断力矩：把机械臂摆到收起位置，再点“保存为收起姿态”。') : T('Stow pose saved.', '收起姿态已保存。'));
+    else explain(r.ok ? {ok: false, error: r.message} : r);
+  } finally { sending = false; update(); }
 }
 
 function load() {
@@ -151,6 +175,11 @@ export function update() {
   $('p-start').disabled = sending || !worker || state !== 'READY' || Boolean(startBlock);
   $('p-stop').disabled = sending || state !== 'RUNNING';
   $('p-unload').disabled = sending || !['READY', 'RUNNING', 'FAILED'].includes(state);
+  // Teaching needs the servo boards: not while a model holds them.
+  const free = fresh && ['UNLOADED', 'FAILED', ''].includes(m.state) && s.state !== 'HOLDING';
+  $('p-release').disabled = $('p-teach').disabled = sending || !free;
+  draw('p-stow', !fresh ? '' : row(T('Stow pose', '收起姿态'), free ? '' : T('unload the model to teach', '卸载模型后才能示教'), s.stow_pose_set ? 'ok' : 'warn', s.stow_pose_set ? T('set', '已设置') : T('not set', '没设置'))
+    + row(T('Arms in it now', '机械臂现在在收起位置'), '', s.arms_stowed ? 'ok' : s.arms_stowed == null ? 'off' : 'warn', s.arms_stowed == null ? T('not known', '未知') : s.arms_stowed ? T('yes', '是') : T('no', '否')));
 
   // Why the next step is not possible, in words.
   let why = '';

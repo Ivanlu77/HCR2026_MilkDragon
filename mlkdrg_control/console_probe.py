@@ -90,6 +90,9 @@ MODULE_NODES = frozenset(n for m in MODULES for n in m['nodes'])
 ACTIONS = {
     # The arm Jetson reads both arms (no torque change): a few seconds.
     'arm_check': ('/arm_station/check', 60.0),
+    # Stow pose teaching (no model loaded): torque off, then save the joints.
+    'arm_release': ('/arm_station/release', 30.0),
+    'arm_teach_stow': ('/arm_station/teach_stow', 60.0),
 }
 
 # Not shown: ROS's own topics and services.

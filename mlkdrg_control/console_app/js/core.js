@@ -57,7 +57,7 @@ export const ERROR_TEXT = {
   NO_HEAD_IMAGES: ['No head camera pictures: is navigation (the OAK-D) running?', '没有头部相机画面：导航（OAK-D）在运行吗？'],
   ARM_NOT_CONNECTED: ['An arm\'s servo board is not connected', '有一条机械臂的舵机板没接上'],
   WRIST_CAMERA_MISSING: ['A wrist camera is not connected', '有一个腕部相机没接上'],
-  NO_STOW_POSE: ['No stow pose: teach it first (ros2 run arm_station teach_stow)', '还没有收起姿态：先示教（ros2 run arm_station teach_stow）'],
+  NO_STOW_POSE: ['No stow pose: teach it first (Stow pose, right column)', '还没有收起姿态：先在右侧“收起姿态”卡片里示教'],
   NO_POLICY: ['This operation has no checkpoint (config/arm_local.yaml)', '这个动作没有配置模型（config/arm_local.yaml）'],
   ARM_NOT_RESPONDING: ['An arm does not answer: check its power', '有一条机械臂没有应答：检查电源'],
   NOT_STOWED_AT_START: ['The arms are not in the stow pose: every run comes back to where they are at loading', '机械臂不在收起姿态：每次推理结束都会回到加载时的位置'],
