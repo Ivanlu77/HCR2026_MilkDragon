@@ -36,7 +36,8 @@ from xlerobot_interfaces.msg import ArmStationStatus, RobotState, TaskStatus
 
 # States in which an arm is (or may be) out of its stow pose.
 # The arms may be out (or about to move): the base must not drive.
-ARM_BUSY_STATES = ('LOADING', 'RUNNING', 'STOWING', 'UNLOADING', 'HOLDING')
+ARM_BUSY_STATES = ('LOADING', 'RUNNING', 'STOWING', 'UNLOADING', 'HOLDING',
+                   'MOVING')
 
 
 class RobotStateTracker:

@@ -5,7 +5,7 @@
 std_msgs/Header header
 
 string state                    # IDLE / LOADING / READY / CHECKING / RUNNING / STOWING /
-                                # UNLOADING / HOLDING / FAULT
+                                # UNLOADING / HOLDING / MOVING (to the stow pose) / FAULT
 string detail                   # what it is doing, or what is wrong
 string operation                # the operation running now ('' when idle)
 

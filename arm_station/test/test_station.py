@@ -370,3 +370,22 @@ def test_the_rate_can_be_read_while_arrivals_come_in():
         stop.set()
         thread.join()
     assert not failures
+
+
+def test_going_to_stow_is_slow_smooth_and_ends_on_the_pose():
+    import importlib
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    tool = importlib.import_module('commands.arm_tool')
+    rest = {joint: 0.0 for joint in tool.JOINTS}
+    out = dict(rest, shoulder_lift=-60.0, gripper=40.0)
+    start, target = {'left': out, 'right': rest}, {'left': rest, 'right': rest}
+    goals = tool.plan_stow(start, target, speed_deg_s=20.0, min_s=4.0)
+    assert len(goals) == 4 * 30                       # 60 deg at 20 deg/s: 3 s < 4 s
+    assert goals[-1] == target
+    lift = [g['left']['shoulder_lift'] for g in goals]
+    speeds = [abs(b - a) * 30 for a, b in zip([-60.0] + lift, lift)]
+    assert max(speeds) <= 1.5 * 60.0 / 4.0 + 1e-6      # smoothstep peak
+    assert speeds[0] < 0.5                            # no jump at the start
+    far = tool.plan_stow({'left': dict(rest, elbow_flex=120.0), 'right': rest},
+                         target, speed_deg_s=20.0, min_s=4.0)
+    assert len(far) == 6 * 30                         # 120 deg at 20 deg/s

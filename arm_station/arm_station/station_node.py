@@ -20,13 +20,20 @@ a policy. See README.md for the checks and the reasons to stop.
   (arms hold where they are, the policy is gone).
 * ``/arm_station/status`` (``ArmStationStatus.msg``) out, at 2 Hz.
 * ``/arm_station/check``, ``/arm_station/release``,
-  ``/arm_station/teach_stow`` (``std_srvs/Trigger``): read the arms now;
-  turn their torque off; save where they are as the stow pose. Only with
-  no policy loaded (the worker owns the servo boards then).
+  ``/arm_station/teach_stow``, ``/arm_station/go_stow``
+  (``std_srvs/Trigger``): read the arms now; turn their torque off; save
+  where they are as the stow pose; move them to it (state MOVING, joint
+  space, no path planning; STOP or the soft stop ends it holding, the hard
+  stop kills it holding). Only with no policy loaded (the worker owns the
+  servo boards then).
 """
 
 from datetime import datetime
+import json
+import os
 from pathlib import Path
+import signal
+import subprocess
 import threading
 import time
 
@@ -83,6 +90,7 @@ class ArmStation(Node):
         self.goal_active = False
         self.run_reason = ''                # why the current run was stopped
         self.holding = False
+        self.mover = None                   # arm_tool stow process, or None
         self.detail = ''
         self.reading, self.reading_at, self.is_stowed = None, None, None
         self.finished = 0
@@ -121,6 +129,8 @@ class ArmStation(Node):
                             self._on_release, callback_group=group)
         self.create_service(Trigger, '/arm_station/teach_stow',
                             self._on_teach_stow, callback_group=group)
+        self.create_service(Trigger, '/arm_station/go_stow',
+                            self._on_go_stow, callback_group=group)
         self.create_service(ArmCommand, '/arm_station/command',
                             self._on_command, callback_group=group)
         self.server = ActionServer(
@@ -173,7 +183,7 @@ class ArmStation(Node):
     def _inputs(self):
         worker = self._loaded()
         return Inputs(
-            busy=self.holding or (
+            busy=self.holding or self._moving() or (
                 worker is not None and worker.state in BUSY_WORKER),
             estop_latched=self.estop_latched,
             stop_active=self.stop_active,
@@ -211,14 +221,23 @@ class ArmStation(Node):
 
     def _idle_check(self):
         every = self.config.idle_check_s
-        if every <= 0 or self.goal_active or self.holding or self._loaded():
+        if every <= 0 or self.goal_active or self.holding or self._loaded() \
+                or self._moving():
             return
         if self.reading_at is None or (
                 time.monotonic() - self.reading_at >= every):
             self.reading_at = time.monotonic()  # no second one meanwhile
             threading.Thread(target=self._check, daemon=True).start()
 
+    def _moving(self):
+        mover = self.mover
+        return mover is not None and mover.poll() is None
+
     def _refuse_if_loaded(self, response):
+        if self._moving():
+            response.success = False
+            response.message = 'the arms are moving to the stow pose'
+            return True
         if self._loaded() or self.goal_active:
             response.success = False
             response.message = ('a policy is loaded and owns the arms: '
@@ -379,8 +398,117 @@ class ArmStation(Node):
                                'back')
         return True
 
+    # ---- moving to the stow pose (no policy loaded) ---------------------
+
+    def _on_go_stow(self, _request, response):
+        problem = ''
+        if self.estop_latched:
+            problem = 'ESTOP_LATCHED'
+        elif self.stop_active:
+            problem = 'SAFETY_STOP'
+        elif self.holding:
+            problem = 'ARM_BUSY'
+        elif self._refuse_if_loaded(response):
+            return response
+        elif self._stow() is None:
+            problem = 'NO_STOW_POSE'
+        else:
+            found = settings.devices(self.config)
+            if not (found['left_arm'] and found['right_arm']):
+                problem = 'ARM_NOT_CONNECTED'
+        if problem:
+            response.success = False
+            response.message = problem
+            return response
+        command = settings.tool_command(self.config, 'stow') + [
+            '--stow-file', str(Path(self.config.stow_file).expanduser()),
+            '--speed', str(self.config.stow_speed_deg_s),
+            '--min-s', str(self.config.stow_min_s)]
+        # No read of the arms meanwhile; one in progress ends in seconds.
+        if not self.serial.acquire(timeout=15.0):
+            response.success = False
+            response.message = 'the arms are being read: try again'
+            return response
+        with self.lock:
+            if self._moving():
+                self.serial.release()
+                response.success = False
+                response.message = 'already moving'
+                return response
+            try:
+                self.mover = subprocess.Popen(
+                    command, cwd=self.cwd, stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT, text=True,
+                    start_new_session=True)
+            except OSError as error:
+                self.serial.release()
+                response.success = False
+                response.message = f'cannot start the move: {error}'
+                return response
+            self.detail = 'moving to the stow pose'
+        threading.Thread(target=self._finish_move, args=(self.mover,),
+                         daemon=True).start()
+        self.get_logger().warn('Moving both arms to the stow pose')
+        response.success = True
+        response.message = 'moving to the stow pose'
+        return response
+
+    def _finish_move(self, mover):
+        try:
+            output, _ = mover.communicate()
+        finally:
+            self.serial.release()
+        lines = [line for line in output.splitlines() if line.startswith('{')]
+        try:
+            result = json.loads(lines[-1]) if lines else None
+        except ValueError:
+            result = None
+        if result is None:
+            note = 'the move failed: ' + ' | '.join(
+                output.strip().splitlines()[-3:])
+        elif result.get('stopped'):
+            note = 'move stopped: the arms hold where they are'
+        else:
+            errors = [f"{side}: {result[side]['error']}"
+                      for side in settings.SIDES
+                      if result.get(side, {}).get('error')]
+            note = ('move failed: ' + '; '.join(errors)) if errors else ''
+        with self.lock:
+            if not self.holding:
+                self.detail = note
+            if result is not None and all(
+                    (result.get(side) or {}).get('joints')
+                    for side in settings.SIDES):
+                self.reading = {side: result[side] for side in settings.SIDES}
+                self.reading_at = time.monotonic()
+                self.is_stowed = settings.stowed(
+                    self.reading, self._stow(),
+                    self.config.stow_tolerance_deg)
+        log = self.get_logger().info if not note else self.get_logger().warn
+        log(f'Move to the stow pose: {note or "done"} '
+            f'(stowed: {self.is_stowed})')
+
+    def _stop_move(self, hard):
+        mover = self.mover
+        if mover is None or mover.poll() is not None:
+            return False
+        try:
+            os.killpg(mover.pid, signal.SIGKILL if hard else signal.SIGINT)
+        except (ProcessLookupError, PermissionError):
+            pass
+        return True
+
     def _watch(self):
         """Every 0.1 s: stop a run for the reasons of supervisor.stop_reason."""
+        if self._moving():
+            if self.estop_latched and self._stop_move(hard=True):
+                with self.lock:
+                    self.holding, self.is_stowed = True, False
+                    self.detail = 'hard stop: arms hold where they stopped'
+                self.get_logger().error('Hard stop during the move: arms hold')
+            elif self.stop_active:
+                self._stop_move(hard=False)
+            return
         worker = self._loaded()
         if worker is None:
             return
@@ -408,8 +536,11 @@ class ArmStation(Node):
         operation = request.operation.strip()
         error, message = '', ''
         if command == 'STOP':
-            message = ('stopping: the arms go back' if self._stop('STOPPED')
-                       else 'nothing was running')
+            if self._stop_move(hard=False):
+                message = 'move stopped: the arms hold where they are'
+            else:
+                message = ('stopping: the arms go back'
+                           if self._stop('STOPPED') else 'nothing was running')
         elif self.goal_active:
             error = 'ARM_BUSY'
             message = "a task's arm operation is running"
@@ -564,6 +695,8 @@ class ArmStation(Node):
             detail = self.detail
         if self.holding:
             message.state = 'HOLDING'
+        elif self._moving():
+            message.state = 'MOVING'
         elif state in STATION_STATE:
             message.state = STATION_STATE[state]
         else:
@@ -635,6 +768,7 @@ class ArmStation(Node):
 
     def shutdown(self):
         """Unload the policy (arms back, torque off) before exiting."""
+        self._stop_move(hard=False)
         if self._loaded() is not None:
             self._unload()
         self.relay.close()

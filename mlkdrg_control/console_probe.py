@@ -93,6 +93,8 @@ ACTIONS = {
     # Stow pose teaching (no model loaded): torque off, then save the joints.
     'arm_release': ('/arm_station/release', 30.0),
     'arm_teach_stow': ('/arm_station/teach_stow', 60.0),
+    # Move both arms to the stow pose: answers at once, the move goes on.
+    'arm_go_stow': ('/arm_station/go_stow', 30.0),
 }
 
 # Not shown: ROS's own topics and services.

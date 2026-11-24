@@ -59,6 +59,11 @@ export function build() {
         <h2>${T('Stow pose', '收起姿态')}</h2>
         <div id="p-stow"></div>
         <div class="btn-row">
+          <button class="btn primary" id="p-gostow">${T('Go to stow pose', '回到收起姿态')}</button>
+          <button class="btn danger solid" id="p-stopmove">${T('Stop', '停止')}</button>
+        </div>
+        <p class="fine">${T('Moves every joint straight to the saved pose, slowly (4 s or more). It plans no path: watch that the arms do not hit the table or each other, and hold the emergency stop.', '每个关节匀速直线移动到保存的姿态，较慢（至少 4 秒）。不做路径规划：注意别撞到桌子或另一条臂，有人守着急停。')}</p>
+        <div class="btn-row">
           <button class="btn" id="p-release">${T('1. Let go (torque off)', '1. 松开机械臂（断力矩）')}</button>
           <button class="btn primary" id="p-teach">${T('2. Save as stow pose', '2. 保存为收起姿态')}</button>
         </div>
@@ -81,6 +86,10 @@ export function build() {
   $('p-release').addEventListener('click', () => {
     if (confirm(T('Turn the arms\' torque off? Hold them: they fall under their own weight.', '断开机械臂力矩？请先扶住机械臂：断力后它们会因重力落下。'))) armAction('arm_release');
   });
+  $('p-gostow').addEventListener('click', () => {
+    if (confirm(T('Move both arms to the stow pose now?\nThey move in a straight line in joint space, with no path planning. Keep hands away and someone at the emergency stop.', '现在让两条臂回到收起姿态？\n关节直线插值，不做路径规划。手远离机械臂，有人守着急停。'))) armAction('arm_go_stow');
+  });
+  $('p-stopmove').addEventListener('click', () => send({command: 'STOP'}));
   $('p-teach').addEventListener('click', () => {
     if (confirm(T('Save where both arms are now as the stow pose?', '把两条臂现在的位置保存为收起姿态？'))) armAction('arm_teach_stow');
   });
@@ -100,7 +109,9 @@ async function armAction(action) {
   sending = true; update();
   try {
     const r = await post('/api/module/action', {action});
-    if (r.ok && r.success) notice(action === 'arm_release' ? T('Torque off: put the arms on their rests, then save.', '已断力矩：把机械臂摆到收起位置，再点“保存为收起姿态”。') : T('Stow pose saved.', '收起姿态已保存。'));
+    const done = {arm_release: T('Torque off: put the arms on their rests, then save.', '已断力矩：把机械臂摆到收起位置，再点“保存为收起姿态”。'),
+      arm_teach_stow: T('Stow pose saved.', '收起姿态已保存。'), arm_go_stow: T('Moving to the stow pose…', '正在回到收起姿态……')};
+    if (r.ok && r.success) notice(done[action] || '');
     else explain(r.ok ? {ok: false, error: r.message} : r);
   } finally { sending = false; update(); }
 }
@@ -176,9 +187,14 @@ export function update() {
   $('p-stop').disabled = sending || state !== 'RUNNING';
   $('p-unload').disabled = sending || !['READY', 'RUNNING', 'FAILED'].includes(state);
   // Teaching needs the servo boards: not while a model holds them.
-  const free = fresh && ['UNLOADED', 'FAILED', ''].includes(m.state) && s.state !== 'HOLDING';
+  const moving = fresh && s.state === 'MOVING';
+  const free = fresh && ['UNLOADED', 'FAILED', ''].includes(m.state) && !['HOLDING', 'MOVING'].includes(s.state);
   $('p-release').disabled = $('p-teach').disabled = sending || !free;
-  draw('p-stow', !fresh ? '' : row(T('Stow pose', '收起姿态'), free ? '' : T('unload the model to teach', '卸载模型后才能示教'), s.stow_pose_set ? 'ok' : 'warn', s.stow_pose_set ? T('set', '已设置') : T('not set', '没设置'))
+  $('p-gostow').disabled = sending || !free || !s.stow_pose_set || s.estop_latched;
+  $('p-stopmove').disabled = !moving;
+  draw('p-stow', !fresh ? '' : (moving ? `<div class="callout busy"><b>${T('Moving to the stow pose…', '正在回到收起姿态……')}</b><span>${T('Stop holds the arms where they are.', '点“停止”会让机械臂停在原位保持。')}</span></div>` : '')
+    + (!moving && free && s.detail && /move/.test(s.detail) ? `<div class="callout warn"><span>${esc(s.detail)}</span></div>` : '')
+    + row(T('Stow pose', '收起姿态'), free || moving ? '' : T('unload the model to teach or move', '卸载模型后才能示教或回位'), s.stow_pose_set ? 'ok' : 'warn', s.stow_pose_set ? T('set', '已设置') : T('not set', '没设置'))
     + row(T('Arms in it now', '机械臂现在在收起位置'), '', s.arms_stowed ? 'ok' : s.arms_stowed == null ? 'off' : 'warn', s.arms_stowed == null ? T('not known', '未知') : s.arms_stowed ? T('yes', '是') : T('no', '否')));
 
   // Why the next step is not possible, in words.

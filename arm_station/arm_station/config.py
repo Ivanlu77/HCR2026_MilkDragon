@@ -49,6 +49,8 @@ class Config:
     head_zmq_port: int = 5555
     stow_file: str = '~/.ros/arm_station_stow.yaml'
     stow_tolerance_deg: float = 8.0
+    stow_speed_deg_s: float = 20.0  # Go to stow: average joint speed
+    stow_min_s: float = 4.0         # Go to stow: the shortest move
     startup_s: float = 45.0         # loading the policy, before it acts
     return_s: float = 10.0          # the arms going back after it acts
     main_timeout_s: float = 1.0     # /robot/state silent this long: stop
