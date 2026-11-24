@@ -33,8 +33,15 @@ pio device monitor        # shows the $IMU lines; type s / r / p
 
 `$IMU,t_us,qw,qx,qy,qz,head_acc_rad,gx,gy,gz,ax,ay,az,acc_q,acc_g,acc_a,acc_m*CS`
 
-The quaternion is the BNO08x rotation vector (accelerometer, gyro and
-magnetometer), going from the sensor frame to the ENU world frame. The
+The quaternion is the BNO08x **game** rotation vector (accelerometer and
+gyro, no magnetometer), going from the sensor frame to a world frame with
+z up whose yaw origin is arbitrary and drifts slowly (about 0.1°/min at
+rest on the robot). The magnetometer is left out because the motors and
+steel on the robot bend its field: with it, the heading never settled
+(±50°) and could have jumped by tens of degrees once the chip trusted it.
+Odometry only needs changes of heading, and RTAB-Map corrects the drift
+against the map. `head_acc_rad` is always -1, because the game rotation
+vector has no heading accuracy. The
 gyro is in rad/s. The accelerometer is in m/s² and includes gravity.
 The `acc_*` fields are calibration status from 0 (unreliable) to 3 (high).
 `CS` is the XOR of the characters between `$` and `*`. Lines starting with
@@ -44,6 +51,9 @@ Commands: `s` saves the calibration to the BNO08x's flash, `r` reinitialises
 the sensor, and `p` prints the status.
 
 ## Magnetometer calibration
+
+The streamed orientation does not use the magnetometer any more, so this
+is only needed if the firmware goes back to `SH2_ROTATION_VECTOR`.
 
 Mount the IMU on the robot. Rotate the whole robot slowly through every
 orientation you can, and spin it on the spot, until `acc_m` reaches 2–3 and
@@ -56,6 +66,25 @@ The calibration lives in the BNO08x's own flash, not in this repository.
 It moves with the board and survives power cycles. After power-up,
 `head_acc` starts high (about 40°) and drops once the IMU has turned a
 little.
+
+## Level (mount) calibration
+
+This step is separate from the magnetometer calibration. It tells the node
+how the board sits on the robot, using `level_up` in
+`config/odometry_sensors.yaml`: the up direction in the board frame while
+the robot stands still on level floor. The robot's z is that direction. The
+robot's front is `heading_axis` laid flat on the floor plane and turned by
+`mount_yaw_deg`. From these the node gives the robot's roll and pitch (on
+`/bno/compass_status` and in the log), takes the yaw of the robot's own x
+axis, and publishes `base_link -> bno_link` (static TF) for
+`/bno/imu_full`. To measure it again, leave the robot still on level floor and run:
+
+```bash
+ros2 service call /esp32_imu/calibrate_level std_srvs/srv/Trigger
+```
+
+It applies the value at once and prints it; copy it into the YAML to keep
+it.
 
 ## On the Jetson
 

@@ -131,7 +131,7 @@ class MoveToServer(Node):
         declare('bno_topic', '/bno/imu')
         # Which compass corrects the wheel heading in turns: wheel (none),
         # phone or bno. use_compass:=false is the old way to say wheel.
-        declare('turn_heading', 'phone')
+        declare('turn_heading', 'bno')
         declare('use_compass', True)
         declare('turn_max_rate', base_turn.MAX_RATE)
         declare('turn_min_rate', base_turn.MIN_RATE)

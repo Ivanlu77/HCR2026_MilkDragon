@@ -300,9 +300,9 @@ def generate_launch_description():
         #   wheel_gyro     wheel encoders + OAK-D gyro
         #   wheel_bno      wheel encoders + BNO08x board
         #   fused          wheels, mice, gyro and compass together
-        # mouse_wheel: the one mouse fitted gives the position, the wheels
-        # only the yaw rate (mice needs the second mouse, no longer fitted).
-        DeclareLaunchArgument('odom', default_value='mouse_wheel'),
+        # mouse_bno: the one mouse fitted gives the position, the BNO08x
+        # IMU the heading (mice needs the second mouse, no longer fitted).
+        DeclareLaunchArgument('odom', default_value='mouse_bno'),
         # Empty: the file of the odom mode. A file name from config/ here
         # replaces it.
         DeclareLaunchArgument('ekf_config', default_value=''),

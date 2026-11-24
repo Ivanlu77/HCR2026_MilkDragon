@@ -17,8 +17,8 @@ ros2 launch mlkdrg_control robot.launch.py mode:=task enable_hardware:=true
 | | `sim` | Simulated arm (`sim_robot`). |
 | `nav` | `real` / `sim` | `sim`: MoveTo goals succeed without driving. |
 | `enable_hardware` | `false` (default) / `true` | `true` turns the wheel motors on. The arm Jetson's motors do not depend on it. |
-| `odom` | `auto` (default) | Odometry sources: `wheel` (encoders) in `task` mode, where RTAB-Map corrects the drift; `mouse_compass` (centre floor mouse + phone compass) in `mapping` mode. Or name one: `mice`, `mouse_compass`, `mouse_bno`, `mouse_wheel`, `wheel`, `wheel_gyro`, `wheel_bno`, `fused` (`*_bno`: the BNO08x board on a USB Arduino Nano, `bno_compass`). |
-| `turn_heading` | `phone` (default) / `wheel` / `bno` | What corrects the wheel heading in in-place turns: the phone compass, nothing, or the BNO08x board (its node is started). The console's System page changes it while the robot is idle. |
+| `odom` | `auto` (default) | Odometry sources: `mouse_bno` (centre floor mouse for position, BNO08x IMU for heading) in both modes; RTAB-Map corrects the drift against the map. Or name one: `mice`, `mouse_compass`, `mouse_bno`, `mouse_wheel`, `wheel`, `wheel_gyro`, `wheel_bno`, `fused` (`*_bno`: the BNO08x IMU on a USB ESP32-C3, node `esp32_imu`). |
+| `turn_heading` | `bno` (default) / `wheel` / `phone` | What corrects the wheel heading in in-place turns: the BNO08x IMU (its node is started), nothing, or the phone compass. The console's System page changes it while the robot is idle. |
 | `voice`, `speaker`, `llm`, `console_host`, `map` | | Passed on to `task_manager.launch.py`. |
 
 Dry run of a whole task with nothing moving:

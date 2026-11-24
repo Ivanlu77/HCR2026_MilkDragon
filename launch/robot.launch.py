@@ -168,12 +168,12 @@ def generate_launch_description():
         DeclareLaunchArgument('voice', default_value='true'),
         # Odometry sources: mice, mouse_compass, mouse_bno, mouse_wheel,
         # wheel, wheel_gyro, wheel_bno or fused (see base.launch.py).
-        # auto: wheel in task mode, mouse_compass in mapping mode.
+        # auto: mouse_bno (mouse position, BNO08x IMU heading).
         DeclareLaunchArgument('odom', default_value='auto'),
         # What corrects the wheel heading in turns: wheel, phone or bno
         # (the BNO08x board). The console can change it while idle.
         DeclareLaunchArgument(
-            'turn_heading', default_value='phone',
+            'turn_heading', default_value='bno',
             choices=['wheel', 'phone', 'bno'],
         ),
         # false: a wake word is taken without pressing Start in the console.

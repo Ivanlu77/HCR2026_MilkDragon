@@ -6,7 +6,11 @@
 //
 // Output, one line per sample over USB serial (baud rate is ignored by USB CDC):
 //   $IMU,<t_us>,<qw>,<qx>,<qy>,<qz>,<head_acc_rad>,<gx>,<gy>,<gz>,<ax>,<ay>,<az>,<acc_q>,<acc_g>,<acc_a>,<acc_m>*<XOR checksum hex>
-// Quaternion: rotation vector (accel+gyro+mag), sensor frame -> ENU world.
+// Quaternion: game rotation vector (accel+gyro, no magnetometer), sensor
+// frame -> a world frame with z up and an arbitrary, slowly drifting yaw
+// origin. Without the magnetometer the yaw cannot jump when the field near
+// the robot's motors and steel changes. head_acc_rad is -1: the game
+// rotation vector has no heading accuracy estimate.
 // Gyro: calibrated, rad/s. Accel: m/s^2 including gravity (REP-145).
 // acc_*: SH-2 status 0..3 (unreliable/low/medium/high) for quat, gyro, accel, mag.
 // Other lines start with '#' (status/diagnostic messages).
@@ -30,7 +34,7 @@ Adafruit_BNO08x bno(-1);
 sh2_SensorValue_t ev;
 
 struct {
-  float qw = 1, qx = 0, qy = 0, qz = 0, head_acc = 3.14159f;
+  float qw = 1, qx = 0, qy = 0, qz = 0, head_acc = -1.0f;  // -1: none
   float gx = 0, gy = 0, gz = 0, ax = 0, ay = 0, az = 0;
   uint8_t acc_q = 0, acc_g = 0, acc_a = 0, acc_m = 0;
   bool have_q = false, have_g = false, have_a = false;
@@ -51,7 +55,7 @@ bool enable_reports() {
   // Continuous calibration of accel, gyro and mag (gyro is off by default).
   int cal_rc = sh2_setCalConfig(SH2_CAL_ACCEL | SH2_CAL_GYRO | SH2_CAL_MAG);
   if (cal_rc != SH2_OK) Serial.printf("# WARN setCalConfig rc=%d\n", cal_rc);
-  ok &= bno.enableReport(SH2_ROTATION_VECTOR, REPORT_US);
+  ok &= bno.enableReport(SH2_GAME_ROTATION_VECTOR, REPORT_US);
   ok &= bno.enableReport(SH2_GYROSCOPE_CALIBRATED, REPORT_US);
   ok &= bno.enableReport(SH2_ACCELEROMETER, REPORT_US);
   ok &= bno.enableReport(SH2_MAGNETIC_FIELD_CALIBRATED, 50000);  // for mag accuracy
@@ -141,12 +145,11 @@ void loop() {
   while (bno.getSensorEvent(&ev)) {
     last_event_ms = millis();
     switch (ev.sensorId) {
-      case SH2_ROTATION_VECTOR:
-        s.qw = ev.un.rotationVector.real;
-        s.qx = ev.un.rotationVector.i;
-        s.qy = ev.un.rotationVector.j;
-        s.qz = ev.un.rotationVector.k;
-        s.head_acc = ev.un.rotationVector.accuracy;
+      case SH2_GAME_ROTATION_VECTOR:
+        s.qw = ev.un.gameRotationVector.real;
+        s.qx = ev.un.gameRotationVector.i;
+        s.qy = ev.un.gameRotationVector.j;
+        s.qz = ev.un.gameRotationVector.k;
         s.acc_q = ev.status & 0x03;
         s.have_q = true;
         break;
@@ -165,7 +168,7 @@ void loop() {
         break;
     }
     // Emit once per new orientation sample, after gyro/accel have arrived at least once.
-    if (ev.sensorId == SH2_ROTATION_VECTOR && s.have_g && s.have_a) {
+    if (ev.sensorId == SH2_GAME_ROTATION_VECTOR && s.have_g && s.have_a) {
       char buf[200];
       snprintf(buf, sizeof(buf),
                "IMU,%lu,%.6f,%.6f,%.6f,%.6f,%.4f,%.5f,%.5f,%.5f,%.4f,%.4f,%.4f,%u,%u,%u,%u",

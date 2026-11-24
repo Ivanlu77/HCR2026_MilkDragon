@@ -47,8 +47,8 @@ overrides the defaults above. Examples:
   start.sh arm:=real         (start nothing for the arm; default arm:=local:
                               arms and policy on this Jetson, config/arm_local.yaml)
   start.sh map:=2            (map set 2; see config/map_sets.yaml)
-  start.sh odom:=wheel_gyro  (odometry sources; default: mouse position + wheel yaw)
-  start.sh turn_heading:=bno (turns corrected by the BNO08x board; default: phone)
+  start.sh odom:=wheel_gyro  (odometry sources; default: mouse position + IMU heading)
+  start.sh turn_heading:=phone (turns corrected by the phone; default: the BNO08x IMU)
 
 API keys (GEMINI_API_KEY, ...) can be kept in a .env file in the workspace
 root; this script loads it.

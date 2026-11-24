@@ -61,8 +61,8 @@ Options:
 
 ``turn_heading:=bno``
     What corrects the wheel heading in turns: ``wheel`` (nothing),
-    ``phone`` (the phone compass, default) or ``bno`` (the BNO08x board,
-    whose node the base then starts). The console can change it while
+    ``phone`` (the phone compass) or ``bno`` (the BNO08x IMU, default;
+    the base then starts its node). The console can change it while
     the robot is idle.
 
 ``map:=<name>``
@@ -280,7 +280,7 @@ def generate_launch_description():
         DeclareLaunchArgument('phone_ip', default_value=''),
         # What corrects the wheel heading in turns.
         DeclareLaunchArgument(
-            'turn_heading', default_value='phone',
+            'turn_heading', default_value='bno',
             choices=['wheel', 'phone', 'bno'],
         ),
         DeclareLaunchArgument('cmd_vel_topic', default_value='/cmd_vel'),

@@ -1,15 +1,17 @@
-# EKF on the centre floor mouse for translation and the BNO08x board for
-# heading (odom:=mouse_bno): no wheels, OAK-D gyro, phone or second mouse.
+# EKF on the centre floor mouse for translation and the BNO08x IMU for
+# heading (odom:=mouse_bno, the default): no wheels, OAK-D gyro, phone or
+# second mouse. RTAB-Map then corrects the drift against the map.
 #
 #   * /mouse/odom: body vx, vy from the centre mouse.
 #   * /bno/imu: yaw and yaw rate from the esp32_imu node. The BNO08x
-#     fuses its own gyro with its magnetometer, so the yaw is smooth and
-#     does not drift; over USB it arrives with no Wi-Fi lag. relative: the
-#     first reading is zero, so the map does not snap to north at start.
+#     fuses its gyro and accelerometer (game rotation vector, no
+#     magnetometer), so the yaw is smooth, cannot be bent by the motors'
+#     field and drifts only slowly (~0.1 deg/min); RTAB-Map corrects that
+#     against the map. Over USB it arrives with no Wi-Fi lag. relative:
+#     the first reading is zero, as the yaw origin is arbitrary.
 #
-# What this gives up: heading follows the magnetometer's reference, so a
-# magnetic disturbance (motors, steel) bends it. If the centre mouse loses
-# the floor, translation coasts until counts return.
+# What this gives up: if the centre mouse loses the floor, translation
+# coasts until counts return.
 ekf_filter_node:
   ros__parameters:
     frequency: 50.0
