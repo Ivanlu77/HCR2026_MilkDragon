@@ -13,7 +13,7 @@ Four kinds of goal, chosen by ``target_type``:
     * ``wheel``: the wheel encoders alone.
     * ``phone``: corrected by the phone compass (``phone_compass``,
       ``/phone/imu``).
-    * ``bno``: corrected by the BNO08x board (``bno_compass``,
+    * ``bno``: corrected by the BNO08x board (``esp32_imu``,
       ``/bno/imu``).
 
     ``turn_heading`` may be changed at run time (the debug console does),

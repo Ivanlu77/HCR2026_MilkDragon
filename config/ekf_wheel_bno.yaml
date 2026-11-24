@@ -3,7 +3,7 @@
 #
 #   * /wheel/odom: body vx, vy. Its yaw rate is not fused, because wheel
 #     slip in a turn is what the board is here to replace.
-#   * /bno/imu: yaw and yaw rate from the bno_compass node (gyro and
+#   * /bno/imu: yaw and yaw rate from the esp32_imu node (gyro and
 #     magnetometer fused on the chip: smooth, no drift, no Wi-Fi lag).
 #     relative: the first reading is zero, so the map does not snap to
 #     north at start.

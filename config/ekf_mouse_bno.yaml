@@ -2,7 +2,7 @@
 # heading (odom:=mouse_bno): no wheels, OAK-D gyro, phone or second mouse.
 #
 #   * /mouse/odom: body vx, vy from the centre mouse.
-#   * /bno/imu: yaw and yaw rate from the bno_compass node. The BNO08x
+#   * /bno/imu: yaw and yaw rate from the esp32_imu node. The BNO08x
 #     fuses its own gyro with its magnetometer, so the yaw is smooth and
 #     does not drift; over USB it arrives with no Wi-Fi lag. relative: the
 #     first reading is zero, so the map does not snap to north at start.

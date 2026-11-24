@@ -203,10 +203,10 @@ def generate_launch_description():
         ],
     )
 
-    # BNO08x board on a USB Nano: gyro-fused, drift-free heading.
+    # BNO08x board on a USB ESP32-C3: gyro-fused, drift-free heading.
     bno = Node(
         package='mlkdrg_control',
-        executable='bno_compass',
+        executable='esp32_imu',
         # auto: only in the odometry modes that fuse the board.
         condition=IfCondition(PythonExpression([
             "'", LaunchConfiguration('use_bno'),

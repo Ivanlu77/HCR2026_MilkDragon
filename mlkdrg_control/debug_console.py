@@ -23,7 +23,7 @@ into the phone app), which phone is sending, and whether its readings
 are being used. A module that something else started (a launch file) is
 shown as running but cannot be switched off from the page. To add a
 switch, add an entry to ``SWITCHES``. The BNO08x board's compass
-(``bno_compass``, a GY-BNO08X on a USB Arduino Nano) is another.
+(``esp32_imu``, a GY-BNO08X on a USB ESP32-C3) is another.
 
 The page also chooses what corrects the wheel heading when the MoveTo
 server turns in place (``turn_heading``, see ``TURN_HEADINGS``): the
@@ -151,7 +151,7 @@ CALL_TIMEOUT_S = 3.0
 LOAD_TIMEOUT_S = 90.0           # RTAB-Map reading a large database
 LOGGED_NODES = (
     'task_manager', 'move_to_server', 'voice_node', 'sim_robot',
-    'phone_compass', 'bno_compass', 'safety_stop', 'robot_state',
+    'phone_compass', 'esp32_imu', 'safety_stop', 'robot_state',
     'arm_head_camera',
 )
 # Where the global costmap comes from: Nav2 while navigating, the
@@ -198,8 +198,8 @@ SWITCHES = {
     },
     'bno': {
         'name': 'BNO08x compass',
-        'node': 'bno_compass',
-        'executable': 'bno_compass',
+        'node': 'esp32_imu',
+        'executable': 'esp32_imu',
         'params_file': 'config/odometry_sensors.yaml',
     },
     # The viewer windows open on this machine's screen. start.sh starts
@@ -431,7 +431,7 @@ class DebugConsole(Node):
         self.voice = {}         # the voice node's latest lines, by kind
         self.children = {}      # switch id -> the process started for it
         self.compass = None     # (arrival time, status from the node)
-        self.bno = None         # the same, from bno_compass
+        self.bno = None         # the same, from esp32_imu
         self.addresses = []
         self.driving = None     # (when it ends, (vx, vy, wz)) from the page
         self.going = None       # the drive to a waypoint asked from the page
@@ -913,7 +913,7 @@ class DebugConsole(Node):
 
     def bno_state(self, now):
         """Return the BNO08x compass's status, detail and info."""
-        running = 'bno_compass' in self.nodes or self._owned('bno')
+        running = 'esp32_imu' in self.nodes or self._owned('bno')
         topic_status, rate = self._topic('/bno/imu', now)
         report = None
         if self.bno and now - self.bno[0] < 3.0:
@@ -936,7 +936,7 @@ class DebugConsole(Node):
             return {'status': 'error',
                     'detail': f'cannot open the serial port: '
                               f'{report["error"]}',
-                    'hint': 'Check the Arduino Nano USB cable',
+                    'hint': 'Check the ESP32 USB cable',
                     'info': info}
         age = report['reading_age_s']
         if age is None or age > 2.0:
@@ -945,7 +945,7 @@ class DebugConsole(Node):
             if report['log']:
                 detail += f' (board: {report["log"]})'
             return {'status': 'warn', 'detail': detail,
-                    'hint': 'Check the GY-BNO08X wiring to the Nano',
+                    'hint': 'Check the GY-BNO08X wiring to the ESP32',
                     'info': info}
         if report['bearing_deg'] is None:
             return {'status': 'warn',

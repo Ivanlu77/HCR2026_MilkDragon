@@ -52,6 +52,7 @@ setup(
             'camera_subscriber = mlkdrg_control.camera_subscriber:main',
             'oakd_pointcloud = mlkdrg_control.oakd_pointcloud:main',
             'oakd_imu_relay = mlkdrg_control.oakd_imu_relay:main',
+            'esp32_imu = mlkdrg_control.esp32_imu:main',
             'omni_drive = mlkdrg_control.omni_drive:main',
             'nav_goal = mlkdrg_control.nav_goal:main',
             'mouse_odom = mlkdrg_control.mouse_odom:main',
@@ -59,7 +60,6 @@ setup(
             'object_approach = mlkdrg_control.object_approach:main',
             'odom_paths = mlkdrg_control.odom_paths:main',
             'phone_compass = mlkdrg_control.phone_compass:main',
-            'bno_compass = mlkdrg_control.bno_compass:main',
             'mouse_distance_test = mlkdrg_control.mouse_distance_test:main',
             'mouse_rotation_calibrate = '
             'mlkdrg_control.mouse_rotation_calibrate:main',

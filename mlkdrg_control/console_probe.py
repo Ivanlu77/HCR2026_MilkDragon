@@ -39,7 +39,7 @@ MODULES = (
      'checks': ('mouse_dev', 'mouse_odom'), 'page': 'system',
      'start': 'Started by every launch (base.launch.py)'},
     {'id': 'heading', 'name': 'Heading (compass and IMU)',
-     'nodes': ('phone_compass', 'bno_compass', 'oakd_imu_relay',
+     'nodes': ('phone_compass', 'esp32_imu', 'oakd_imu_relay',
                'oak_imu_filter'),
      'checks': ('compass', 'bno'), 'page': 'system',
      'start': 'Choose a heading source on the System page'},
