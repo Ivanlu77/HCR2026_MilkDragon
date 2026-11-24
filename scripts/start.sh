@@ -122,6 +122,11 @@ for env_file in "$WS/.env" "$REPO/.env"; do
     fi
 done
 
+# Images (~770 KB a frame) are larger than Fast DDS's default shared-memory
+# segment, so they went over UDP in fragments and most were lost (the OAK-D
+# made 28 Hz, 5 Hz arrived). LARGE_DATA sends them over shared memory / TCP.
+export FASTDDS_BUILTIN_TRANSPORTS="${FASTDDS_BUILTIN_TRANSPORTS:-LARGE_DATA}"
+
 # --- Build ----------------------------------------------------------------
 stamp="$WS/build/.start_sh_stamp"
 build_cmd=(colcon build --symlink-install

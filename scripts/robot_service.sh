@@ -16,6 +16,10 @@ set +a
 set +u
 source /opt/ros/jazzy/setup.bash
 source "$WS/install/setup.bash"
+# Images (~770 KB a frame) are larger than Fast DDS's default shared-memory
+# segment, so they went over UDP in fragments and most were lost (the OAK-D
+# made 28 Hz, 5 Hz arrived). LARGE_DATA sends them over shared memory / TCP.
+export FASTDDS_BUILTIN_TRANSPORTS="${FASTDDS_BUILTIN_TRANSPORTS:-LARGE_DATA}"
 exec ros2 launch mlkdrg_control robot.launch.py \
     mode:="${MLKDRG_MODE:-task}" \
     arm:="${MLKDRG_ARM:-local}" \
