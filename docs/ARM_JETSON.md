@@ -187,6 +187,51 @@ A policy that ran to its end counts as a success; nothing checks whether
 the object is on the tray. The Task Manager then checks the tray state, as
 before.
 
+## 6. The model kept loaded: Load / Start / Stop / Unload
+
+The policy runs in a worker process (`commands/policy_worker.py`, the
+LeRobot venv) that keeps one checkpoint on the GPU and holds both arms
+between runs, so a run starts at once instead of after LeRobot's start-up.
+
+```text
+ Unloaded ──Load──► Loading ──► Ready ──Start──► Running ──(time up | Stop)──► Going back ──► Ready
+     ▲                                                                                        │
+     └─────────────────────────────── Unload (back, torque off, GPU freed) ◄──────────────────┘
+```
+
+* **Load** (`LOAD`): refused unless the arms and wrist cameras are
+  connected, the stow pose is set and the arms are in it
+  (`NOT_STOWED_AT_START`): where they are at loading is where every run
+  ends. Loading another operation's model unloads the first. The base may
+  move while a model is only loaded, not while it runs.
+* **Start** (`START`, needs `Ready`): the run checks of section 5 (base
+  still, `/robot/state`, head pictures, no stop). `duration_s` 0 means the
+  operation's `duration_s`; an empty instruction its configured one.
+* **Stop** (`STOP`): the arms go back to the pose of the load and hold
+  there; the model stays loaded. The run reasons of section 5 do the same.
+* **Unload** (`UNLOAD`): back, torque off, GPU freed.
+* The **hard stop** kills the worker at once (arms hold where they are,
+  `HOLDING`); load again after releasing it.
+
+By hand: the console's **Arm** page (Inference card), or
+`ros2 service call /arm_station/command xlerobot_interfaces/srv/ArmCommand
+"{command: LOAD, operation: PICK_TO_TRAY}"` (`START`, `STOP`, `UNLOAD`).
+A task's `ArmTask` goal loads the model if needed, runs it and leaves it
+loaded (`keep_loaded: false` in the config unloads after each). While a
+model is loaded `check`, `release` and `teach_stow` are refused: the
+worker owns the servo boards.
+
+`/arm_station/status` also carries `model_state`, the GPU memory, the
+worker's memory and CPU, the inference time and rate, the control rate,
+the run's elapsed time, and `load_blocker` / `start_blocker`: why Load or
+Start would be refused now (the console greys the buttons with the reason).
+
+Measured on the Orin Nano Super (ACT `act_1120_01`, three 640×480 cameras,
+`n_action_steps: 50`): load 1.6 s once LeRobot is up (about 12 s from Load to Ready in
+all), 217 MB GPU, 1.9 GB process memory, about 72 % of one
+CPU core while running, 135 ms per inference (the first one about 1 s),
+28–30 Hz arm commands.
+
 ## Local inference (`arm:=local`)
 
 Everything in one Jetson: the two arms, their wrist cameras and the policy

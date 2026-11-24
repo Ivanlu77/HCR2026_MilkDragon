@@ -1,22 +1,28 @@
 """
-The arm station: the arm Jetson's side of the link to the main Jetson.
+The arm station: the arms and their policy, for the Task Manager and the
+console. Runs on the arm Jetson (arm:=remote) or on the main one
+(arm:=local); the same node either way.
 
-* ``/manipulation/execute`` (``ArmTask.action``): runs the operation's
-  policy (ACT or SmolVLA) on both arms with LeRobot, then reads the arms
-  to report whether they are stowed. See README.md for the checks before
-  a start and the reasons to stop.
-* ``/arm/head/image/compressed`` in: the head camera from the main
-  Jetson, served to LeRobot as a ZMQ camera on localhost (head_relay).
+The policy is kept loaded between runs by a worker process
+(commands/policy_worker.py, LeRobot), which owns both arms while it holds
+a policy. See README.md for the checks and the reasons to stop.
+
+* ``/arm_station/command`` (``ArmCommand.srv``): LOAD / START / STOP /
+  UNLOAD by hand (the console's Arm workspace).
+* ``/manipulation/execute`` (``ArmTask.action``): a task's arm operation:
+  load its policy if needed, run it, wait for the arms to come back.
+* ``/arm/head/image/compressed`` in: the head camera, served to LeRobot as
+  a ZMQ camera on localhost (head_relay).
 * ``/robot/state`` in: the main Jetson's heartbeat; the base must stand
   still while the arms work.
 * ``/safety/stop_active``, ``/safety/estop_latched`` in (latched): the
-  soft stop ends the policy (arms back to the start), the hard stop kills
-  it (arms hold where they are).
+  soft stop ends a run (arms go back), the hard stop kills the worker
+  (arms hold where they are, the policy is gone).
 * ``/arm_station/status`` (``ArmStationStatus.msg``) out, at 2 Hz.
 * ``/arm_station/check``, ``/arm_station/release``,
   ``/arm_station/teach_stow`` (``std_srvs/Trigger``): read the arms now;
-  turn their torque off (to put them where they belong by hand); save
-  where they are now as the stow pose.
+  turn their torque off; save where they are as the stow pose. Only with
+  no policy loaded (the worker owns the servo boards then).
 """
 
 from datetime import datetime
@@ -28,9 +34,9 @@ from ament_index_python.packages import get_package_share_directory
 from arm_station import config as settings
 from arm_station.head_relay import HeadRelay, Rate
 from arm_station.supervisor import (
-    check_problem, Inputs, PolicyProcess, run_json, start_problem,
-    stop_reason,
+    check_problem, Inputs, load_problem, run_json, run_problem, stop_reason,
 )
+from arm_station.worker import PolicyWorker
 import rclpy
 from rclpy.action import ActionServer, CancelResponse, GoalResponse
 from rclpy.callback_groups import ReentrantCallbackGroup
@@ -44,12 +50,19 @@ from std_msgs.msg import Bool
 from std_srvs.srv import Trigger
 from xlerobot_interfaces.action import ArmTask
 from xlerobot_interfaces.msg import ArmStationStatus, RobotState
+from xlerobot_interfaces.srv import ArmCommand
 
-STOP_GRACE_S = 20.0     # a stopped policy that has not ended by then: kill
+# The worker's state -> the station's (ArmStationStatus.state).
+STATION_STATE = {
+    'LOADING': 'LOADING', 'READY': 'READY', 'RUNNING': 'RUNNING',
+    'RETURNING': 'STOWING', 'UNLOADING': 'UNLOADING', 'FAILED': 'FAULT',
+}
+BUSY_WORKER = ('LOADING', 'RUNNING', 'RETURNING', 'UNLOADING')
+OVERRUN_S = 10.0     # a run this far past its duration is stopped here
 
 
 class ArmStation(Node):
-    """Serve the arm operations of the main Jetson."""
+    """Serve the arm operations, by hand and for the Task Manager."""
 
     def __init__(self):
         super().__init__('arm_station')
@@ -65,9 +78,12 @@ class ArmStation(Node):
 
         self.lock = threading.Lock()
         self.serial = threading.Lock()      # one user of the arms at a time
-        self.state, self.detail, self.operation = 'IDLE', '', ''
-        self.busy = False
+        self.control = threading.Lock()     # one load / unload at a time
+        self.worker = None                  # PolicyWorker, or None
+        self.goal_active = False
+        self.run_reason = ''                # why the current run was stopped
         self.holding = False
+        self.detail = ''
         self.reading, self.reading_at, self.is_stowed = None, None, None
         self.finished = 0
         self.last = ('', False, '')
@@ -98,12 +114,15 @@ class ArmStation(Node):
             ArmStationStatus, '/arm_station/status', 10)
         self.create_timer(0.5, self._publish_status, callback_group=group)
         self.create_timer(1.0, self._idle_check, callback_group=group)
+        self.create_timer(0.1, self._watch, callback_group=group)
         self.create_service(Trigger, '/arm_station/check', self._on_check,
                             callback_group=group)
         self.create_service(Trigger, '/arm_station/release',
                             self._on_release, callback_group=group)
         self.create_service(Trigger, '/arm_station/teach_stow',
                             self._on_teach_stow, callback_group=group)
+        self.create_service(ArmCommand, '/arm_station/command',
+                            self._on_command, callback_group=group)
         self.server = ActionServer(
             self, ArmTask, '/manipulation/execute',
             execute_callback=self._execute,
@@ -133,20 +152,29 @@ class ArmStation(Node):
         latched = bool(message.data)
         released = self.estop_latched and not latched
         self.estop_latched = latched
+        if latched:
+            self._watch()       # at once, not at the next tick
         if released and self.holding:
             # The arms still hold where they stopped: read where they are.
             with self.lock:
                 self.holding = False
-                self._set('IDLE', 'hard stop released; arms still hold '
-                          'where they stopped')
+                self.detail = ('hard stop released; arms still hold where '
+                               'they stopped')
             threading.Thread(target=self._check, daemon=True).start()
 
     def _stow(self):
         return settings.load_stow(self.config.stow_file)
 
+    def _loaded(self):
+        """The worker if it holds a policy now, else None."""
+        worker = self.worker
+        return worker if worker is not None and worker.loaded() else None
+
     def _inputs(self):
+        worker = self._loaded()
         return Inputs(
-            busy=self.busy or self.holding,
+            busy=self.holding or (
+                worker is not None and worker.state in BUSY_WORKER),
             estop_latched=self.estop_latched,
             stop_active=self.stop_active,
             main_age_s=self.main.age(),
@@ -157,15 +185,12 @@ class ArmStation(Node):
             stow_set=self._stow() is not None,
         )
 
-    def _set(self, state, detail='', operation=None):
-        self.state, self.detail = state, detail
-        if operation is not None:
-            self.operation = operation
-
-    # ---- reading the arms ---------------------------------------------
+    # ---- reading the arms (no policy loaded) ---------------------------
 
     def _check(self):
         """Read both arms (no torque change); return the reading."""
+        if self._loaded():
+            return self.reading
         with self.serial:
             reading = run_json(settings.tool_command(self.config, 'read'),
                                self.cwd)
@@ -186,16 +211,23 @@ class ArmStation(Node):
 
     def _idle_check(self):
         every = self.config.idle_check_s
-        if every <= 0 or self.busy or self.holding:
+        if every <= 0 or self.goal_active or self.holding or self._loaded():
             return
         if self.reading_at is None or (
                 time.monotonic() - self.reading_at >= every):
             self.reading_at = time.monotonic()  # no second one meanwhile
             threading.Thread(target=self._check, daemon=True).start()
 
+    def _refuse_if_loaded(self, response):
+        if self._loaded() or self.goal_active:
+            response.success = False
+            response.message = ('a policy is loaded and owns the arms: '
+                                'unload it first')
+            return True
+        return False
+
     def _on_check(self, _request, response):
-        if self.busy:
-            response.success, response.message = False, 'busy'
+        if self._refuse_if_loaded(response):
             return response
         reading = self._check()
         response.success = reading is not None
@@ -203,8 +235,7 @@ class ArmStation(Node):
         return response
 
     def _on_release(self, _request, response):
-        if self.busy:
-            response.success, response.message = False, 'busy'
+        if self._refuse_if_loaded(response):
             return response
         with self.serial:
             result = run_json(settings.tool_command(self.config, 'release'),
@@ -217,8 +248,9 @@ class ArmStation(Node):
         return response
 
     def _on_teach_stow(self, _request, response):
-        if self.busy or self.holding:
-            response.success, response.message = False, 'busy'
+        if self.holding or self._refuse_if_loaded(response):
+            response.success = False
+            response.message = response.message or 'busy'
             return response
         reading = self._check()
         if reading is None or not all(
@@ -236,110 +268,259 @@ class ArmStation(Node):
         self.get_logger().info(response.message)
         return response
 
-    # ---- one operation -------------------------------------------------
+    # ---- the policy: load, start, stop, unload --------------------------
+
+    def _load(self, operation):
+        """Start loading ``operation``'s policy; return an error or ''."""
+        with self.control:
+            worker = self._loaded()
+            if worker is not None and worker.operation == operation:
+                return '' if worker.state in ('READY', 'LOADING') else (
+                    'ARM_BUSY')
+            if worker is not None and worker.state != 'READY':
+                return 'ARM_BUSY'
+            problem = load_problem(self._inputs(), operation)
+            if problem:
+                return problem
+            if worker is not None:
+                self._unload_locked()
+            # Where the arms are now is where every run comes back to.
+            reading = self._check()
+            problem = check_problem(reading, self.is_stowed)
+            if problem:
+                return problem
+            stamp = f'{datetime.now():%Y%m%d_%H%M%S}_{operation}'
+            policy = self.config.policies[operation]
+            self.worker = PolicyWorker(
+                settings.worker_command(self.config, operation,
+                                        policy.instruction),
+                self.cwd, self.log_dir / f'{stamp}.log', operation,
+                env={'ACTION_TRACE_PATH': str(
+                    self.log_dir / f'{stamp}_action_trace.jsonl')})
+            self.detail = ''
+            self.get_logger().info(
+                f'Loading the {operation} policy ({policy.path}); '
+                f'log {self.log_dir / stamp}.log')
+            return ''
+
+    def _wait_loaded(self, timeout_s):
+        """Wait for the load to end; return an error or ''."""
+        worker = self.worker
+        if worker is None:
+            return 'NOT_LOADED'
+        worker.wait_for(lambda w: w.state != 'LOADING', timeout_s)
+        if worker.state == 'READY':
+            return ''
+        if worker.state == 'LOADING':
+            self.get_logger().error('Loading took too long: stopped')
+            self._unload()
+            return 'LOAD_TIMEOUT'
+        self.get_logger().error(
+            f'Loading failed: {worker.error} | ' + ' | '.join(worker.tail()))
+        return 'LOAD_FAILED'
+
+    def _unload(self):
+        with self.control:
+            self._unload_locked()
+
+    def _unload_locked(self):
+        """Unload the worker (arms back, torque off), at worst kill it."""
+        worker = self.worker
+        if worker is None or not worker.alive():
+            return
+        self.get_logger().info(f'Unloading the {worker.operation} policy')
+        worker.unload()
+        limit = self.config.unload_s
+        if not worker.wait_for(lambda w: not w.alive(), limit):
+            self.get_logger().warn('The worker did not unload: SIGINT')
+            worker.interrupt()
+            if not worker.wait_for(lambda w: not w.alive(), 10.0):
+                self.get_logger().error('The worker did not end: killed')
+                worker.kill()
+                worker.wait_for(lambda w: not w.alive(), 5.0)
+        with self.lock:
+            self.is_stowed, self.reading_at = None, None   # read them again
+
+    def _start(self, instruction, seconds):
+        """Start a run of the loaded policy; return an error or ''."""
+        worker = self._loaded()
+        if worker is None:
+            return 'NOT_LOADED'
+        if worker.state != 'READY':
+            return 'ARM_BUSY'
+        inputs = self._inputs()
+        problem = run_problem(inputs, self.config)
+        if problem:
+            return problem
+        policy = self.config.policies[worker.operation]
+        if seconds <= 0:
+            seconds = float(policy.duration_s)
+        self.run_reason = ''
+        worker.start(instruction or policy.instruction, seconds)
+        if not worker.wait_for(lambda w: w.state != 'READY', 10.0):
+            return 'START_FAILED'
+        if worker.state != 'RUNNING':
+            return 'START_FAILED'
+        self.get_logger().info(
+            f'{worker.operation}: running for {seconds:.0f} s, '
+            f'instruction {worker.instruction!r}')
+        return ''
+
+    def _stop(self, reason):
+        """End the current run (the arms go back); return whether one ran."""
+        worker = self._loaded()
+        if worker is None or worker.state != 'RUNNING':
+            return False
+        if not self.run_reason:
+            self.run_reason = reason
+        worker.stop()
+        self.get_logger().warn(f'{worker.operation}: {reason}, arms going '
+                               'back')
+        return True
+
+    def _watch(self):
+        """Every 0.1 s: stop a run for the reasons of supervisor.stop_reason."""
+        worker = self._loaded()
+        if worker is None:
+            return
+        if self.estop_latched and worker.state in (
+                'RUNNING', 'RETURNING', 'LOADING'):
+            self.run_reason = 'ESTOP_HOLD'
+            worker.kill()
+            with self.lock:
+                self.holding, self.is_stowed = True, False
+                self.detail = ('hard stop: arms hold where they stopped; '
+                               'the policy was unloaded')
+            self.get_logger().error('Hard stop: policy killed, arms hold')
+            return
+        if worker.state != 'RUNNING' or self.run_reason:
+            return
+        elapsed = worker.elapsed_s() or 0.0
+        overrun = worker.duration_s > 0 and (
+            elapsed > worker.duration_s + OVERRUN_S)
+        found = stop_reason(self._inputs(), self.config, False, overrun)
+        if found:
+            self._stop(found)
+
+    def _on_command(self, request, response):
+        command = request.command.strip().upper()
+        operation = request.operation.strip()
+        error, message = '', ''
+        if command == 'STOP':
+            message = ('stopping: the arms go back' if self._stop('STOPPED')
+                       else 'nothing was running')
+        elif self.goal_active:
+            error = 'ARM_BUSY'
+            message = "a task's arm operation is running"
+        elif command == 'LOAD':
+            if operation not in settings.OPERATIONS:
+                error = 'UNKNOWN_OPERATION'
+            else:
+                error = self._load(operation)
+                message = '' if error else f'loading {operation}'
+        elif command == 'START':
+            worker = self._loaded()
+            if operation and worker is not None and (
+                    worker.operation != operation):
+                error = 'OTHER_POLICY_LOADED'
+            else:
+                error = self._start(request.instruction.strip(),
+                                    float(request.duration_s))
+                message = '' if error else 'running'
+        elif command == 'UNLOAD':
+            if self._loaded() is None:
+                message = 'nothing was loaded'
+            else:
+                threading.Thread(target=self._unload, daemon=True).start()
+                message = 'unloading: the arms go back, then torque off'
+        else:
+            error = 'UNKNOWN_COMMAND'
+        response.success = not error
+        response.error = error
+        response.message = message or error
+        self.get_logger().info(f'Command {command} {operation}: '
+                               f'{error or message}')
+        return response
+
+    # ---- a task's operation ----------------------------------------------
 
     def _execute(self, handle):
         goal = handle.request
         operation = goal.operation
         handle.publish_feedback(ArmTask.Feedback(stage='CHECKING'))
         with self.lock:
-            problem = start_problem(self._inputs(), operation, self.config)
-            if not problem:
-                self.busy = True
-                self._set('CHECKING', 'reading the arms', operation)
-        if problem:
-            return self._finish(handle, operation, problem)
+            if self.goal_active:
+                busy = True
+            else:
+                busy, self.goal_active = False, True
+        if busy:
+            return self._finish(handle, operation, 'ARM_BUSY')
         try:
-            return self._run(handle, goal)
+            return self._run_goal(handle, goal)
         finally:
             with self.lock:
-                self.busy = False
-                if not self.holding:
-                    self._set('IDLE', '', '')
+                self.goal_active = False
 
-    def _run(self, handle, goal):
+    def _run_goal(self, handle, goal):
         operation = goal.operation
-        reading = self._check()
-        problem = check_problem(reading, self.is_stowed)
+        if operation not in settings.OPERATIONS:
+            return self._finish(handle, operation, 'UNKNOWN_OPERATION')
+        started = time.monotonic()
+        # A run needs the base still and the main Jetson talking: say so
+        # before spending the load.
+        inputs = self._inputs()
+        problem = run_problem(inputs, self.config)
+        if not problem and self._loaded() is None:
+            problem = load_problem(inputs, operation)
+        problem = problem or self._load(operation)
+        if not problem:
+            problem = self._wait_loaded(self.config.startup_s)
         if problem:
             return self._finish(handle, operation, problem)
         if handle.is_cancel_requested:
             return self._finish(handle, operation, 'CANCELED')
-        seconds = settings.duration(self.config, operation, goal.timeout_s)
+        # The policy's duration_s, shortened so that the time spent loading
+        # and the return still fit in the goal's timeout. settings.duration
+        # takes startup_s off as a load's worst case: give it back, as the
+        # load is over and what it took is in `spent`.
+        spent = time.monotonic() - started
+        seconds = settings.duration(
+            self.config, operation,
+            goal.timeout_s - spent + self.config.startup_s
+            if goal.timeout_s > 0 else 0.0)
         if seconds <= 0:
             return self._finish(handle, operation, 'TIMEOUT')
-        instruction = goal.instruction or (
-            self.config.policies[operation].instruction)
-        stamp = f'{datetime.now():%Y%m%d_%H%M%S}_{operation}'
-        self.get_logger().info(
-            f'{operation}: policy {seconds:.0f} s, instruction '
-            f'{instruction!r} (log {self.log_dir / stamp}.log)')
-        with self.serial:
-            process = PolicyProcess(
-                settings.rollout_command(
-                    self.config, operation, instruction, seconds),
-                self.cwd, self.log_dir / f'{stamp}.log',
-                env={'ACTION_TRACE_PATH': str(
-                    self.log_dir / f'{stamp}_action_trace.jsonl')})
-            with self.lock:
-                self._set('RUNNING', f'policy for {seconds:.0f} s')
-            handle.publish_feedback(ArmTask.Feedback(stage='ACTING'))
-            reason, stopped_at = self._watch(handle, goal, process)
-            code = process.wait(timeout=30.0)
-            if code is None:
-                process.kill()
-                code = process.wait()
-        if reason == 'ESTOP_HOLD':
-            with self.lock:
-                self.holding, self.is_stowed = True, False
-                self._set('HOLDING', 'hard stop: arms hold where they '
-                          'stopped until it is released')
-            return self._finish(handle, operation, reason)
-        with self.lock:
-            self._set('STOWING', 'reading the arms after the policy')
-        if not reason:      # a stop has said STOWING already
-            handle.publish_feedback(ArmTask.Feedback(stage='STOWING'))
-        self._check()
-        if reason:
-            return self._finish(handle, operation, reason)
-        if code != 0:
-            self.get_logger().error(
-                f'{operation}: LeRobot ended with {code}: '
-                + ' | '.join(process.tail()))
-            return self._finish(handle, operation, 'POLICY_FAILED')
-        return self._finish(handle, operation, '')
-
-    def _watch(self, handle, goal, process):
-        """Watch a running policy; return (reason it was stopped, when)."""
-        start = time.monotonic()
-        limit = goal.timeout_s - 3.0 if goal.timeout_s > 0 else (
-            self.config.startup_s + self.config.policies[
-                goal.operation].duration_s + self.config.return_s + 30.0)
-        reason, stopped_at = '', None
-        while process.running():
-            now = time.monotonic()
-            found = stop_reason(self._inputs(), self.config,
-                                handle.is_cancel_requested,
-                                now - start > limit)
-            if found == 'ESTOP_HOLD' and not process.killed:
-                reason = found
-                process.kill()
-                self.get_logger().error('Hard stop: policy killed, arms hold')
-            elif found and not reason:
-                reason, stopped_at = found, now
-                process.stop()
-                self.get_logger().warn(
-                    f'{goal.operation}: {found}, ending the policy')
-                with self.lock:
-                    self._set('STOWING', f'{found}: arms going back')
+        problem = self._start(goal.instruction, seconds)
+        if problem:
+            return self._finish(handle, operation, problem)
+        handle.publish_feedback(ArmTask.Feedback(stage='ACTING'))
+        worker = self.worker
+        deadline = (started + goal.timeout_s - 2.0) if goal.timeout_s > 0 \
+            else None
+        stowing = False
+        while worker.state in ('RUNNING', 'RETURNING'):
+            if handle.is_cancel_requested:
+                self._stop('CANCELED')
+            if deadline is not None and time.monotonic() > deadline:
+                self._stop('TIMEOUT')
+            if worker.state == 'RETURNING' and not stowing:
+                stowing = True
                 handle.publish_feedback(ArmTask.Feedback(stage='STOWING'))
-            elif (stopped_at is not None and not process.killed
-                  and now - stopped_at > STOP_GRACE_S):
-                self.get_logger().error(
-                    'The policy did not end after the stop: killed')
-                process.kill()
-            time.sleep(0.1)
-        return reason, stopped_at
+            worker.wait_for(
+                lambda w: w.state not in ('RUNNING', 'RETURNING'), 0.1)
+        reason = self.run_reason
+        if worker.state == 'READY':
+            with self.lock:
+                self.is_stowed = bool(worker.at_start_pose)
+            if not self.config.keep_loaded:
+                self._unload()
+            return self._finish(handle, operation, reason)
+        if reason == 'ESTOP_HOLD':
+            return self._finish(handle, operation, reason)
+        self.get_logger().error(
+            f'{operation}: the policy failed: {worker.error} | '
+            + ' | '.join(worker.tail()))
+        return self._finish(handle, operation, reason or 'POLICY_FAILED')
 
     def _finish(self, handle, operation, error):
         result = ArmTask.Result()
@@ -364,27 +545,51 @@ class ArmStation(Node):
     def _publish_status(self):
         found = settings.devices(self.config)
         ready = settings.ready_operations(self.config)
+        inputs = self._inputs()
+        worker = self.worker
+        loaded = self._loaded()
+        # One reading of the worker's state for the whole message: its
+        # reader thread changes it at any time.
+        state = worker.state if worker is not None else 'UNLOADED'
         message = ArmStationStatus()
         message.header.stamp = self.get_clock().now().to_msg()
         with self.lock:
-            message.state, message.detail = self.state, self.detail
-            message.operation = self.operation
             reading, reading_at = self.reading, self.reading_at
             stowed = self.is_stowed
             message.finished_count = self.finished
             (message.last_operation, message.last_success,
              message.last_error) = self.last
+            detail = self.detail
+        if self.holding:
+            message.state = 'HOLDING'
+        elif state in STATION_STATE:
+            message.state = STATION_STATE[state]
+        else:
+            message.state = 'IDLE'
+        if state == 'FAILED' and not detail:
+            detail = worker.error
+        elif loaded is not None and state == 'RUNNING' and self.run_reason:
+            detail = f'stopping: {self.run_reason}'
+        message.detail = detail
+        message.operation = loaded.operation if loaded else ''
         message.left_arm_connected = found['left_arm']
         message.right_arm_connected = found['right_arm']
         message.left_wrist_camera_connected = found['left_wrist']
         message.right_wrist_camera_connected = found['right_wrist']
-        if reading is not None:
+        if loaded is not None and state != 'LOADING':
+            # The worker holds both arms: they answered when it connected.
+            message.left_arm_responding = message.right_arm_responding = True
+            message.check_age_s = 0.0
+            stowed = state == 'READY' and bool(loaded.at_start_pose)
+        elif reading is not None:
             message.left_arm_responding = bool(
                 (reading.get('left') or {}).get('responding'))
             message.right_arm_responding = bool(
                 (reading.get('right') or {}).get('responding'))
-        message.check_age_s = (-1.0 if reading_at is None or reading is None
-                               else time.monotonic() - reading_at)
+            message.check_age_s = (-1.0 if reading_at is None
+                                   else time.monotonic() - reading_at)
+        else:
+            message.check_age_s = -1.0
         age = self.relay.received.age()
         message.head_image_hz = self.relay.received.hz()
         message.head_image_age_s = -1.0 if age is None else age
@@ -397,21 +602,53 @@ class ArmStation(Node):
         main_age = self.main.age()
         message.main_link_ok = (main_age is not None
                                 and main_age <= self.config.main_timeout_s)
+
+        message.model_state = state
+        message.load_s = -1.0
+        message.run_elapsed_s = -1.0
+        if worker is not None:
+            stats = worker.stats if loaded else {}
+            message.loaded_operation = worker.operation if loaded else ''
+            message.loaded_policy_type = worker.policy_type if loaded else ''
+            if worker.load_s is not None:
+                message.load_s = float(worker.load_s)
+            message.gpu_mem_mb = float(stats.get('gpu_mb') or 0.0)
+            message.worker_rss_mb = float(stats.get('rss_mb') or 0.0)
+            message.worker_cpu_percent = float(stats.get('cpu_percent') or 0)
+            message.inference_ms = float(stats.get('inference_ms') or 0.0)
+            message.inference_hz = float(stats.get('inference_hz') or 0.0)
+            message.control_hz = float(stats.get('control_hz') or 0.0)
+            elapsed = worker.elapsed_s()
+            message.run_elapsed_s = -1.0 if elapsed is None else elapsed
+            message.run_duration_s = float(worker.duration_s)
+            message.instruction = worker.instruction
+        message.load_blocker = load_problem(inputs)
+        if loaded is None or state != 'READY':
+            message.start_blocker = ('NOT_LOADED' if loaded is None
+                                     else 'ARM_BUSY')
+        else:
+            message.start_blocker = run_problem(inputs, self.config)
         self.status_pub.publish(message)
+
+    def shutdown(self):
+        """Unload the policy (arms back, torque off) before exiting."""
+        if self._loaded() is not None:
+            self._unload()
+        self.relay.close()
 
 
 def main(args=None):
     """Run the arm station."""
     rclpy.init(args=args)
     node = ArmStation()
-    executor = MultiThreadedExecutor(num_threads=6)
+    executor = MultiThreadedExecutor(num_threads=8)
     executor.add_node(node)
     try:
         executor.spin()
     except (KeyboardInterrupt, ExternalShutdownException):
         pass
     finally:
-        node.relay.close()
+        node.shutdown()
         node.destroy_node()
         if rclpy.ok():
             rclpy.shutdown()

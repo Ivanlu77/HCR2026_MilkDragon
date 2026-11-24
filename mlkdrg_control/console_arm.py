@@ -76,6 +76,43 @@ def station_summary(status, age_s, skew_s=None):
             'success': bool(status.last_success),
             'error': status.last_error,
         } if status.last_operation else None,
+        'model': model_summary(status),
+    }
+
+
+def model_summary(status):
+    """
+    Return the loaded policy's part of a status (load / run / unload).
+
+    Fields missing (an older ArmStationStatus) read as no policy worker:
+    ``state`` is then ''.
+    """
+    def get(name, default=0.0):
+        return getattr(status, name, default)
+
+    def number(name, digits=1):
+        return round(float(get(name)), digits)
+
+    elapsed = float(get('run_elapsed_s', -1.0))
+    load_s = float(get('load_s', -1.0))
+    return {
+        # UNLOADED / LOADING / READY / RUNNING / RETURNING / UNLOADING /
+        # FAILED ('' from an arm station without the policy worker).
+        'state': get('model_state', ''),
+        'operation': get('loaded_operation', ''),
+        'policy_type': get('loaded_policy_type', ''),
+        'load_s': None if load_s < 0 else round(load_s, 1),
+        'gpu_mb': number('gpu_mem_mb', 0),
+        'rss_mb': number('worker_rss_mb', 0),
+        'cpu_percent': number('worker_cpu_percent', 0),
+        'inference_ms': number('inference_ms'),
+        'inference_hz': number('inference_hz', 2),
+        'control_hz': number('control_hz'),
+        'elapsed_s': None if elapsed < 0 else round(elapsed, 1),
+        'duration_s': number('run_duration_s'),
+        'instruction': get('instruction', ''),
+        'load_blocker': get('load_blocker', ''),
+        'start_blocker': get('start_blocker', ''),
     }
 
 

@@ -265,3 +265,23 @@ def test_a_camera_at_the_limit_is_not_thinned_by_its_jitter():
     assert 299 <= sent([1 + i / 45.0 for i in range(450)]) <= 301
     # After a gap it does not catch up with a burst.
     assert sent([1.0, 5.0, 5.001, 5.002]) == 2
+
+
+def test_console_reads_the_loaded_policy_from_the_status():
+    # An older station: no policy worker.
+    assert console_arm.station_summary(station(), 0.2)['model']['state'] == ''
+    summary = console_arm.station_summary(station(
+        model_state='RUNNING', loaded_operation='PICK_TO_TRAY',
+        loaded_policy_type='act', load_s=1.62, gpu_mem_mb=217.4,
+        worker_rss_mb=1928.0, worker_cpu_percent=72.0, inference_ms=135.6,
+        inference_hz=0.5, control_hz=28.0, run_elapsed_s=3.04,
+        run_duration_s=60.0, instruction='Pick it.', load_blocker='',
+        start_blocker='ARM_BUSY'), 0.2)
+    model = summary['model']
+    assert model['state'] == 'RUNNING' and model['operation'] == 'PICK_TO_TRAY'
+    assert model['gpu_mb'] == 217 and model['elapsed_s'] == 3.0
+    assert model['load_s'] == 1.6 and model['start_blocker'] == 'ARM_BUSY'
+    idle = console_arm.station_summary(station(
+        model_state='UNLOADED', load_s=-1.0, run_elapsed_s=-1.0), 0.2)
+    assert idle['model']['load_s'] is None
+    assert idle['model']['elapsed_s'] is None

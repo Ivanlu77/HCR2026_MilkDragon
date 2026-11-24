@@ -10,9 +10,10 @@ import time
 from arm_station import config as settings
 from arm_station import head_relay
 from arm_station.supervisor import (
-    check_problem, Inputs, PolicyProcess, run_json, start_problem,
-    stop_reason,
+    check_problem, Inputs, load_problem, PolicyProcess, run_json,
+    run_problem, start_problem, stop_reason,
 )
+from arm_station.worker import PolicyWorker
 import pytest
 
 PACKAGED = Path(__file__).resolve().parents[1] / 'config' / (
@@ -256,3 +257,89 @@ def test_rate_and_age():
         now[0] += 0.1
     assert rate.age() == pytest.approx(0.1)
     assert rate.hz() == pytest.approx(5.0)
+
+
+# ---- the policy kept loaded ---------------------------------------------
+
+def test_loading_needs_the_arms_and_running_needs_the_robot(tmp_path):
+    config = make_config(tmp_path)
+    inputs = good_inputs(config)
+    assert load_problem(inputs, 'PICK_TO_TRAY') == ''
+    assert load_problem(inputs, 'DROP_TRASH') == 'NO_POLICY'
+    assert load_problem(inputs) == ''           # any operation
+    # Loading does not care about the base or the heartbeat...
+    inputs.base_stopped, inputs.main_age_s = False, None
+    assert load_problem(inputs, 'PICK_TO_TRAY') == ''
+    # ...a run does.
+    assert run_problem(inputs, config) == 'MAIN_JETSON_SILENT'
+    inputs.main_age_s = 0.1
+    assert run_problem(inputs, config) == 'BASE_NOT_STOPPED'
+    inputs.stow_set = False
+    assert load_problem(inputs, 'PICK_TO_TRAY') == 'NO_STOW_POSE'
+
+
+def test_the_worker_command_is_the_rollout_one_without_a_duration(tmp_path):
+    config = make_config(tmp_path)
+    command = settings.worker_command(config, 'PICK_TO_TRAY', 'Pick it.')
+    rollout = settings.rollout_command(config, 'PICK_TO_TRAY', 'Pick it.', 0)
+    assert command[:3] == ['/venv/bin/python', '-m', 'commands.policy_worker']
+    assert command[3:] == rollout[3:]
+
+
+# A stand-in for commands/policy_worker.py: the same lines in and out.
+WORKER = textwrap.dedent("""
+    import json, sys, time
+    def emit(event, **f):
+        print('@@ ' + json.dumps({'event': event, **f}), flush=True)
+    emit('loading'); print('some LeRobot log line', flush=True)
+    emit('loaded', load_s=0.5, policy_type='act', gpu_mb=200.0)
+    emit('ready', at_start_pose=True)
+    for line in sys.stdin:
+        cmd = json.loads(line)['cmd']
+        if cmd == 'start':
+            emit('running', task=json.loads(line)['task'], duration_s=5.0)
+            emit('stats', gpu_mb=210.0, rss_mb=1900.0, cpu_percent=70.0,
+                 inference_ms=64.0, inference_hz=0.6, control_hz=30.0)
+        elif cmd == 'stop':
+            emit('returning'); time.sleep(0.1); emit('ready', at_start_pose=True)
+        elif cmd == 'unload':
+            emit('unloading'); emit('unloaded', failed=False); break
+""")
+
+
+def test_the_worker_handle_follows_load_run_stop_unload(tmp_path):
+    worker = PolicyWorker([sys.executable, '-c', WORKER], str(tmp_path),
+                          tmp_path / 'w.log', 'PICK_TO_TRAY')
+    assert worker.wait_for(lambda w: w.state == 'READY', 5)
+    assert worker.loaded() and worker.load_s == 0.5
+    assert worker.policy_type == 'act' and worker.at_start_pose
+    worker.start('Pick it.', 5)
+    assert worker.wait_for(lambda w: w.state == 'RUNNING', 5)
+    assert worker.instruction == 'Pick it.' and worker.duration_s == 5.0
+    assert worker.elapsed_s() is not None and not worker.at_start_pose
+    assert worker.wait_for(lambda w: w.stats.get('control_hz') == 30.0, 5)
+    worker.stop()
+    assert worker.wait_for(lambda w: w.state == 'READY', 5)
+    assert worker.at_start_pose and worker.elapsed_s() is None
+    worker.unload()
+    assert worker.wait_for(lambda w: not w.alive(), 5)
+    assert worker.wait_for(lambda w: w.exit_code is not None, 5)
+    assert worker.state == 'UNLOADED' and not worker.loaded()
+    assert 'some LeRobot log line' in (tmp_path / 'w.log').read_text()
+    assert worker.tail() == ['some LeRobot log line']
+
+
+def test_a_killed_worker_is_unloaded_and_a_dead_one_failed(tmp_path):
+    worker = PolicyWorker([sys.executable, '-c', WORKER], str(tmp_path),
+                          tmp_path / 'k.log', 'PICK_TO_TRAY')
+    assert worker.wait_for(lambda w: w.state == 'READY', 5)
+    worker.kill()
+    assert worker.wait_for(lambda w: w.exit_code is not None, 5)
+    assert worker.state == 'UNLOADED' and worker.killed
+
+    crash = 'import sys; print("@@ {\\"event\\": \\"loading\\"}"); sys.exit(3)'
+    worker = PolicyWorker([sys.executable, '-c', crash], str(tmp_path),
+                          tmp_path / 'c.log', 'PICK_TO_TRAY')
+    assert worker.wait_for(lambda w: w.exit_code is not None, 5)
+    assert worker.state == 'FAILED' and '3' in worker.error
+

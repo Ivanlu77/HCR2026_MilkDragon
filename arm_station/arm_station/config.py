@@ -54,6 +54,10 @@ class Config:
     main_timeout_s: float = 1.0     # /robot/state silent this long: stop
     head_timeout_s: float = 1.0     # head pictures silent this long: stop
     idle_check_s: float = 30.0      # read the joints this often when idle
+    # A task's goal loads the policy when needed; afterwards keep it loaded
+    # (the next one starts at once, the arms hold with torque on) or not.
+    keep_loaded: bool = True
+    unload_s: float = 20.0          # going back + letting go, at most
     log_dir: str = '~/.ros/arm_station_logs'
     policies: dict = field(default_factory=dict)    # operation -> Policy
 
@@ -149,7 +153,8 @@ def _camera_source(path):
     return str(path) if str(path).isdigit() else f"'{path}'"
 
 
-def rollout_command(config, operation, instruction, seconds):
+def rollout_command(config, operation, instruction, seconds,
+                    module='commands.mixed_rollout'):
     """
     Return the command that runs one operation's policy with LeRobot.
 
@@ -167,7 +172,7 @@ def rollout_command(config, operation, instruction, seconds):
                 f'{_camera_source(path)}, {camera}, fourcc: MJPG}}}}')
 
     return [
-        config.lerobot_python, '-m', 'commands.mixed_rollout',
+        config.lerobot_python, '-m', module,
         '--strategy.type=base',
         '--robot.type=mixed_so_follower',
         f'--robot.left_arm_config.port={config.left_port}',
@@ -187,6 +192,18 @@ def rollout_command(config, operation, instruction, seconds):
         '--play_sounds=false',
         *policy.extra_args,
     ]
+
+
+def worker_command(config, operation, instruction=''):
+    """
+    Return the command of the policy worker for one operation.
+
+    The same robot, cameras and policy as :func:`rollout_command`; the
+    worker keeps the policy loaded and runs it on request
+    (commands/policy_worker.py), so no duration is given here.
+    """
+    return rollout_command(config, operation, instruction, 0.0,
+                           module='commands.policy_worker')
 
 
 def tool_command(config, action):

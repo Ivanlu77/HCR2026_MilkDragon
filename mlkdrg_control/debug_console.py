@@ -126,7 +126,7 @@ from std_srvs.srv import Trigger
 from tf2_ros import Buffer, TransformException, TransformListener
 from xlerobot_interfaces.action import ApproachObject, ArmTask, MoveTo
 from xlerobot_interfaces.msg import ArmStationStatus, RobotState, TaskStatus
-from xlerobot_interfaces.srv import SubmitTask, TaskControl
+from xlerobot_interfaces.srv import ArmCommand, SubmitTask, TaskControl
 
 try:    # the identification packages are built separately
     from object_locator_interfaces.msg import DetectedObjectArray
@@ -615,6 +615,9 @@ class DebugConsole(Node):
         # The Debug workspace: the one module the page has open.
         self.probe = console_probe.Probe(self)
         self.trigger_clients = {}
+        # The arm's policy by hand: load / start / stop / unload.
+        self.arm_command = self.create_client(
+            ArmCommand, '/arm_station/command')
         self.create_timer(0.5, lambda: self.probe.tick(self.running))
         self.create_timer(1.0, self._refresh)
         self._refresh()
@@ -1721,6 +1724,38 @@ class DebugConsole(Node):
                 self.instructions = {}
         return arm_instructions.instruction(self.instructions, operation)
 
+    def arm_model(self, body):
+        """Load, start, stop or unload the arm's policy (ArmCommand)."""
+        command = str(body.get('command', '')).upper()
+        if command not in ('LOAD', 'START', 'STOP', 'UNLOAD'):
+            return {'ok': False, 'error': 'UNKNOWN_COMMAND'}
+        operation = str(body.get('operation', ''))
+        if command == 'LOAD' and operation not in arm_instructions.OPERATIONS:
+            return {'ok': False, 'error': 'UNKNOWN_OPERATION'}
+        if command in ('LOAD', 'START') and self._task_running():
+            return {'ok': False, 'error': 'BUSY'}
+        if not self.arm_command.service_is_ready():
+            return {'ok': False, 'error': 'ARM_STATION_UNAVAILABLE'}
+        request = ArmCommand.Request()
+        request.command, request.operation = command, operation
+        instruction = str(body.get('instruction', '')).strip()
+        if command == 'START' and not instruction and operation:
+            instruction = self._instruction(operation)
+        request.instruction = instruction
+        try:
+            request.duration_s = max(float(body.get('duration_s') or 0), 0.0)
+        except (TypeError, ValueError):
+            return {'ok': False, 'error': 'BAD_DURATION'}
+        self._note('INFO', f'Arm policy: {command} {operation}'.strip())
+        # LOAD reads both arms first (a few seconds); the rest answer at once.
+        reply = self._call(self.arm_command, request, 60.0)
+        if reply is None:
+            return {'ok': False, 'error': 'ARM_STATION_TIMEOUT'}
+        if not reply.success:
+            self._note('WARN', f'Arm policy {command}: {reply.error}')
+        return {'ok': bool(reply.success), 'error': reply.error,
+                'message': reply.message}
+
     def arm_run(self, body):
         """Run one arm operation, or stop it. Returns a reply."""
         if body.get('stop'):
@@ -1937,6 +1972,10 @@ class DebugConsole(Node):
             'head_sent_hz': round(
                 self.arrivals['/arm/head/image/compressed'].rate(now), 1),
             'station': self.station_summary(now),
+            # The sentence each operation's policy is given by default.
+            'instructions': {op: self._instruction(op)
+                             for op in arm_instructions.OPERATIONS},
+            'command_ready': self.arm_command.service_is_ready(),
         }
 
     def modules_state(self, checks):
@@ -2387,6 +2426,7 @@ def make_handler(console):
         '/api/stop': console.stop,
         '/api/estop': console.emergency_stop,
         '/api/arm/run': console.arm_run,
+        '/api/arm/model': console.arm_model,
         '/api/align': console.align,
         '/api/tool': console.tool,
         '/api/config': console.config,

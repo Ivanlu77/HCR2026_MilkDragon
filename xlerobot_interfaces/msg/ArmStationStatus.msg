@@ -4,7 +4,8 @@
 # the receiver can see how far apart the two clocks are.
 std_msgs/Header header
 
-string state                    # IDLE / CHECKING / RUNNING / STOWING / HOLDING / FAULT
+string state                    # IDLE / LOADING / READY / CHECKING / RUNNING / STOWING /
+                                # UNLOADING / HOLDING / FAULT
 string detail                   # what it is doing, or what is wrong
 string operation                # the operation running now ('' when idle)
 
@@ -43,3 +44,25 @@ uint32 finished_count
 string last_operation
 bool last_success
 string last_error
+
+# The policy kept in memory between runs (commands/policy_worker.py).
+# model_state: UNLOADED / LOADING / READY / RUNNING / RETURNING /
+# UNLOADING / FAILED. While a model is loaded its process owns both arms
+# (torque on, holding) and the servo boards cannot be read otherwise.
+string model_state
+string loaded_operation
+string loaded_policy_type
+float32 load_s                  # how long the last load took, -1: none
+float32 gpu_mem_mb              # PyTorch memory allocated by the policy
+float32 worker_rss_mb           # the policy process's memory
+float32 worker_cpu_percent      # of one core
+float32 inference_ms            # the last policy call (one action chunk)
+float32 inference_hz            # policy calls per second while running
+float32 control_hz              # actions sent to the arms per second
+float32 run_elapsed_s           # this run, -1: not running
+float32 run_duration_s
+string instruction              # the sentence of this (or the last) run
+# Why LOAD / START would be refused now ('' : they would not be). The
+# load one leaves out what depends on the operation (its checkpoint).
+string load_blocker
+string start_blocker

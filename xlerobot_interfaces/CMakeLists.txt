@@ -13,6 +13,7 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "srv/SubmitTask.srv"
   "srv/TaskControl.srv"
   "srv/Wake.srv"
+  "srv/ArmCommand.srv"
   "action/MoveTo.action"
   "action/ArmTask.action"
   "action/ApproachObject.action"

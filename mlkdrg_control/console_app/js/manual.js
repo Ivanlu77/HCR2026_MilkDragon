@@ -37,7 +37,7 @@ export function build() {
       </div>
       <div class="card">
         <h2>${T('Try an arm operation', '试跑机械臂动作')}</h2>
-        <p class="fine first">${T('The arms are on the arm Jetson: it runs the operation\'s policy, then stows the arms. Models and the stow pose are set there (docs/ARM_JETSON.md).', '机械臂接在机械臂 Jetson 上：它运行该动作的策略，然后收臂。模型和收起姿态在那台上设置（docs/ARM_JETSON.md）。')}</p>
+        <p class="fine first">${T('Runs one operation the way a task does: loads its model if needed, runs it, brings the arms back. To load once and try several times, or to watch the GPU and timing, use the Arm page.', '像任务里那样跑一次动作：需要时自动加载模型、运行、收臂。想加载一次反复试、或看显存和耗时，到“机械臂”页。')} <a href="#policy">${T('Arm page', '机械臂页')}</a></p>
         <div id="t-arm"></div>
       </div>
     </div>
@@ -157,8 +157,8 @@ export function update() {
   const station = (snap.arm_station && snap.arm_station.station) || null;
   const job = arm.job, working = job && !job.done;
   const kinds = station ? station.operations : {};
-  draw('t-arm', (ready.error ? `<div class="callout error"><b>${T('The arm Jetson is not reporting', '机械臂 Jetson 没有上报')}</b><span>${T('See the System workspace for where the link breaks.', '在“系统”页看链路断在哪里。')}</span></div>` : '')
-    + `<div class="teach ${ready.stow ? 'ok' : 'unset'}"><div class="top"><div><b>${T('Stow pose', '收起姿态')}</b><span>${ready.stow ? T('set on the arm Jetson', '机械臂 Jetson 上已设置') : T('not set: on the arm Jetson run ros2 run arm_station teach_stow', '没设置：在机械臂 Jetson 上运行 ros2 run arm_station teach_stow')}</span></div></div></div>`
+  draw('t-arm', (ready.error ? `<div class="callout error"><b>${T('The arm station is not reporting', '机械臂服务没有上报')}</b><span>${T('See the Arm workspace for where it breaks.', '在“机械臂”页看断在哪里。')}</span></div>` : '')
+    + `<div class="teach ${ready.stow ? 'ok' : 'unset'}"><div class="top"><div><b>${T('Stow pose', '收起姿态')}</b><span>${ready.stow ? T('set', '已设置') : T('not set: run ros2 run arm_station teach_stow (with no model loaded)', '没设置：运行 ros2 run arm_station teach_stow（不能有模型加载着）')}</span></div></div></div>`
     + Object.keys(ready.operations).map(op => {
       const n = ready.operations[op], mine = job && job.operation === op;
       return `<div class="teach ${n ? '' : 'unset'} ${mine && working ? 'going' : ''}"><div class="top"><div><b>${esc(operationName(op))}</b><span><code>${op}</code> · ${n ? T(`policy: ${esc(kinds[op])}`, `策略：${esc(kinds[op])}`) : T('no policy: a task is refused at this step', '没有策略：任务到这步会被拒绝')}</span></div></div>

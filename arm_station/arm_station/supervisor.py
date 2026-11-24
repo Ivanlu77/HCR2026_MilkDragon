@@ -37,8 +37,33 @@ class Inputs:
     stow_set: bool = False
 
 
-def start_problem(inputs, operation, config):
-    """Return why ``operation`` cannot start now, or '' if it can."""
+def load_problem(inputs, operation=None):
+    """
+    Return why a policy cannot be loaded now, or '' if it can.
+
+    Loading connects both arms and takes where they are as the pose every
+    run comes back to, so it needs the arms, their cameras and the stow
+    pose (the arms are read before, and must be in it). ``operation``
+    None leaves out its own checkpoint, for the status.
+    """
+    if inputs.estop_latched:
+        return 'ESTOP_LATCHED'
+    if inputs.busy:
+        return 'ARM_BUSY'
+    if operation is not None and operation not in (inputs.ready or {}):
+        return 'NO_POLICY'
+    devices = inputs.devices or {}
+    if not (devices.get('left_arm') and devices.get('right_arm')):
+        return 'ARM_NOT_CONNECTED'
+    if not (devices.get('left_wrist') and devices.get('right_wrist')):
+        return 'WRIST_CAMERA_MISSING'
+    if not inputs.stow_set:
+        return 'NO_STOW_POSE'
+    return ''
+
+
+def run_problem(inputs, config):
+    """Return why a loaded policy cannot start a run now, or ''."""
     if inputs.estop_latched:
         return 'ESTOP_LATCHED'
     if inputs.busy:
@@ -49,18 +74,14 @@ def start_problem(inputs, operation, config):
         return 'MAIN_JETSON_SILENT'
     if not inputs.base_stopped:
         return 'BASE_NOT_STOPPED'
-    if operation not in (inputs.ready or {}):
-        return 'NO_POLICY'
-    devices = inputs.devices or {}
-    if not (devices.get('left_arm') and devices.get('right_arm')):
-        return 'ARM_NOT_CONNECTED'
-    if not (devices.get('left_wrist') and devices.get('right_wrist')):
-        return 'WRIST_CAMERA_MISSING'
     if inputs.head_age_s is None or inputs.head_age_s > config.head_timeout_s:
         return 'NO_HEAD_IMAGES'
-    if not inputs.stow_set:
-        return 'NO_STOW_POSE'
     return ''
+
+
+def start_problem(inputs, operation, config):
+    """Return why ``operation`` cannot start now (load and run), or ''."""
+    return load_problem(inputs, operation) or run_problem(inputs, config)
 
 
 def check_problem(reading, is_stowed):

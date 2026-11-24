@@ -404,3 +404,13 @@ pre.msg { margin: 0 0 8px 20px; max-height: 320px; overflow: auto; padding: 10px
 .line.vt-flash { font-weight: 600; animation: vt-flash 1.5s ease-out; }
 @keyframes vt-flash { from { background: var(--ok-tint); } to { background: transparent; } }
 @media (prefers-reduced-motion: reduce) { .line.vt-flash { animation: none; } .vt-bar i { transition: none; } }
+
+/* ---- Arm: the policy's inference by hand ---- */
+.arm-form { display: grid; grid-template-columns: minmax(200px, 1.1fr) minmax(240px, 2fr) minmax(130px, .7fr); gap: 0 12px; margin-top: 4px; }
+@media (max-width: 900px) { .arm-form { grid-template-columns: 1fr; } }
+.arm-form input[type=text], .arm-form input[type=number], .arm-form select { width: 100%; color: var(--ink); }
+#p-flow { margin-top: 6px; }
+.state-tag.ok { background: var(--ok-tint); color: var(--ok); } .state-tag.busy { background: var(--tint); color: var(--accent-text); }
+.state-tag.warn { background: var(--warn-tint); color: var(--warn); } .state-tag.error { background: var(--error-tint); color: var(--error-text); }
+.meter { height: 8px; margin-top: 14px; border-radius: 999px; background: var(--chip); overflow: hidden; }
+.meter i { display: block; height: 100%; border-radius: inherit; background: var(--accent); transition: width .4s linear; }

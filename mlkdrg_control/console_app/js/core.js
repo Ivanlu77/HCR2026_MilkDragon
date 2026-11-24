@@ -47,6 +47,26 @@ export const ERROR_TEXT = {
   ARM_BUSY: ['The arm is already doing an operation', '机械臂正在执行别的动作'], ALIGN_SERVER_UNAVAILABLE: ['Object alignment is not running (object_depth.launch.py)', '物体对准没有运行（object_depth.launch.py）'],
   TOOL_RUNNING: ['Another tool is running: stop it first', '有别的工具在运行，请先停掉'], UNKNOWN_TOOL: ['No such tool', '没有这个工具'], NO_RECORD_SCRIPT: ['No recording script is configured', '没有配置录制脚本'],
   NOT_LOCALIZED_YET: ['Localize first, then call the robot: it has not matched the map yet. Turn the camera towards a mapped part of the room (Manual), wait for "Localized" at the top, then press Start.', '先定位再叫：机器人还没和地图匹配上。到“手动”页让相机对着建图时看过的地方慢慢转，等顶部显示“已定位”后再点开始。'],
+  // The arm's policy (Arm workspace: load / start / stop / unload).
+  NOT_LOADED: ['No policy is loaded: load one first', '还没有加载模型：先点“加载模型”'],
+  OTHER_POLICY_LOADED: ['Another operation\'s policy is loaded: load this one first', '加载的是另一个动作的模型：先加载这个'],
+  ESTOP_LATCHED: ['The emergency stop is latched: release it first', '急停已锁定：先解除'],
+  SAFETY_STOP: ['A stop is in force (Stop button or "stop")', '停止指令生效中（停止按钮或说了 stop）'],
+  MAIN_JETSON_SILENT: ['No heartbeat (/robot/state): robot_state is not running', '没有心跳（/robot/state）：robot_state 没在运行'],
+  BASE_NOT_STOPPED: ['The base is moving: the arms only work with it still', '底盘在动：底盘停稳后机械臂才会动'],
+  NO_HEAD_IMAGES: ['No head camera pictures: is navigation (the OAK-D) running?', '没有头部相机画面：导航（OAK-D）在运行吗？'],
+  ARM_NOT_CONNECTED: ['An arm\'s servo board is not connected', '有一条机械臂的舵机板没接上'],
+  WRIST_CAMERA_MISSING: ['A wrist camera is not connected', '有一个腕部相机没接上'],
+  NO_STOW_POSE: ['No stow pose: teach it first (ros2 run arm_station teach_stow)', '还没有收起姿态：先示教（ros2 run arm_station teach_stow）'],
+  NO_POLICY: ['This operation has no checkpoint (config/arm_local.yaml)', '这个动作没有配置模型（config/arm_local.yaml）'],
+  ARM_NOT_RESPONDING: ['An arm does not answer: check its power', '有一条机械臂没有应答：检查电源'],
+  NOT_STOWED_AT_START: ['The arms are not in the stow pose: every run comes back to where they are at loading', '机械臂不在收起姿态：每次推理结束都会回到加载时的位置'],
+  LOAD_FAILED: ['Loading failed: see the arm station log', '模型加载失败：看 arm_station 的日志'],
+  LOAD_TIMEOUT: ['Loading took too long and was stopped', '加载太久，已停止'],
+  START_FAILED: ['The policy did not start', '策略没有启动'],
+  ARM_STATION_UNAVAILABLE: ['The arm station is not running (start with arm:=local)', 'arm_station 没有运行（用 arm:=local 启动）'],
+  ARM_STATION_TIMEOUT: ['The arm station did not answer in time', 'arm_station 没有及时应答'],
+  UNKNOWN_COMMAND: ['Unknown command', '未知指令'], BAD_DURATION: ['The duration is not a number', '时长不是数字'],
   NOT_WAITING: 'Not waiting for a user confirmation', NOT_FAILED: 'Not in the failed state', NO_ACTIVE_TASK: 'No task is running',
 };
 // Why a task stopped, for the errors of docs/INTERFACE_SPEC.md and
@@ -216,6 +236,13 @@ export function taskReadiness(task) {
   return {modules: [...modules], places: [...places], gaps, ready: !modules.size && !places.size && !gaps.length};
 }
 export const OPERATION_NAMES = {PICK_TO_TRAY: ['Pick onto the tray', '抓到托盘'], TURN_OFF_LIGHT: ['Press the light switch', '按灯开关'], DROP_TRASH: ['Drop the trash', '倒垃圾']};
+// The arm's policy, as the worker reports it.
+export const MODEL_STATES = {
+  UNLOADED: ['Not loaded', '未加载'], LOADING: ['Loading', '加载中'], READY: ['Ready', '已就绪'],
+  RUNNING: ['Running', '推理中'], RETURNING: ['Going back', '收臂中'], UNLOADING: ['Unloading', '卸载中'], FAILED: ['Failed', '出错'],
+};
+export const modelStateName = state => MODEL_STATES[state] ? T(...MODEL_STATES[state]) : (state || T('unknown', '未知'));
+export const errorText = code => { const known = ERROR_TEXT[code]; return Array.isArray(known) ? T(...known) : S(known || code); };
 export const operationName = op => OPERATION_NAMES[op] ? T(...OPERATION_NAMES[op]) : op;
 // Every reason a task cannot run through yet, as short phrases.
 export function lacks(r) {
