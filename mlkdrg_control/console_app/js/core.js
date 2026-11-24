@@ -54,7 +54,7 @@ export const ERROR_TEXT = {
   SAFETY_STOP: ['A stop is in force (Stop button or "stop")', '停止指令生效中（停止按钮或说了 stop）'],
   MAIN_JETSON_SILENT: ['No heartbeat (/robot/state): robot_state is not running', '没有心跳（/robot/state）：robot_state 没在运行'],
   BASE_NOT_STOPPED: ['The base is moving: the arms only work with it still', '底盘在动：底盘停稳后机械臂才会动'],
-  NO_HEAD_IMAGES: ['No head camera pictures: is navigation (the OAK-D) running?', '没有头部相机画面：导航（OAK-D）在运行吗？'],
+  NO_HEAD_IMAGES: ['No head camera pictures (the OAK-D): loading and running both need them', '没有头部相机画面（OAK-D）：加载和推理都需要'],
   ARM_NOT_CONNECTED: ['An arm\'s servo board is not connected', '有一条机械臂的舵机板没接上'],
   WRIST_CAMERA_MISSING: ['A wrist camera is not connected', '有一个腕部相机没接上'],
   NO_STOW_POSE: ['No stow pose: teach it first (Stow pose, right column)', '还没有收起姿态：先在右侧“收起姿态”卡片里示教'],

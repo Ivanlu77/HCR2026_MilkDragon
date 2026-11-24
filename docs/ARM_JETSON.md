@@ -200,7 +200,8 @@ between runs, so a run starts at once instead of after LeRobot's start-up.
 ```
 
 * **Load** (`LOAD`): refused unless the arms and wrist cameras are
-  connected, the stow pose is set and the arms are in it
+  connected, head pictures arrive (LeRobot reads one as it connects:
+  `NO_HEAD_IMAGES`), the stow pose is set and the arms are in it
   (`NOT_STOWED_AT_START`): where they are at loading is where every run
   ends. Loading another operation's model unloads the first. The base may
   move while a model is only loaded, not while it runs.

@@ -270,6 +270,10 @@ def test_loading_needs_the_arms_and_running_needs_the_robot(tmp_path):
     # Loading does not care about the base or the heartbeat...
     inputs.base_stopped, inputs.main_age_s = False, None
     assert load_problem(inputs, 'PICK_TO_TRAY') == ''
+    # ...but LeRobot reads a head picture as it connects.
+    head, inputs.head_age_s = inputs.head_age_s, None
+    assert load_problem(inputs, 'PICK_TO_TRAY') == 'NO_HEAD_IMAGES'
+    inputs.head_age_s = head
     # ...a run does.
     assert run_problem(inputs, config) == 'MAIN_JETSON_SILENT'
     inputs.main_age_s = 0.1

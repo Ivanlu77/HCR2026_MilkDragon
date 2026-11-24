@@ -279,7 +279,8 @@ class ArmStation(Node):
                     'ARM_BUSY')
             if worker is not None and worker.state != 'READY':
                 return 'ARM_BUSY'
-            problem = load_problem(self._inputs(), operation)
+            problem = load_problem(self._inputs(), operation,
+                                   self.config.head_timeout_s)
             if problem:
                 return problem
             if worker is not None:
@@ -471,7 +472,8 @@ class ArmStation(Node):
         inputs = self._inputs()
         problem = run_problem(inputs, self.config)
         if not problem and self._loaded() is None:
-            problem = load_problem(inputs, operation)
+            problem = load_problem(inputs, operation,
+                                   self.config.head_timeout_s)
         problem = problem or self._load(operation)
         if not problem:
             problem = self._wait_loaded(self.config.startup_s)
@@ -622,7 +624,8 @@ class ArmStation(Node):
             message.run_elapsed_s = -1.0 if elapsed is None else elapsed
             message.run_duration_s = float(worker.duration_s)
             message.instruction = worker.instruction
-        message.load_blocker = load_problem(inputs)
+        message.load_blocker = load_problem(
+            inputs, head_timeout_s=self.config.head_timeout_s)
         if loaded is None or state != 'READY':
             message.start_blocker = ('NOT_LOADED' if loaded is None
                                      else 'ARM_BUSY')

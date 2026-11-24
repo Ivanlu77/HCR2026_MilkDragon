@@ -37,14 +37,15 @@ class Inputs:
     stow_set: bool = False
 
 
-def load_problem(inputs, operation=None):
+def load_problem(inputs, operation=None, head_timeout_s=1.0):
     """
     Return why a policy cannot be loaded now, or '' if it can.
 
     Loading connects both arms and takes where they are as the pose every
     run comes back to, so it needs the arms, their cameras and the stow
-    pose (the arms are read before, and must be in it). ``operation``
-    None leaves out its own checkpoint, for the status.
+    pose (the arms are read before, and must be in it). LeRobot also
+    reads a head picture as it connects: no head pictures, no load.
+    ``operation`` None leaves out its own checkpoint, for the status.
     """
     if inputs.estop_latched:
         return 'ESTOP_LATCHED'
@@ -59,6 +60,8 @@ def load_problem(inputs, operation=None):
         return 'WRIST_CAMERA_MISSING'
     if not inputs.stow_set:
         return 'NO_STOW_POSE'
+    if inputs.head_age_s is None or inputs.head_age_s > head_timeout_s:
+        return 'NO_HEAD_IMAGES'
     return ''
 
 
@@ -81,7 +84,8 @@ def run_problem(inputs, config):
 
 def start_problem(inputs, operation, config):
     """Return why ``operation`` cannot start now (load and run), or ''."""
-    return load_problem(inputs, operation) or run_problem(inputs, config)
+    return (load_problem(inputs, operation, config.head_timeout_s)
+            or run_problem(inputs, config))
 
 
 def check_problem(reading, is_stowed):
