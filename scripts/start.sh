@@ -248,7 +248,12 @@ if [[ "$mode" == full ]]; then
         gnome-terminal --title="navigation" -- bash -c "$nav_line"
     else
         nav_log="$WS/log/navigation_$(date +%F_%H-%M-%S).log"
+        # Job control on for this one job: without it bash starts background
+        # jobs with SIGINT ignored, every node inherits that, and neither
+        # Ctrl+C nor cleanup's kill -INT could stop navigation.
+        set -m
         bash -c "$nav_line" >"$nav_log" 2>&1 &
+        set +m
         say "no graphical terminal; navigation runs in the background, log: $nav_log"
     fi
 fi
