@@ -130,7 +130,7 @@ def generate_launch_description():
             str(share / 'launch' / 'base.launch.py')
         ),
         condition=IfCondition(LaunchConfiguration('base')),
-        launch_arguments={
+        launch_arguments=({
             name: LaunchConfiguration(name) for name in (
                 'enable_hardware', 'port', 'wheel_ids', 'wheel_signs',
                 'encoder_signs', 'use_mouse', 'use_compass', 'phone_ip',
@@ -138,7 +138,7 @@ def generate_launch_description():
         } | {'use_bno': PythonExpression([
             "'true' if '", LaunchConfiguration('turn_heading'),
             "' == 'bno' else 'auto'",
-        ])}.items(),
+        ])}).items(),
     )
 
     move_to = Node(
