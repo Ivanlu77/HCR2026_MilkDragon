@@ -1,0 +1,169 @@
+{
+  "word": "nailong",
+  "best_step": 100,
+  "counts": {
+    "pos_real_train": 162,
+    "pos_real_holdout": 14,
+    "neg_real_train": 252,
+    "neg_real_holdout": 28,
+    "pos_tts_train": 1800,
+    "pos_tts_val": 200,
+    "neg_tts_train": 1800,
+    "neg_tts_val": 200
+  },
+  "history": [
+    {
+      "step": 1,
+      "real_recall": 0.6428571428571429,
+      "real_negative_correct": 0.9642857142857143,
+      "synthetic_recall": 0.365,
+      "synthetic_negative_correct": 0.955,
+      "training_loss": 0.7156118750572205
+    },
+    {
+      "step": 100,
+      "real_recall": 0.9285714285714286,
+      "real_negative_correct": 1.0,
+      "synthetic_recall": 1.0,
+      "synthetic_negative_correct": 1.0,
+      "training_loss": 0.029504165053367615
+    },
+    {
+      "step": 200,
+      "real_recall": 0.9285714285714286,
+      "real_negative_correct": 1.0,
+      "synthetic_recall": 1.0,
+      "synthetic_negative_correct": 1.0,
+      "training_loss": 0.016705870628356934
+    },
+    {
+      "step": 300,
+      "real_recall": 0.9285714285714286,
+      "real_negative_correct": 1.0,
+      "synthetic_recall": 1.0,
+      "synthetic_negative_correct": 1.0,
+      "training_loss": 0.010648420080542564
+    },
+    {
+      "step": 400,
+      "real_recall": 0.9285714285714286,
+      "real_negative_correct": 1.0,
+      "synthetic_recall": 1.0,
+      "synthetic_negative_correct": 1.0,
+      "training_loss": 0.007460879161953926
+    },
+    {
+      "step": 500,
+      "real_recall": 0.9285714285714286,
+      "real_negative_correct": 1.0,
+      "synthetic_recall": 1.0,
+      "synthetic_negative_correct": 1.0,
+      "training_loss": 0.005996003746986389
+    },
+    {
+      "step": 600,
+      "real_recall": 0.9285714285714286,
+      "real_negative_correct": 1.0,
+      "synthetic_recall": 1.0,
+      "synthetic_negative_correct": 1.0,
+      "training_loss": 0.004493565298616886
+    },
+    {
+      "step": 700,
+      "real_recall": 0.9285714285714286,
+      "real_negative_correct": 1.0,
+      "synthetic_recall": 1.0,
+      "synthetic_negative_correct": 1.0,
+      "training_loss": 0.003517438657581806
+    },
+    {
+      "step": 800,
+      "real_recall": 0.9285714285714286,
+      "real_negative_correct": 1.0,
+      "synthetic_recall": 1.0,
+      "synthetic_negative_correct": 1.0,
+      "training_loss": 0.0030019686091691256
+    },
+    {
+      "step": 900,
+      "real_recall": 0.9285714285714286,
+      "real_negative_correct": 1.0,
+      "synthetic_recall": 1.0,
+      "synthetic_negative_correct": 1.0,
+      "training_loss": 0.0027085011824965477
+    },
+    {
+      "step": 1000,
+      "real_recall": 0.9285714285714286,
+      "real_negative_correct": 1.0,
+      "synthetic_recall": 1.0,
+      "synthetic_negative_correct": 1.0,
+      "training_loss": 0.002045912202447653
+    },
+    {
+      "step": 1100,
+      "real_recall": 0.9285714285714286,
+      "real_negative_correct": 1.0,
+      "synthetic_recall": 1.0,
+      "synthetic_negative_correct": 1.0,
+      "training_loss": 0.0018591834232211113
+    },
+    {
+      "step": 1200,
+      "real_recall": 0.9285714285714286,
+      "real_negative_correct": 1.0,
+      "synthetic_recall": 1.0,
+      "synthetic_negative_correct": 1.0,
+      "training_loss": 0.0015737180365249515
+    },
+    {
+      "step": 1300,
+      "real_recall": 0.9285714285714286,
+      "real_negative_correct": 1.0,
+      "synthetic_recall": 1.0,
+      "synthetic_negative_correct": 1.0,
+      "training_loss": 0.0013557341881096363
+    },
+    {
+      "step": 1400,
+      "real_recall": 0.9285714285714286,
+      "real_negative_correct": 1.0,
+      "synthetic_recall": 1.0,
+      "synthetic_negative_correct": 1.0,
+      "training_loss": 0.0011672209948301315
+    },
+    {
+      "step": 1500,
+      "real_recall": 0.9285714285714286,
+      "real_negative_correct": 1.0,
+      "synthetic_recall": 1.0,
+      "synthetic_negative_correct": 1.0,
+      "training_loss": 0.000996861606836319
+    },
+    {
+      "step": 1600,
+      "real_recall": 0.9285714285714286,
+      "real_negative_correct": 1.0,
+      "synthetic_recall": 1.0,
+      "synthetic_negative_correct": 1.0,
+      "training_loss": 0.0009078626753762364
+    },
+    {
+      "step": 1700,
+      "real_recall": 0.9285714285714286,
+      "real_negative_correct": 1.0,
+      "synthetic_recall": 1.0,
+      "synthetic_negative_correct": 1.0,
+      "training_loss": 0.0008125135791487992
+    },
+    {
+      "step": 1800,
+      "real_recall": 0.9285714285714286,
+      "real_negative_correct": 1.0,
+      "synthetic_recall": 1.0,
+      "synthetic_negative_correct": 1.0,
+      "training_loss": 0.0007127252756617963
+    }
+  ],
+  "note": "Same speakers in real train/holdout. No general negative corpus; these scores are not deployment false positives per hour."
+}
