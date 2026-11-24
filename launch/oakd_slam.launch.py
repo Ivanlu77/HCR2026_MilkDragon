@@ -31,7 +31,8 @@ from launch.actions import (
 )
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
-from launch_ros.actions import Node
+from launch_ros.actions import LoadComposableNodes, Node
+from launch_ros.descriptions import ComposableNode
 
 
 def _include(package, launch_file, arguments):
@@ -151,6 +152,25 @@ def _launch_setup(context, *args, **kwargs):
         },
     )
 
+    # The arm's head picture as a JPEG made inside the driver's process
+    # (/oak/rgb/head/compressed, read by arm_head_camera): the raw 770 KB
+    # pictures reached other processes at 5 Hz, with gaps over 1 s, while
+    # the driver made 28 Hz; these arrive at 29 Hz (47 KB, gaps < 0.4 s).
+    # Lazy: it compresses only while subscribed.
+    head_jpeg = LoadComposableNodes(
+        target_container='/oak_container',
+        composable_node_descriptions=[ComposableNode(
+            package='image_transport',
+            plugin='image_transport::Republisher',
+            name='oak_head_jpeg',
+            parameters=[{'in_transport': 'raw', 'out_transport': 'compressed'}],
+            # image_transport makes the topic `out/compressed`: remapping
+            # `out` alone leaves it on /out/compressed.
+            remappings=[('in', '/oak/rgb/image_raw'),
+                        ('out/compressed', '/oak/rgb/head/compressed')],
+        )],
+    )
+
     # This BW1098OBC+BNO086 reports raw vectors in the axes measured during
     # the earlier live tilt test. The driver's generic OAK-D IMU URDF axes
     # differ. Leave its TF alone and publish a distinct corrected IMU frame.
@@ -219,7 +239,7 @@ def _launch_setup(context, *args, **kwargs):
         },
     )
 
-    return [camera, corrected_imu_tf, imu_relay, imu_filter, slam]
+    return [camera, head_jpeg, corrected_imu_tf, imu_relay, imu_filter, slam]
 
 
 def generate_launch_description():

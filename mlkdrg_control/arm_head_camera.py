@@ -4,7 +4,14 @@ The arm's head camera, sent to the arm Jetson over the Ethernet link.
 The arm and its two wrist cameras are on the arm Jetson
 (docs/ARM_JETSON.md); the head camera is the navigation OAK-D on this
 one. Navigation already has it open, so this node takes its colour
-picture (``/oak/rgb/image_raw``) and publishes it for the arm's policy:
+picture and publishes it for the arm's policy. Its input is
+``/oak/rgb/head/compressed`` by default: a JPEG made inside the OAK-D
+driver's own process (oakd_slam.launch.py loads an image_transport
+republisher there). The raw 770 KB pictures reached other processes at
+5 Hz with gaps over 1 s while the driver made 28 Hz; the JPEGs do not
+have that problem. An ``input_topic`` not ending in ``/compressed`` is
+read as a raw ``sensor_msgs/Image``.
+
 
 * ``/arm/head/image/compressed`` (``sensor_msgs/CompressedImage``): JPEG,
   ``width`` x ``height`` (640 x 480, what the policy was trained on), at
@@ -76,7 +83,7 @@ class ArmHeadCamera(Node):
     def __init__(self):
         super().__init__('arm_head_camera')
         declare = self.declare_parameter
-        declare('input_topic', '/oak/rgb/image_raw')
+        declare('input_topic', '/oak/rgb/head/compressed')
         declare('output_topic', '/arm/head/image/compressed')
         declare('width', 640)
         declare('height', 480)
@@ -99,9 +106,11 @@ class ArmHeadCamera(Node):
             CompressedImage, str(value('output_topic')),
             qos_profile_sensor_data,
         )
+        topic = str(value('input_topic'))
+        self.compressed_input = topic.rstrip('/').endswith('/compressed')
         self.create_subscription(
-            Image, str(value('input_topic')), self._on_image,
-            qos_profile_sensor_data,
+            CompressedImage if self.compressed_input else Image, topic,
+            self._on_image, qos_profile_sensor_data,
         )
         self.create_timer(10.0, self._report)
         self.get_logger().info(
@@ -115,15 +124,23 @@ class ArmHeadCamera(Node):
         if not send:
             return
         self.next_due = next_due
-        picture = to_bgr(message.width, message.height, message.encoding,
-                         message.step, message.data)
+        import cv2
+        import numpy
+        if self.compressed_input:
+            picture = cv2.imdecode(
+                numpy.frombuffer(bytes(message.data), dtype=numpy.uint8),
+                cv2.IMREAD_COLOR)
+            kind = message.format
+        else:
+            picture = to_bgr(message.width, message.height, message.encoding,
+                             message.step, message.data)
+            kind = message.encoding
         if picture is None:
             if not self.warned:
                 self.warned = True
                 self.get_logger().error(
-                    f'Cannot use {message.encoding} pictures (or no OpenCV)')
+                    f'Cannot use {kind} pictures (or no OpenCV)')
             return
-        import cv2
         picture = prepare(picture, *self.size, crop=self.crop)
         done, encoded = cv2.imencode(
             '.jpg', picture, [cv2.IMWRITE_JPEG_QUALITY, self.quality])
