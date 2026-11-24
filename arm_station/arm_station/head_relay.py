@@ -13,6 +13,7 @@ the policy then gets RGB, as in training.
 
 import base64
 import collections
+import threading
 import time
 
 
@@ -39,26 +40,32 @@ def message(jpeg, name='head', now=None):
 
 
 class Rate:
-    """Arrivals of something, for its rate and its age."""
+    """Arrivals of something, for its rate and its age (thread-safe)."""
 
     def __init__(self, clock=time.monotonic, window=2.0):
         self.clock = clock
         self.window = window
         self.times = collections.deque(maxlen=200)
+        # Arrivals come on one executor thread, the status is read on
+        # another: iterating while one is added raised and killed the node.
+        self.lock = threading.Lock()
 
     def add(self):
         """Record one arrival now."""
-        self.times.append(self.clock())
+        with self.lock:
+            self.times.append(self.clock())
 
     def age(self):
         """Return seconds since the last arrival, or None."""
-        return self.clock() - self.times[-1] if self.times else None
+        with self.lock:
+            return self.clock() - self.times[-1] if self.times else None
 
     def hz(self):
         """Return arrivals per second over the window."""
         now = self.clock()
-        return sum(1 for t in self.times if now - t <= self.window) / (
-            self.window)
+        with self.lock:
+            recent = sum(1 for t in self.times if now - t <= self.window)
+        return recent / self.window
 
 
 class HeadRelay:

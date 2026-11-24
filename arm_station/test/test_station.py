@@ -347,3 +347,26 @@ def test_a_killed_worker_is_unloaded_and_a_dead_one_failed(tmp_path):
     assert worker.wait_for(lambda w: w.exit_code is not None, 5)
     assert worker.state == 'FAILED' and '3' in worker.error
 
+
+
+def test_the_rate_can_be_read_while_arrivals_come_in():
+    from arm_station.head_relay import Rate
+    import threading
+    rate, stop, failures = Rate(), threading.Event(), []
+
+    def arrive():
+        while not stop.is_set():
+            rate.add()
+
+    thread = threading.Thread(target=arrive)
+    thread.start()
+    try:
+        for _ in range(20000):
+            rate.hz()
+            rate.age()
+    except RuntimeError as error:
+        failures.append(error)
+    finally:
+        stop.set()
+        thread.join()
+    assert not failures
