@@ -45,7 +45,7 @@ overrides the defaults above. Examples:
   start.sh arm:=sim          (no arm: its steps succeed without moving)
   start.sh arm:=remote       (the arm Jetson over Ethernet, docs/ARM_JETSON.md)
   start.sh map:=2            (map set 2; see config/map_sets.yaml)
-  start.sh odom:=wheel_gyro  (odometry sources; default: wheel encoders)
+  start.sh odom:=wheel_gyro  (odometry sources; default: mouse position + wheel yaw)
   start.sh turn_heading:=bno (turns corrected by the BNO08x board; default: phone)
 
 API keys (GEMINI_API_KEY, ...) can be kept in a .env file in the workspace

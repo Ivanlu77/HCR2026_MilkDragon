@@ -10,8 +10,8 @@ Pipeline:
 
     OAK-D ─┬─> RTAB-Map (localization) ─> /map  and  map -> odom
            └─> /oak/rgbd/points ─> obstacles_detection ─> /obstacles
-    wheels ──> /wheel/odom ─┬─> EKF ─> /odometry/filtered, odom -> base_link
-    IMU ────────────────────┘
+    mouse ──> /mouse/odom (position) ─┬─> EKF ─> /odometry/filtered,
+    wheels ─> /wheel/odom (yaw rate) ─┘          odom -> base_link
 
     Nav2 ─> cmd_vel_nav ─> velocity_smoother ─> cmd_vel_smoothed
          ─> collision_monitor ─> /cmd_vel_nav_safe ──┐
@@ -70,13 +70,14 @@ def generate_launch_description():
         'max_raw_speed': LaunchConfiguration('max_raw_speed'),
         'teleop': LaunchConfiguration('teleop'),
         'teleop_topic': '/cmd_vel_teleop',
-        # auto: wheel encoders in a saved map, where RTAB-Map corrects
-        # the drift; centre mouse + phone compass while building one.
+        # auto: position always from the floor mouse. In a saved map its
+        # heading comes from the wheels' yaw rate (mouse_wheel); while
+        # building one, from the phone compass (mouse_compass).
         'odom': PythonExpression([
             "'", LaunchConfiguration('odom'), "' if '",
             LaunchConfiguration('odom'), "' != 'auto' else ('mouse_compass'"
             " if '", LaunchConfiguration('mapping'),
-            "'.lower() in ('true', '1') else 'wheel')",
+            "'.lower() in ('true', '1') else 'mouse_wheel')",
         ]),
         'ekf_config': LaunchConfiguration('ekf_config'),
         'use_compass': LaunchConfiguration('use_compass'),
