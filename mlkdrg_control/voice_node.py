@@ -34,7 +34,8 @@ hooks to the Task Manager:
     The gaze camera opens (``/gaze/open``); nothing is transcribed.
     Looking at the left table for 2 s is ``TURN_OFF_LIGHT``, at the
     right table ``THROW_TRASH`` (``gaze_tasks``; gaze_node's
-    ``/gaze/dwell``). No look within ``gaze_hold_s`` ends the listening.
+    ``/gaze/dwell``). No look within ``gaze_hold_s`` of the camera
+    opening (``gaze_max_s`` of the beep) ends the listening.
 
   Before a task is submitted the gaze camera is closed (``/gaze/release``).
   ``gaze_fusion`` still joins a look with words when both are given
@@ -154,9 +155,11 @@ class VoiceNode(Node):
         declare('gaze_wait_s', 1.5)
         # A look alone as a command ('<table id>:<task type>', /gaze/dwell).
         declare('gaze_tasks', ['left:TURN_OFF_LIGHT', 'right:THROW_TRASH'])
-        # Wait for a look at most this long after the beep (gaze needs
-        # 3-7 s to open its camera; the Task Manager listens 30 s).
+        # Wait for a look this long once the gaze camera is watching (it
+        # needs 3-9 s to open), and at most gaze_max_s after the beep (the
+        # Task Manager listens 30 s).
         declare('gaze_hold_s', 15.0)
+        declare('gaze_max_s', 28.0)
         # Wake words (openWakeWord model names) that ask for a look
         # instead of words. Any other wake word asks for a spoken command
         # and leaves the gaze camera closed.
@@ -187,6 +190,7 @@ class VoiceNode(Node):
         self.listening_since = None   # monotonic; None when not listening
         self.decided_by_gaze = False  # the voice loop must stop listening
         self.gaze_session = ''        # gaze_node's session (/gaze/state)
+        self.watching_since = None    # monotonic; gaze camera running
         # What this interaction waits for: 'command' (words) or 'look'.
         self.expect = 'command'
         self.driving = {}    # action name -> whether a goal is running
@@ -369,11 +373,13 @@ class VoiceNode(Node):
             self.interaction += 1
             with self.decision_lock:
                 self.listening_since = None
+                self.watching_since = None
                 self.decided_by_gaze = False
             return self._on_wake(data['event'], data['turn_to'])
         elif name == 'listening':
             with self.decision_lock:
                 self.listening_since = time.monotonic()
+                self.watching_since = None   # set by the next /gaze/state
                 self.decided_by_gaze = False
             self.log(name)
         elif name == 'no_command':
@@ -413,7 +419,12 @@ class VoiceNode(Node):
         try:
             self.gaze_session = json.loads(message.data).get('session') or ''
         except ValueError:
-            pass
+            return
+        with self.decision_lock:
+            if (self.gaze_session == 'running'
+                    and self.listening_since is not None
+                    and self.watching_since is None):
+                self.watching_since = time.monotonic()
 
     def _listen_check(self):
         """
@@ -430,15 +441,19 @@ class VoiceNode(Node):
             since = self.listening_since
             if since is None or self.expect != 'look':
                 return None
-            if (time.monotonic() - since
-                    >= float(self.get_parameter('gaze_hold_s').value)):
+            watching = self.watching_since
+            late = gaze_fusion.look_expired(
+                time.monotonic(), since, watching,
+                float(self.get_parameter('gaze_hold_s').value),
+                float(self.get_parameter('gaze_max_s').value))
+            if late:
                 self.listening_since = None
-                late = True
-            else:
-                late = False
         if late:
-            self.report('No look at a table in time: waiting for the wake '
-                        'word again')
+            self.report(
+                'No look at a table in time: waiting for the wake word again'
+                if watching is not None else
+                'The gaze camera did not open in time: waiting for the wake '
+                'word again')
             self.log('no_look')
             threading.Thread(target=self._end_look, daemon=True).start()
             return 'stop'

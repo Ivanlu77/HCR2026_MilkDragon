@@ -82,14 +82,19 @@ wake word ─► turn to the user ──► LISTENING (beep) ──────�
 ```
 
 - Only frames after the turn (from LISTENING on) count. Looking at another
-  table restarts the 2 s; a blink or a lost face shorter than 0.5 s does not.
+  table restarts the 2 s; a blink or a lost face shorter than 0.5 s (or 2.5
+  frames, when gaze runs slower than 5 fps) does not.
 - Nothing is transcribed while waiting for a look; the wake word and "stop"
   are still heard.
-- No look within `gaze_hold_s` (15 s) after the beep ends the listening and
-  closes the camera.
+- No look within `gaze_hold_s` (15 s) from when the gaze camera is watching
+  (it takes 3-9 s to open), or within `gaze_max_s` (28 s) of the beep, ends
+  the listening and closes the camera.
+- With no turn toward the user since the wake word, a robot heading more than
+  `max_unturned_offset_deg` (30) from home is taken as odometry drift: gaze
+  uses the home facing and logs a warning.
 - Settings: `gaze_node` `dwell_tables` (`[left, right]`), `dwell_s` (2.0);
   `voice_node` `gaze_tasks` (`['left:TURN_OFF_LIGHT', 'right:THROW_TRASH']`),
-  `gaze_hold_s`.
+  `gaze_hold_s`, `gaze_max_s`; `gaze_node` `max_unturned_offset_deg`.
 - Console, Run page: *Heard* "no words; looked at the left table", *Looked
   at* "left (held 2.0 s)", *Understood as* the task "[by gaze ...]".
 

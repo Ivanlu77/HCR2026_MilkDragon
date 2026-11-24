@@ -144,6 +144,9 @@ class GazeNode(Node):
         # NaN: the home waypoint's yaw_degrees. The odom frame starts at
         # 0 where the robot was switched on, assumed the home heading.
         declare('home_yaw_deg', math.nan)
+        # With no turn asked since the wake word, a heading further than
+        # this from home is odometry drift: the home facing is used.
+        declare('max_unturned_offset_deg', 30.0)
         declare('waypoint_file', '')
         declare('poll_hz', 10.0)
 
@@ -155,6 +158,7 @@ class GazeNode(Node):
         self.session = 'idle'          # idle/acquiring/running/releasing/error
         self.session_started = 0.0
         self.wanted = False            # a session is wanted (LISTENING)
+        self.turn_asked = False        # TURNING_TO_USER since the wake word
         self.driver_stopped = False    # we stopped the ROS camera driver
         self.camera_seen = threading.Event()
         self.op_lock = threading.Lock()  # one acquire or release at a time
@@ -330,6 +334,9 @@ class GazeNode(Node):
                         'table': target.get('table'),
                         'via_robot': bool(target.get('via_robot')),
                         'source': target.get('source'),
+                        'yaw': target.get('yaw_from_camera'),
+                        'person': (target.get('origin_cm') or [None])[:2]
+                        if target.get('origin_cm') else None,
                     })
                     while (self.samples
                            and self.samples[0]['time'] < time.time() - KEEP_S):
@@ -390,6 +397,10 @@ class GazeNode(Node):
         listening = (message.state == 'LISTENING'
                      and self.task_state != 'LISTENING')
         previous, self.task_state = self.task_state, message.state
+        if message.state == 'TURNING_TO_USER':
+            self.turn_asked = True
+        elif message.state in ('WAIT_WAKE', 'IDLE'):
+            self.turn_asked = False
         if listening:
             # Only frames from here on count: the robot faces the user.
             self.listen_started = time.time()
@@ -518,7 +529,17 @@ class GazeNode(Node):
                         self.get_logger().warning(
                             f'No home heading ({problem}); using 0')
                         home = 0.0
-            facing = gaze_fusion.facing_from_yaw(yaw, home, self.home_facing)
+            limit = float(
+                self.get_parameter('max_unturned_offset_deg').value)
+            facing, turned, trusted = gaze_fusion.trusted_facing(
+                yaw, home, self.home_facing, self.turn_asked, limit)
+            if not trusted:
+                self.get_logger().warning(
+                    f'Robot heading {yaw:+.0f} deg in {frame} is '
+                    f'{turned:+.0f} deg from home (+{home:.0f}) but no turn '
+                    f'was asked: odometry drift, more than {limit:.0f} deg. '
+                    f'Gaze uses the home facing {facing:.0f} deg')
+                return facing
             self.get_logger().info(
                 f'Robot heading {yaw:+.0f} deg in {frame} (home {home:+.0f})'
                 f': facing {facing:.0f} deg in the gaze field')
@@ -595,6 +616,11 @@ class GazeNode(Node):
             if self.session == 'idle' and not self.driver_stopped:
                 return True, 'camera already with navigation'
             self.session = 'releasing'
+            with self.samples_lock:
+                samples = list(self.samples)
+            self.get_logger().info(
+                'Gaze session: ' + gaze_fusion.session_summary(
+                    samples, start=self.session_started or None))
             try:
                 self._http('/session', {'active': False})
                 self._wait_session(('idle', 'error'))

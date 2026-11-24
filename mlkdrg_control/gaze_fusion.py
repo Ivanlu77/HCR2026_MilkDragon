@@ -80,9 +80,12 @@ def decide(samples, start=None, end=None, min_share=MIN_SHARE,
 
 # A table looked at this long without a break picks a task by itself (see
 # :func:`dwell`); frames with no answer (a blink, the face lost) shorter
-# than DWELL_GAP_S do not break it.
+# than DWELL_GAP_S do not break it. When the Jetson is busy gaze runs at
+# 1-2 fps instead of 10, so the gap allowed is also at least
+# DWELL_GAP_FRAMES of the frames' usual spacing: one frame is never a break.
 DWELL_S = 2.0
 DWELL_GAP_S = 0.5
+DWELL_GAP_FRAMES = 2.5
 
 
 def dwell(samples, tables, start=None, hold_s=DWELL_S, gap_s=DWELL_GAP_S):
@@ -90,15 +93,20 @@ def dwell(samples, tables, start=None, hold_s=DWELL_S, gap_s=DWELL_GAP_S):
     Return the first table of ``tables`` looked at for ``hold_s`` without a break.
 
     Only samples from ``start`` on count. Looking at another table breaks
-    the run at once; frames with no table break it only after ``gap_s``.
+    the run at once; frames with no table break it only after ``gap_s``
+    (or DWELL_GAP_FRAMES frame spacings, if longer: at a low frame rate).
     Returns ``(table, held_s)``, or ``(None, longest held_s)`` when no
     table of ``tables`` was held long enough.
     """
+    frames = sorted((s for s in samples
+                     if start is None or s['time'] >= start),
+                    key=lambda s: s['time'])
+    steps = sorted(b['time'] - a['time'] for a, b in zip(frames, frames[1:]))
+    if steps:
+        gap_s = max(gap_s, DWELL_GAP_FRAMES * steps[len(steps) // 2])
     run_table, run_start, last_seen, best = None, 0.0, 0.0, 0.0
-    for sample in sorted(samples, key=lambda s: s['time']):
+    for sample in frames:
         when = sample['time']
-        if start is not None and when < start:
-            continue
         table = sample.get('table')
         if table is None:
             if run_table is not None and when - last_seen > gap_s:
@@ -184,3 +192,82 @@ def facing_from_yaw(yaw_deg, home_yaw_deg, home_facing_deg):
     """
     turned = (yaw_deg - home_yaw_deg + 180.0) % 360.0 - 180.0
     return (home_facing_deg - turned) % 360.0
+
+
+def look_expired(now, listening_since, watching_since, hold_s, max_s):
+    """
+    Whether the wait for a look is over.
+
+    The ``hold_s`` to look count from when the gaze camera is watching
+    (``watching_since``; None while it opens, which takes 3-9 s on a busy
+    Jetson), and the whole wait from the beep never passes ``max_s``.
+    """
+    if now - listening_since >= max_s:
+        return True
+    return watching_since is not None and now - watching_since >= hold_s
+
+
+def trusted_facing(yaw_deg, home_yaw_deg, home_facing_deg, turn_asked,
+                   max_offset_deg):
+    """
+    Return ``(facing, turned_deg, trusted)`` for the gaze field.
+
+    Wheel and mouse odometry drift (60-70 deg seen in minutes) until
+    RTAB-Map relocalizes. When the robot was not asked to turn in this
+    interaction it still stands at the home heading, so a heading more
+    than ``max_offset_deg`` away from home is not believed and the home
+    facing is used. After a turn toward the user TF is all there is.
+    """
+    turned = (yaw_deg - home_yaw_deg + 180.0) % 360.0 - 180.0
+    if not turn_asked and abs(turned) > max_offset_deg:
+        return home_facing_deg % 360.0, turned, False
+    return facing_from_yaw(yaw_deg, home_yaw_deg, home_facing_deg), \
+        turned, True
+
+
+def session_summary(samples, start=None):
+    """
+    One log line on what gaze saw in a session (from ``start`` on).
+
+    Tables per frame (``none``: no table, ``lost``: no face), the source
+    (eyes or head), the head-to-camera yaw (deg, + to the person's left)
+    and where the person stood (field cm). Samples are cleared when the
+    next session opens, so this line is the record of the session.
+    """
+    frames = [s for s in samples if start is None or s['time'] >= start]
+    if not frames:
+        return 'no frames'
+    span = frames[-1]['time'] - frames[0]['time']
+    counts = {}
+    for s in frames:
+        key = s.get('table') or ('none' if s.get('source') in
+                                 ('gaze', 'head') else 'lost')
+        counts[key] = counts.get(key, 0) + 1
+    order = sorted(counts.items(), key=lambda kv: -kv[1])
+    parts = [f'{len(frames)} frames in {span:.1f} s'
+             + (f' ({(len(frames) - 1) / span:.1f} fps)' if span > 0 else ''),
+             ', '.join(f'{k} {v}' for k, v in order)]
+    sources = {}
+    for s in frames:
+        if s.get('source') in ('gaze', 'head'):
+            sources[s['source']] = sources.get(s['source'], 0) + 1
+    if sources:
+        parts.append('from ' + ', '.join(
+            f'{"eyes" if k == "gaze" else k} {v}'
+            for k, v in sorted(sources.items())))
+
+    def spread(values):
+        values = sorted(values)
+
+        def pick(q):
+            return values[min(int(q * len(values)), len(values) - 1)]
+        return f'{pick(0.5):+.0f} ({pick(0.1):+.0f}..{pick(0.9):+.0f})'
+
+    yaws = [s['yaw'] for s in frames if s.get('yaw') is not None]
+    if yaws:
+        parts.append(f'yaw from camera {spread(yaws)} deg')
+    xs = [s['person'][0] for s in frames if s.get('person')]
+    ys = [s['person'][1] for s in frames if s.get('person')]
+    if xs:
+        parts.append(f'person at x {spread(xs)} y {spread(ys)} cm')
+    return '; '.join(parts)

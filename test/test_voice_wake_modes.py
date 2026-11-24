@@ -9,7 +9,8 @@ from mlkdrg_control.voice_node import VoiceNode
 from std_msgs.msg import String
 
 PARAMS = {'use_gaze': True, 'gaze_wake_words': ['hey_nailong'],
-          'look_only': True, 'gaze_hold_s': 15.0, 'wake_wiggle': False,
+          'look_only': True, 'gaze_hold_s': 15.0, 'gaze_max_s': 28.0,
+          'wake_wiggle': False,
           'gaze_tasks': ['left:TURN_OFF_LIGHT', 'right:THROW_TRASH']}
 
 
@@ -20,7 +21,8 @@ def _node(**params):
     node = SimpleNamespace(
         expect='command', state='LISTENING', turning=False,
         turn_over=threading.Event(), decision_lock=threading.Lock(),
-        listening_since=None, decided_by_gaze=False, interaction=0,
+        listening_since=None, watching_since=None, decided_by_gaze=False,
+        interaction=0,
         wake_client='wake', open_client='open', release_client='release',
         submit_client='submit', calls=calls, reports=reports)
     node.get_parameter = lambda name: SimpleNamespace(value=values[name])
@@ -95,9 +97,22 @@ def test_no_look_in_time_ends_the_listening_and_closes_the_camera():
     node = _node(gaze_hold_s=0.0)
     node._on_wake({'wake_word': 'hey_nailong'}, None)
     node.listening_since = time.monotonic()
+    # The time to look starts once the camera is watching.
+    assert node._listen_check() == 'look'
+    node.watching_since = time.monotonic()
     assert node._listen_check() == 'stop'
     assert _wait_for(lambda: 'LISTEN_END' in node.calls)
     assert 'release' in node.calls
+    assert any('No look at a table' in line for line in node.reports)
+
+
+def test_camera_that_never_opens_ends_the_listening_at_the_limit():
+    node = _node(gaze_max_s=0.0)
+    node._on_wake({'wake_word': 'hey_nailong'}, None)
+    node.listening_since = time.monotonic()
+    assert node._listen_check() == 'stop'
+    assert _wait_for(lambda: 'LISTEN_END' in node.calls)
+    assert any('did not open' in line for line in node.reports)
 
 
 def test_nailong_without_gaze_falls_back_to_words():
