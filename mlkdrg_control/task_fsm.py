@@ -15,6 +15,9 @@ changes state on their results.
   object_name, description, timeout_s)``: send one goal.
 * ``start_align(command_id, waypoint, timeout_s)``: send one fine
   positioning goal (see below).
+* ``prepare_arm(operation)`` / ``sleep_arm()``: wake the arm station and
+  have it stow and load ``operation``'s policy while the base drives; put
+  it back to sleep (see below).
 * ``cancel_active()``: cancel the goal that is running.
 * ``robot_state()``: the latest ``/robot/state`` as a dict with an
   ``age_s`` entry, or None if none has arrived.
@@ -30,6 +33,13 @@ once by a fine positioning on the object seen there (``object_approach``:
 centre it in the image, then hold the saved depth). It belongs to the
 same step: the state is ALIGNING and the step only counts as done when
 the positioning succeeded.
+
+The arm sleeps between its operations (arm_station's ``sleep_when_idle``).
+With ``prepare_arm``, the drive to the place of an arm operation (the
+NAVIGATE step just before a MANIPULATE) also sends ``prepare_arm``: the
+arms go to the stow pose and the policy loads on the way, so the goal
+starts at once on arrival. After the task's last arm operation, and when
+a task that woke the arm ends in any way, ``sleep_arm`` follows.
 
 Before a task there is an interaction, which the state machine also owns
 because it needs the voice module and the base to work together:
@@ -126,7 +136,10 @@ class FsmConfig:
     # before the next drive. 0 or less: no back off.
     back_off_m: float = 0.3
     back_off_timeout_s: float = 0.0   # 0: the navigation server decides
-    arm_timeout_s: float = 120.0
+    # The whole arm step: waiting for a preparation still under way (it
+    # stows and loads on the drive; a load took 50-70 s on the Orin),
+    # acting (the policy's duration_s) and the arms going back.
+    arm_timeout_s: float = 240.0
     # Waypoints at which the base is positioned on the detected object
     # as soon as Nav2 has arrived. Empty: never.
     align_waypoints: tuple = ()
@@ -156,6 +169,8 @@ class FsmConfig:
     # publisher of /robot/state this must be false or no step can start.
     require_robot_state: bool = False
     use_arm: bool = True
+    # Wake the arm and load its policy while driving to where it works.
+    prepare_arm: bool = True
     max_state_age_s: float = 0.5
     # Breakpoints: step names after which to stop in PAUSED until
     # CONTINUE. 'all' pauses after every step. Empty: never pause.
@@ -415,6 +430,10 @@ class TaskFsm:
         kind, target, name = self.task['steps'][self.task['index']]
         self._note_done(kind, target)
         self.task['index'] += 1
+        if kind == 'MANIPULATE' and not any(
+                later == 'MANIPULATE'
+                for later, _, _ in self.task['steps'][self.task['index']:]):
+            self._sleep_arm(self.task)      # the last arm operation is done
         # Pausing after the last step would only delay COMPLETED.
         last = self.task['index'] >= len(self.task['steps'])
         if last or not self._pause(name, self._start_step):
@@ -449,13 +468,36 @@ class TaskFsm:
             return
         if kind == 'MANIPULATE':
             state = 'MANIPULATING'
+            self.task['arm_awake'] = True   # its goal wakes the arm
         elif kind == 'NAVIGATE' and target == 'home':
             state = 'RETURNING'
         else:
             state = 'NAVIGATING'
         self.pending = {'phase': 'start', 'since': now}
         self._set_state(state)
+        if kind == 'NAVIGATE':
+            self._prepare_arm()
         self._try_start()
+
+    def _prepare_arm(self):
+        """Driving to an arm operation: have the arm get ready meanwhile."""
+        index = self.task['index'] + 1
+        if not (self.config.use_arm and self.config.prepare_arm
+                and index < len(self.task['steps'])):
+            return
+        kind, operation, _name = self.task['steps'][index]
+        if kind != 'MANIPULATE':
+            return
+        self.task['arm_awake'] = True
+        self.io.log('arm_prepare', operation=operation)
+        self.io.prepare_arm(operation)
+
+    def _sleep_arm(self, task):
+        """Put the arm back to sleep if this task woke it."""
+        if task is not None and task.get('arm_awake'):
+            task['arm_awake'] = False
+            self.io.log('arm_sleep')
+            self.io.sleep_arm()
 
     def _fresh_state(self):
         """Return ``(robot_state, problem)``; one of them is None."""
@@ -775,6 +817,7 @@ class TaskFsm:
 
     def _finish(self, state):
         self.io.log('task_end', task_id=self.task['id'], result=state)
+        self._sleep_arm(self.task)
         self.task = None
         self._set_state(state)
         self._set_state('IDLE')
@@ -784,4 +827,5 @@ class TaskFsm:
         self.armed = False
         self.io.log('task_end', task_id=task['id'] if task else '',
                     result='FAILED', error=error)
+        self._sleep_arm(task)
         self._set_state('FAILED', error)

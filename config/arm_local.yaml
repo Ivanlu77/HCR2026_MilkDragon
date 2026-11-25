@@ -27,11 +27,12 @@ head_zmq_port: 5555              # local feed of the head camera for LeRobot
 
 stow_file: ~/.ros/arm_station_stow.yaml   # ros2 run arm_station teach_stow
 stow_tolerance_deg: 8.0
-startup_s: 45.0                  # LeRobot loading the policy
+startup_s: 120.0                 # LeRobot loading the policy: 50-70 s here under load (imports alone ~40 s)
 return_s: 10.0                   # the arms going back after the policy
 main_timeout_s: 1.0              # /robot/state silent this long: stop
 head_timeout_s: 2.0              # head pictures silent this long: stop (arms go back)
 idle_check_s: 30.0               # read the arms this often when idle (0: never)
+sleep_when_idle: true             # no head pictures or arm reads until a task needs the arms
 log_dir: ~/.ros/arm_station_logs
 
 # One checkpoint per arm operation (its pretrained_model folder). The

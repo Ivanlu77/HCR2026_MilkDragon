@@ -21,6 +21,12 @@ read as a raw ``sensor_msgs/Image``.
 Sensor-data QoS (best effort, depth 1): an old picture is worth nothing
 to the policy, and a lost one must not hold up the next.
 
+Only while ``/arm/head/enable`` (``std_msgs/Bool``, latched, from
+arm_station) is true: the policy needs the pictures only while it loads
+and runs, and decoding, cutting and encoding 30 of them a second takes a
+third of a core. Off, the input is not even subscribed to. ``always_on``
+true ignores the switch (an arm_station that does not send it).
+
 The training pictures came from the OAK-D's own 640 x 480 output; the
 navigation driver's picture may show a different field of view. Compare
 the two before trusting the policy (docs/ARM_JETSON.md).
@@ -32,8 +38,11 @@ from mlkdrg_control.console_camera import to_bgr
 import rclpy
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
-from rclpy.qos import qos_profile_sensor_data
+from rclpy.qos import (
+    DurabilityPolicy, qos_profile_sensor_data, QoSProfile, ReliabilityPolicy,
+)
 from sensor_msgs.msg import CompressedImage, Image
+from std_msgs.msg import Bool
 
 
 def due(now, next_due, period):
@@ -90,6 +99,8 @@ class ArmHeadCamera(Node):
         declare('crop', True)
         declare('max_hz', 30.0)
         declare('jpeg_quality', 90)
+        declare('enable_topic', '/arm/head/enable')
+        declare('always_on', False)
 
         def value(name):
             return self.get_parameter(name).value
@@ -106,17 +117,41 @@ class ArmHeadCamera(Node):
             CompressedImage, str(value('output_topic')),
             qos_profile_sensor_data,
         )
-        topic = str(value('input_topic'))
-        self.compressed_input = topic.rstrip('/').endswith('/compressed')
-        self.create_subscription(
-            CompressedImage if self.compressed_input else Image, topic,
-            self._on_image, qos_profile_sensor_data,
-        )
+        self.topic = str(value('input_topic'))
+        self.compressed_input = self.topic.rstrip('/').endswith(
+            '/compressed')
+        self.input = None
         self.create_timer(10.0, self._report)
         self.get_logger().info(
             f'Arm head camera: {value("input_topic")} -> '
             f'{value("output_topic")}, {self.size[0]}x{self.size[1]}, '
             f'at most {1.0 / self.period:.0f} Hz')
+        if bool(value('always_on')):
+            self._enable(True)
+        else:
+            self.create_subscription(
+                Bool, str(value('enable_topic')),
+                lambda message: self._enable(message.data),
+                QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE,
+                           durability=DurabilityPolicy.TRANSIENT_LOCAL))
+            self.get_logger().info(
+                f'Off until {value("enable_topic")} says on')
+
+    def _enable(self, on):
+        """Subscribe to the camera (on) or drop the subscription (off)."""
+        if bool(on) == (self.input is not None):
+            return
+        if on:
+            self.input = self.create_subscription(
+                CompressedImage if self.compressed_input else Image,
+                self.topic, self._on_image, qos_profile_sensor_data)
+            self.sent = 0
+            self.next_due = 0.0
+        else:
+            self.destroy_subscription(self.input)
+            self.input = None
+        self.get_logger().info(
+            'Head pictures ' + ('on' if on else 'off (arm asleep)'))
 
     def _on_image(self, message):
         now = time.monotonic()
@@ -156,7 +191,7 @@ class ArmHeadCamera(Node):
         self.sent += 1
 
     def _report(self):
-        if self.sent == 0:
+        if self.input is not None and self.sent == 0:
             self.get_logger().warn(
                 'No head pictures sent in 10 s: is the OAK-D driver running?')
         self.sent = 0

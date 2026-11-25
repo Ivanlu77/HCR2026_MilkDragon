@@ -174,6 +174,7 @@ def generate_launch_description():
         parameters=[{
             'require_robot_state': flag('require_robot_state'),
             'use_arm': flag('use_arm'),
+            'prepare_arm': flag('prepare_arm'),
             'wake_needs_start': flag('wait_for_start'),
             'realign_min_deg': ParameterValue(
                 LaunchConfiguration('realign_min_deg'), value_type=float
@@ -200,6 +201,8 @@ def generate_launch_description():
         ])),
         launch_arguments={
             'slots_file': str(slots_file),
+            # Detection only while positioning on arrival.
+            'start_awake': 'false',
         }.items(),
     )
 
@@ -219,12 +222,23 @@ def generate_launch_description():
         executable='arm_head_camera',
         condition=IfCondition(arm_station_used),
         output='screen',
+        parameters=[{
+            # Off until arm_station wakes (/arm/head/enable). An arm
+            # Jetson may run an arm_station that never says so: always on.
+            'always_on': ParameterValue(
+                PythonExpression(["'", LaunchConfiguration('arm'),
+                                  "' != 'local'"]), value_type=bool),
+        }],
     )
     robot_state = Node(
         package='mlkdrg_control',
         executable='robot_state',
         condition=IfCondition(arm_station_used),
         output='screen',
+        parameters=[{
+            'load_counts_stowed': flag('load_while_driving'),
+            'moving_counts_stowed': flag('stow_while_driving'),
+        }],
     )
     # arm:=local: the arm station itself, on this Jetson.
     arm_station = Node(
@@ -359,6 +373,15 @@ def generate_launch_description():
                 "'", LaunchConfiguration('arm'), "' in ('remote', 'local')"]),
         ),
         DeclareLaunchArgument('use_arm', default_value='true'),
+        # Wake the arm, stow it and load its policy on the way to where it
+        # works (arm_station PREPARE); unload and sleep after the task.
+        DeclareLaunchArgument('prepare_arm', default_value='true'),
+        # The base may drive while the policy loads from the stow pose
+        # (the arms do not move) ...
+        DeclareLaunchArgument('load_while_driving', default_value='true'),
+        # ... and while the arms move to the stow pose (they DO move:
+        # false keeps the base still until they are there).
+        DeclareLaunchArgument('stow_while_driving', default_value='true'),
         # A second wake word from further off straight ahead than this
         # (degrees) turns the robot again. 0 switches that off.
         DeclareLaunchArgument('realign_min_deg', default_value='20.0'),

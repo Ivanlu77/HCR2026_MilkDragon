@@ -38,6 +38,11 @@ from xlerobot_interfaces.msg import ArmStationStatus, RobotState, TaskStatus
 # The arms may be out (or about to move): the base must not drive.
 ARM_BUSY_STATES = ('LOADING', 'RUNNING', 'STOWING', 'UNLOADING', 'HOLDING',
                    'MOVING')
+# Loading or unloading a policy does not move the arms: started from the
+# stow pose (the station's arms_stowed), they stay there. With
+# ``load_counts_stowed`` the base may drive meanwhile, so the policy can
+# load on the way to where it acts.
+STILL_STATES = ('LOADING', 'UNLOADING')
 
 
 class RobotStateTracker:
@@ -45,13 +50,19 @@ class RobotStateTracker:
 
     def __init__(self, tray_loaded=False, odom_timeout_s=0.5,
                  station_timeout_s=1.5, stopped_linear=0.01,
-                 stopped_angular=0.03, clock=time.monotonic):
+                 stopped_angular=0.03, load_counts_stowed=False,
+                 moving_counts_stowed=False, clock=time.monotonic):
         self.clock = clock
         self.loaded = bool(tray_loaded)
         self.empty_since = clock()
         self.odom_timeout = float(odom_timeout_s)
         self.station_timeout = float(station_timeout_s)
         self.stopped = (float(stopped_linear), float(stopped_angular))
+        self.load_counts_stowed = bool(load_counts_stowed)
+        # True: arms on their way to the stow pose (MOVING) count as
+        # stowed, so the base drives while they go there. The arms move
+        # while the base does: only where nothing is within their reach.
+        self.moving_counts_stowed = bool(moving_counts_stowed)
         self.base_speed = None
         self.base_at = None
         self.stop_active = False
@@ -140,12 +151,15 @@ class RobotStateTracker:
                 and self.base_speed[1] <= self.stopped[1]
             )
         station = self.station_fresh()
-        if station is not None and station.arms_stowed_valid:
+        if station is None:
+            return fields
+        if station.state == 'MOVING' and self.moving_counts_stowed:
+            fields['arms_stowed_valid'] = fields['arms_stowed'] = True
+        elif station.arms_stowed_valid:
+            busy = station.state in ARM_BUSY_STATES and not (
+                self.load_counts_stowed and station.state in STILL_STATES)
             fields['arms_stowed_valid'] = True
-            fields['arms_stowed'] = (
-                bool(station.arms_stowed)
-                and station.state not in ARM_BUSY_STATES
-            )
+            fields['arms_stowed'] = bool(station.arms_stowed) and not busy
         return fields
 
 
@@ -161,6 +175,10 @@ class RobotStateNode(Node):
         declare('station_timeout_s', 1.5)
         declare('stopped_linear', 0.01)    # m/s
         declare('stopped_angular', 0.03)   # rad/s
+        # See RobotStateTracker: may the base drive while a policy loads
+        # (or unloads) from the stow pose, and while the arms go to it.
+        declare('load_counts_stowed', False)
+        declare('moving_counts_stowed', False)
 
         def value(name):
             return self.get_parameter(name).value
@@ -171,6 +189,8 @@ class RobotStateNode(Node):
             station_timeout_s=value('station_timeout_s'),
             stopped_linear=value('stopped_linear'),
             stopped_angular=value('stopped_angular'),
+            load_counts_stowed=value('load_counts_stowed'),
+            moving_counts_stowed=value('moving_counts_stowed'),
         )
         self.publisher = self.create_publisher(RobotState, '/robot/state', 10)
         self.create_subscription(

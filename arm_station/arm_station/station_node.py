@@ -8,7 +8,8 @@ The policy is kept loaded between runs by a worker process
 a policy. See README.md for the checks and the reasons to stop.
 
 * ``/arm_station/command`` (``ArmCommand.srv``): LOAD / START / STOP /
-  UNLOAD by hand (the console's Arm workspace).
+  UNLOAD by hand (the console's Arm workspace); PREPARE / SLEEP from the
+  Task Manager (below).
 * ``/manipulation/execute`` (``ArmTask.action``): a task's arm operation:
   load its policy if needed, run it, wait for the arms to come back.
 * ``/arm/head/image/compressed`` in: the head camera, served to LeRobot as
@@ -26,8 +27,20 @@ a policy. See README.md for the checks and the reasons to stop.
   space, no path planning; STOP or the soft stop ends it holding, the hard
   stop kills it holding). Only with no policy loaded (the worker owns the
   servo boards then).
+
+Asleep and awake (``sleep_when_idle``): asleep, the station takes no head
+pictures (``/arm/head/enable`` false, so arm_head_camera makes none) and
+does not read the arms every ``idle_check_s``; its state is ASLEEP. It
+wakes for anything that needs the arms: PREPARE, LOAD, a task's goal.
+PREPARE ``operation`` (the Task Manager, as the base sets off for the
+place where the arm works) wakes it, moves the arms to the stow pose if
+they are not known to be there, and loads the policy, all while the base
+drives; the goal on arrival then starts at once. SLEEP (after the task's
+last arm operation) unloads the policy and puts the station back to sleep.
+An UNLOAD by hand does too.
 """
 
+from dataclasses import replace
 from datetime import datetime
 import json
 import os
@@ -65,6 +78,7 @@ STATION_STATE = {
     'RETURNING': 'STOWING', 'UNLOADING': 'UNLOADING', 'FAILED': 'FAULT',
 }
 BUSY_WORKER = ('LOADING', 'RUNNING', 'RETURNING', 'UNLOADING')
+MOVE_WAIT_S = 120.0  # a move to the stow pose, at most
 OVERRUN_S = 10.0     # a run this far past its duration is stopped here
 
 
@@ -100,18 +114,22 @@ class ArmStation(Node):
         self.main = Rate()
         self.base_stopped = False
         self.relay = HeadRelay(self.config.head_zmq_port)
-        group = ReentrantCallbackGroup()
-
-        self.create_subscription(
-            CompressedImage, '/arm/head/image/compressed',
-            lambda message: self.relay.publish(message.data),
-            qos_profile_sensor_data, callback_group=group)
-        self.create_subscription(
-            RobotState, '/robot/state', self._on_robot_state, 10,
-            callback_group=group)
+        group = self.group = ReentrantCallbackGroup()
         latched = QoSProfile(
             depth=1, reliability=ReliabilityPolicy.RELIABLE,
             durability=DurabilityPolicy.TRANSIENT_LOCAL)
+        self.awake = False
+        self.head_sub = None
+        self.wake_lock = threading.Lock()
+        self.head_enable_pub = self.create_publisher(
+            Bool, '/arm/head/enable', latched)
+        self.move_done = threading.Event()
+        self.move_done.set()
+        self.prep_thread = None
+        self.prep_gen = 0           # a PREPARE or SLEEP after it cancels it
+        self.create_subscription(
+            RobotState, '/robot/state', self._on_robot_state, 10,
+            callback_group=group)
         self.create_subscription(
             Bool, '/safety/stop_active', self._on_stop, latched,
             callback_group=group)
@@ -145,8 +163,101 @@ class ArmStation(Node):
             f'Arm station ready ({path}); policies: '
             + (', '.join(f'{op} ({kind})' for op, kind in ready.items())
                or 'none')
-            + f'; stow pose {"set" if self._stow() else "NOT set"}')
+            + f'; stow pose {"set" if self._stow() else "NOT set"}'
+            + ('; asleep until a task needs the arms'
+               if self.config.sleep_when_idle else ''))
+        if self.config.sleep_when_idle:
+            self.head_enable_pub.publish(Bool(data=False))
+        else:
+            self._wake()
+        # Once, so that whether the arms are stowed is known while asleep.
         threading.Thread(target=self._check, daemon=True).start()
+
+    # ---- asleep and awake ------------------------------------------------
+
+    def _wake(self, wait_head_s=0.0):
+        """Take head pictures again; wait up to wait_head_s for them."""
+        with self.wake_lock:
+            if not self.awake:
+                self.awake = True
+                self.head_sub = self.create_subscription(
+                    CompressedImage, '/arm/head/image/compressed',
+                    lambda message: self.relay.publish(message.data),
+                    qos_profile_sensor_data, callback_group=self.group)
+                self.head_enable_pub.publish(Bool(data=True))
+                self.get_logger().info('Awake: head pictures on')
+        deadline = time.monotonic() + wait_head_s
+        while time.monotonic() < deadline:
+            age = self.relay.received.age()
+            if age is not None and age <= self.config.head_timeout_s:
+                return
+            time.sleep(0.1)
+
+    def _sleep(self):
+        """Go to sleep if nothing needs the arms (sleep_when_idle)."""
+        if not self.config.sleep_when_idle:
+            return
+        if (self.is_stowed is None and self._loaded() is None
+                and not self._moving()):
+            # Asleep nothing reads them: know where they are first, or
+            # the base would not drive.
+            self._check()
+        prep = self.prep_thread
+        with self.wake_lock:
+            if (not self.awake or self.goal_active or self.holding
+                    or self._loaded() is not None
+                    or (prep is not None and prep.is_alive()
+                        and prep is not threading.current_thread())):
+                return
+            self.awake = False
+            self.destroy_subscription(self.head_sub)
+            self.head_sub = None
+            self.head_enable_pub.publish(Bool(data=False))
+            self.get_logger().info('Asleep: head pictures off')
+
+    def _prepare(self, operation, gen):
+        """PREPARE: wake, stow if needed, load. Runs in its own thread."""
+        canceled = lambda: gen != self.prep_gen     # noqa: E731
+        problem = ''
+        try:
+            self._wake()
+            if self.is_stowed is not True:
+                if not self._moving():      # else one is on its way there
+                    problem = self._stow_problem() or self._start_stow()
+                if not problem:
+                    self.move_done.wait(MOVE_WAIT_S)
+                    if not canceled() and self.is_stowed is not True:
+                        problem = 'NOT_STOWED_AFTER_MOVE'
+            if not problem and not canceled():
+                problem = self._load(operation, canceled)
+                if not problem:
+                    problem = self._wait_loaded(self.config.startup_s)
+        finally:
+            if canceled():
+                self.get_logger().info(f'Preparing {operation}: canceled')
+            elif problem:
+                self.get_logger().error(
+                    f'Preparing {operation} failed: {problem} (the goal '
+                    'tries again on arrival)')
+            else:
+                self.get_logger().info(
+                    f'Prepared: {operation} loaded, arms stowed')
+            if self._loaded() is None:
+                self._sleep()
+
+    def _go_to_sleep(self, gen):
+        """SLEEP: end a preparation, unload, sleep. In its own thread."""
+        prep = self.prep_thread
+        # A move to the stow pose ends on the pose: not stopped halfway.
+        self.move_done.wait(MOVE_WAIT_S)
+        if gen != self.prep_gen:
+            return      # a PREPARE came meanwhile
+        if self._loaded() is not None:
+            self._unload()
+        if prep is not None:
+            prep.join(self.config.startup_s + 60.0)
+        if gen == self.prep_gen:
+            self._sleep()
 
     # ---- inputs ------------------------------------------------------
 
@@ -221,7 +332,7 @@ class ArmStation(Node):
 
     def _idle_check(self):
         every = self.config.idle_check_s
-        if every <= 0 or self.goal_active or self.holding or self._loaded() \
+        if every <= 0 or not self.awake or self.goal_active or self.holding or self._loaded() \
                 or self._moving():
             return
         if self.reading_at is None or (
@@ -289,7 +400,7 @@ class ArmStation(Node):
 
     # ---- the policy: load, start, stop, unload --------------------------
 
-    def _load(self, operation):
+    def _load(self, operation, canceled=lambda: False):
         """Start loading ``operation``'s policy; return an error or ''."""
         with self.control:
             worker = self._loaded()
@@ -298,6 +409,8 @@ class ArmStation(Node):
                     'ARM_BUSY')
             if worker is not None and worker.state != 'READY':
                 return 'ARM_BUSY'
+            # LeRobot reads a head picture as it connects.
+            self._wake(max(5.0, 3.0 * self.config.head_timeout_s))
             problem = load_problem(self._inputs(), operation,
                                    self.config.head_timeout_s)
             if problem:
@@ -309,6 +422,10 @@ class ArmStation(Node):
             problem = check_problem(reading, self.is_stowed)
             if problem:
                 return problem
+            if canceled():
+                # The read takes long (a LeRobot process): a SLEEP may
+                # have come meanwhile.
+                return 'CANCELED'
             stamp = f'{datetime.now():%Y%m%d_%H%M%S}_{operation}'
             policy = self.config.policies[operation]
             self.worker = PolicyWorker(
@@ -349,6 +466,11 @@ class ArmStation(Node):
         if worker is None or not worker.alive():
             return
         self.get_logger().info(f'Unloading the {worker.operation} policy')
+        # Still loading (the arms do not move, and they were stowed to
+        # start it) or ready at the pose of the load: unloading, or killing
+        # it, leaves them where they are.
+        from_stow = worker.state == 'LOADING' or (
+            worker.state == 'READY' and bool(worker.at_start_pose))
         worker.unload()
         limit = self.config.unload_s
         if not worker.wait_for(lambda w: not w.alive(), limit):
@@ -359,7 +481,14 @@ class ArmStation(Node):
                 worker.kill()
                 worker.wait_for(lambda w: not w.alive(), 5.0)
         with self.lock:
-            self.is_stowed, self.reading_at = None, None   # read them again
+            if from_stow and worker.state in ('UNLOADED', 'FAILED'):
+                self.is_stowed = True
+            else:
+                self.is_stowed, self.reading_at = None, None  # read again
+
+    def _unload_and_sleep(self):
+        self._unload()
+        self._sleep()
 
     def _start(self, instruction, seconds):
         """Start a run of the loaded policy; return an error or ''."""
@@ -401,59 +530,66 @@ class ArmStation(Node):
     # ---- moving to the stow pose (no policy loaded) ---------------------
 
     def _on_go_stow(self, _request, response):
-        problem = ''
+        if self._refuse_if_loaded(response):
+            return response
+        problem = self._stow_problem() or self._start_stow()
+        response.success = not problem
+        response.message = problem or 'moving to the stow pose'
+        return response
+
+    def _stow_problem(self):
+        """Return why the arms cannot go to the stow pose now, or ''."""
         if self.estop_latched:
-            problem = 'ESTOP_LATCHED'
-        elif self.stop_active:
-            problem = 'SAFETY_STOP'
-        elif self.holding:
-            problem = 'ARM_BUSY'
-        elif self._refuse_if_loaded(response):
-            return response
-        elif self._stow() is None:
-            problem = 'NO_STOW_POSE'
-        else:
-            found = settings.devices(self.config)
-            if not (found['left_arm'] and found['right_arm']):
-                problem = 'ARM_NOT_CONNECTED'
-        if problem:
-            response.success = False
-            response.message = problem
-            return response
+            return 'ESTOP_LATCHED'
+        if self.stop_active:
+            return 'SAFETY_STOP'
+        if self.holding or self._moving():
+            return 'ARM_BUSY'
+        if self._loaded() is not None or self.goal_active:
+            return 'POLICY_LOADED'
+        if self._stow() is None:
+            return 'NO_STOW_POSE'
+        found = settings.devices(self.config)
+        if not (found['left_arm'] and found['right_arm']):
+            return 'ARM_NOT_CONNECTED'
+        return ''
+
+    def _start_stow(self):
+        """Start the move to the stow pose; return an error or ''."""
         command = settings.tool_command(self.config, 'stow') + [
             '--stow-file', str(Path(self.config.stow_file).expanduser()),
             '--speed', str(self.config.stow_speed_deg_s),
             '--min-s', str(self.config.stow_min_s)]
         # No read of the arms meanwhile; one in progress ends in seconds.
         if not self.serial.acquire(timeout=15.0):
-            response.success = False
-            response.message = 'the arms are being read: try again'
-            return response
+            return 'the arms are being read: try again'
         with self.lock:
             if self._moving():
                 self.serial.release()
-                response.success = False
-                response.message = 'already moving'
-                return response
+                return 'already moving'
             try:
+                self.move_done.clear()
                 self.mover = subprocess.Popen(
                     command, cwd=self.cwd, stdout=subprocess.PIPE,
                     stderr=subprocess.STDOUT, text=True,
                     start_new_session=True)
             except OSError as error:
+                self.move_done.set()
                 self.serial.release()
-                response.success = False
-                response.message = f'cannot start the move: {error}'
-                return response
+                return f'cannot start the move: {error}'
             self.detail = 'moving to the stow pose'
         threading.Thread(target=self._finish_move, args=(self.mover,),
                          daemon=True).start()
         self.get_logger().warn('Moving both arms to the stow pose')
-        response.success = True
-        response.message = 'moving to the stow pose'
-        return response
+        return ''
 
     def _finish_move(self, mover):
+        try:
+            self._finish_move_result(mover)
+        finally:
+            self.move_done.set()
+
+    def _finish_move_result(self, mover):
         try:
             output, _ = mover.communicate()
         finally:
@@ -544,6 +680,23 @@ class ArmStation(Node):
         elif self.goal_active:
             error = 'ARM_BUSY'
             message = "a task's arm operation is running"
+        elif command == 'PREPARE':
+            if operation not in settings.OPERATIONS:
+                error = 'UNKNOWN_OPERATION'
+            elif operation not in settings.ready_operations(self.config):
+                error = 'NO_POLICY'
+            else:
+                self.prep_gen += 1
+                self.prep_thread = threading.Thread(
+                    target=self._prepare, args=(operation, self.prep_gen),
+                    daemon=True)
+                self.prep_thread.start()
+                message = f'preparing {operation}: stow, load'
+        elif command == 'SLEEP':
+            self.prep_gen += 1
+            threading.Thread(target=self._go_to_sleep, args=(self.prep_gen,),
+                             daemon=True).start()
+            message = 'going to sleep'
         elif command == 'LOAD':
             if operation not in settings.OPERATIONS:
                 error = 'UNKNOWN_OPERATION'
@@ -563,7 +716,8 @@ class ArmStation(Node):
             if self._loaded() is None:
                 message = 'nothing was loaded'
             else:
-                threading.Thread(target=self._unload, daemon=True).start()
+                threading.Thread(target=self._unload_and_sleep,
+                                 daemon=True).start()
                 message = 'unloading: the arms go back, then torque off'
         else:
             error = 'UNKNOWN_COMMAND'
@@ -598,6 +752,12 @@ class ArmStation(Node):
         if operation not in settings.OPERATIONS:
             return self._finish(handle, operation, 'UNKNOWN_OPERATION')
         started = time.monotonic()
+        prep = self.prep_thread
+        if prep is not None and prep.is_alive():
+            # Stowing and loading since the base set off: let it finish.
+            self.get_logger().info(f'{operation}: waiting for the preparation')
+            prep.join(self.config.startup_s + MOVE_WAIT_S)
+        self._wake(max(5.0, 3.0 * self.config.head_timeout_s))
         # A run needs the base still and the main Jetson talking: say so
         # before spending the load.
         inputs = self._inputs()
@@ -699,6 +859,8 @@ class ArmStation(Node):
             message.state = 'MOVING'
         elif state in STATION_STATE:
             message.state = STATION_STATE[state]
+        elif not self.awake:
+            message.state = 'ASLEEP'
         else:
             message.state = 'IDLE'
         if state == 'FAILED' and not detail:
@@ -715,7 +877,9 @@ class ArmStation(Node):
             # The worker holds both arms: they answered when it connected.
             message.left_arm_responding = message.right_arm_responding = True
             message.check_age_s = 0.0
-            stowed = state == 'READY' and bool(loaded.at_start_pose)
+            # Unloading from the pose of the load only lets go of them.
+            stowed = (state in ('READY', 'UNLOADING')
+                      and bool(loaded.at_start_pose))
         elif reading is not None:
             message.left_arm_responding = bool(
                 (reading.get('left') or {}).get('responding'))
@@ -757,8 +921,10 @@ class ArmStation(Node):
             message.run_elapsed_s = -1.0 if elapsed is None else elapsed
             message.run_duration_s = float(worker.duration_s)
             message.instruction = worker.instruction
+        # Asleep there are no head pictures; a load wakes it for them.
         message.load_blocker = load_problem(
-            inputs, head_timeout_s=self.config.head_timeout_s)
+            inputs if self.awake else replace(inputs, head_age_s=0.0),
+            head_timeout_s=self.config.head_timeout_s)
         if loaded is None or state != 'READY':
             message.start_blocker = ('NOT_LOADED' if loaded is None
                                      else 'ARM_BUSY')
@@ -771,6 +937,7 @@ class ArmStation(Node):
         self._stop_move(hard=False)
         if self._loaded() is not None:
             self._unload()
+        self.head_enable_pub.publish(Bool(data=False))
         self.relay.close()
 
 

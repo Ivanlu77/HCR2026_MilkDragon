@@ -304,7 +304,8 @@ def generate_launch_description():
         DeclareLaunchArgument('use_compass', default_value='auto'),
         # auto: on in the odom modes that fuse the BNO08x board.
         DeclareLaunchArgument('use_bno', default_value='auto'),
-        DeclareLaunchArgument('odom_paths', default_value='true'),
+        # true: odom_paths draws each odometry source's track (rviz only).
+        DeclareLaunchArgument('odom_paths', default_value='false'),
         OpaqueFunction(function=check_odom_mode),
         # Empty accepts compass packets from any sender.
         DeclareLaunchArgument('phone_ip', default_value=''),

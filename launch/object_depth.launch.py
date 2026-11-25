@@ -58,6 +58,8 @@ def generate_launch_description():
                 LaunchConfiguration('rate_hz'), value_type=float),
             'center_fraction': ParameterValue(
                 LaunchConfiguration('center_fraction'), value_type=float),
+            'start_awake': ParameterValue(
+                LaunchConfiguration('start_awake'), value_type=bool),
             **slots,
         }],
     )
@@ -82,6 +84,8 @@ def generate_launch_description():
         # Depth is the median over this central share of each box.
         DeclareLaunchArgument('center_fraction', default_value='0.3'),
         DeclareLaunchArgument('controller', default_value='true'),
+        # false: no images taken until a fine positioning wakes it.
+        DeclareLaunchArgument('start_awake', default_value='true'),
         # Empty: the one `model` / `target` above.
         DeclareLaunchArgument('slots_file', default_value=''),
         node,

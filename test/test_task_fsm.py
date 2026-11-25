@@ -24,6 +24,7 @@ class FakeIo:
         self.align_up = True
         self.goals = []
         self.cancels = 0
+        self.arm_calls = []
         self.statuses = []
         self.events = []
         self.state = None
@@ -54,6 +55,12 @@ class FakeIo:
         self.goals.append(
             ('arm', command_id, operation, target_id, object_name)
         )
+
+    def prepare_arm(self, operation):
+        self.arm_calls.append(('prepare', operation))
+
+    def sleep_arm(self):
+        self.arm_calls.append(('sleep',))
 
     def cancel_active(self):
         self.cancels += 1
@@ -937,3 +944,66 @@ def test_no_back_off_when_the_distance_is_zero(setup):
     finish(fsm, io)               # box
     finish(fsm, io)               # pick
     assert io.goals[-1][2:4] == ('WAYPOINT', 'user_delivery')
+
+
+# ---- the arm wakes on the way and sleeps afterwards ----------------------
+
+def test_arm_prepares_while_driving_to_its_operation(setup):
+    """The drive to the switch wakes the arm; after its operation it sleeps."""
+    fsm, io, _ = setup
+    fsm.submit('TURN_OFF_LIGHT')
+    assert io.goals[-1][2:4] == ('WAYPOINT', 'light_switch')
+    assert io.arm_calls == [('prepare', 'TURN_OFF_LIGHT')]
+    finish(fsm, io)
+    assert fsm.state == 'MANIPULATING'
+    finish(fsm, io)
+    # The last arm operation of the task is done: back to sleep at once,
+    # not after the drive home.
+    assert io.arm_calls[-1] == ('sleep',)
+    assert fsm.state == 'RETURNING'
+    finish(fsm, io)
+    assert io.arm_calls == [('prepare', 'TURN_OFF_LIGHT'), ('sleep',)]
+
+
+def test_only_the_drive_to_the_arm_prepares_it(setup):
+    """THROW_TRASH: the drive to the user does not, the one to the bin does."""
+    fsm, io, _ = setup
+    fsm.submit('THROW_TRASH')
+    assert io.goals[-1][2:4] == ('WAYPOINT', 'user_delivery')
+    assert io.arm_calls == []
+    finish(fsm, io)
+    fsm.control('', 'CONFIRM')
+    assert io.goals[-1][2:4] == ('WAYPOINT', 'rubbish_bin')
+    assert io.arm_calls == [('prepare', 'DROP_TRASH')]
+
+
+def test_a_task_that_woke_the_arm_puts_it_to_sleep_however_it_ends(setup):
+    """Canceled on the way, or failed: the arm goes back to sleep."""
+    fsm, io, _ = setup
+    fsm.submit('TURN_OFF_LIGHT')
+    fsm.control('', 'CANCEL')
+    finish(fsm, io)
+    assert fsm.state == 'IDLE'
+    assert io.arm_calls == [('prepare', 'TURN_OFF_LIGHT'), ('sleep',)]
+    io.arm_calls.clear()
+    fsm.submit('TURN_OFF_LIGHT')
+    finish(fsm, io, success=False, error='NAV_FAILED')
+    assert fsm.state == 'FAILED'
+    assert io.arm_calls == [('prepare', 'TURN_OFF_LIGHT'), ('sleep',)]
+
+
+def test_preparing_the_arm_can_be_switched_off():
+    """prepare_arm false (or no arm): the goal on arrival loads by itself."""
+    for config in (FsmConfig(back_off_m=0.0, prepare_arm=False),
+                   FsmConfig(back_off_m=0.0, use_arm=False)):
+        io = FakeIo()
+        fsm = TaskFsm(io, config, FakeClock())
+        fsm.submit('TURN_OFF_LIGHT')
+        finish(fsm, io)
+        if config.use_arm:
+            assert io.goals[-1][0] == 'arm'
+            finish(fsm, io)
+        finish(fsm, io)
+        assert fsm.state == 'IDLE'
+        # The arm goal woke it, so it is still put to sleep after it.
+        assert io.arm_calls == ([('sleep',)] if config.use_arm else [])

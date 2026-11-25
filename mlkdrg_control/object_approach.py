@@ -343,6 +343,9 @@ def main(args=None):
                                      self.on_enable, 10)
             self.select_pub = self.create_publisher(
                 String, '/object_depth/select', 10)
+            # object_depth sleeps between positionings: wake it for one.
+            self.detector_pub = self.create_publisher(
+                Bool, '/object_depth/enable', 10)
             self.create_subscription(String, '/object_depth/select',
                                      self.on_select, 10)
             self.create_service(Trigger, '~/capture_reference',
@@ -457,6 +460,8 @@ def main(args=None):
                 self.get_logger().warn('No reference saved; not enabling.')
                 return
             self.enabled = on
+            if on:
+                self.detector_pub.publish(Bool(data=True))
             self.strafe.reset()
             self.drive.reset()
             self.counts.clear()
@@ -482,6 +487,7 @@ def main(args=None):
             timeout = (goal.timeout_s if goal.timeout_s > 0
                        else self.p['goal_timeout_s'])
             error = ''
+            self.detector_pub.publish(Bool(data=True))
             try:
                 if '' not in self.sites and not self.select(goal.waypoint):
                     error = 'NO_MODEL'
@@ -522,6 +528,7 @@ def main(args=None):
             finally:
                 # Always off afterwards, or Nav2 could not drive.
                 self.set_enabled(False)
+                self.detector_pub.publish(Bool(data=False))
                 self.busy = False
 
             if self.estimate is not None:

@@ -30,7 +30,12 @@ bt_navigator:
     robot_base_frame: base_link
     odom_topic: /odometry/filtered
     bt_loop_duration: 10
-    default_server_timeout: 20
+    # How long (ms) a BT node waits for planner_server / controller_server
+    # to accept its goal. Nav2's 20 ms is too short on this Jetson under
+    # load (6 cores, load ~20): the goal was aborted within 0.5-2 s with
+    # "Timed out while waiting for action server to acknowledge goal
+    # request for follow_path / compute_path_to_pose".
+    default_server_timeout: 500
     wait_for_service_timeout: 1000
     action_server_result_timeout: 900.0
     navigators: ["navigate_to_pose", "navigate_through_poses"]

@@ -11,6 +11,12 @@
 # STOP    end the run: the arms go back to where they were at LOAD and
 #         hold there; the model stays loaded.
 # UNLOAD  go back, let go of the arms (torque off), free the GPU.
+# PREPARE (the Task Manager, as the base sets off for the place where the
+#         arm works) wake the station, move the arms to the stow pose if
+#         they are not known to be there, load `operation`'s checkpoint.
+#         Answers at once; the work goes on while the base drives.
+# SLEEP   end a PREPARE, unload, and stop the head pictures until the
+#         arms are needed again.
 string command
 string operation
 string instruction

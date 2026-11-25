@@ -59,6 +59,10 @@ class Config:
     # A task's goal loads the policy when needed; afterwards keep it loaded
     # (the next one starts at once, the arms hold with torque on) or not.
     keep_loaded: bool = True
+    # Asleep (no head pictures, no reading the arms) until something needs
+    # the arms: a PREPARE, a LOAD, a task's goal. SLEEP (or an unload)
+    # puts it back to sleep. False: always awake, as before.
+    sleep_when_idle: bool = True
     unload_s: float = 20.0          # going back + letting go, at most
     log_dir: str = '~/.ros/arm_station_logs'
     policies: dict = field(default_factory=dict)    # operation -> Policy

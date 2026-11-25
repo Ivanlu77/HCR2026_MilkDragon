@@ -100,6 +100,41 @@ def test_robot_state_reports_an_arm_at_work_as_not_stowed():
     assert not tracker.state()['arms_stowed_valid']
 
 
+def test_robot_state_lets_the_base_drive_while_the_arm_gets_ready():
+    # Off (the default): loading, unloading and moving are all "not stowed".
+    tracker = RobotStateTracker(clock=Clock())
+    for state in ('LOADING', 'UNLOADING', 'MOVING'):
+        tracker.station_status(station(state=state, arms_stowed=True))
+        assert not tracker.state()['arms_stowed']
+    # Loading or unloading from the stow pose leaves the arms there.
+    tracker = RobotStateTracker(clock=Clock(), load_counts_stowed=True)
+    for state in ('LOADING', 'UNLOADING'):
+        tracker.station_status(station(state=state, arms_stowed=True))
+        assert tracker.state()['arms_stowed']
+        tracker.station_status(station(state=state, arms_stowed=False))
+        assert not tracker.state()['arms_stowed']
+    for state in ('MOVING', 'RUNNING', 'HOLDING'):
+        tracker.station_status(station(state=state, arms_stowed=True))
+        assert not tracker.state()['arms_stowed']
+    # On their way to the stow pose, whatever was known before.
+    tracker = RobotStateTracker(clock=Clock(), moving_counts_stowed=True)
+    tracker.station_status(station(state='MOVING', arms_stowed=False,
+                                   arms_stowed_valid=False))
+    state = tracker.state()
+    assert state['arms_stowed_valid'] and state['arms_stowed']
+    # Asleep, the station says what it last read.
+    tracker.station_status(station(state='ASLEEP', arms_stowed=True))
+    assert tracker.state()['arms_stowed']
+
+
+def test_console_head_camera_is_off_while_the_arm_sleeps():
+    summary = console_arm.station_summary(
+        station(state='ASLEEP', head_image_hz=0.0), 0.2, 0.0)
+    rows = console_arm.checks(summary, '127.0.0.1', None, 0.0, local=True)
+    assert statuses(rows)['arm_head'] == 'off'
+    assert statuses(rows)['arm_station'] == 'ok'
+
+
 def test_robot_state_base_moving_stale_and_stopped():
     clock = Clock()
     tracker = RobotStateTracker(clock=clock)

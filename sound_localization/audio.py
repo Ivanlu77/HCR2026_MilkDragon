@@ -78,6 +78,9 @@ class AudioCapture:
         self.device = None
         self.error = ""
         self.running = False
+        # True: capture off (no arecord, no processing) until set back to
+        # False. The voice node sets it while the robot drives.
+        self.paused = False
         self.play_mode = None
         self.playback_error = ""
         self.proc = None
@@ -580,6 +583,12 @@ class AudioCapture:
 
     def _run(self):
         while self.running:
+            if self.paused:
+                if self.proc is not None:
+                    self._stop_capture()
+                    self.device = None
+                time.sleep(0.1)
+                continue
             try:
                 if self.proc is None:
                     self._start_capture()

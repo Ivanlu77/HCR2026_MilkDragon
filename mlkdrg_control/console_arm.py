@@ -221,7 +221,11 @@ def checks(summary, host, ping_ok, head_sent_hz, local=False):
             '' if summary['wrist'][side] else 'Check its USB cable'))
 
     received = summary['head_hz']
-    if head_sent_hz <= 0:
+    if state == 'ASLEEP':
+        rows.append(('arm_head', 'Head camera to the arm Jetson', 'off',
+                     "off while the arm sleeps (on for a task's arm step)",
+                     ''))
+    elif head_sent_hz <= 0:
         rows.append(('arm_head', 'Head camera to the arm Jetson', 'error',
                      'not sent from here',
                      'arm_head_camera needs the OAK-D driver running'))

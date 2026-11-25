@@ -34,8 +34,9 @@ hooks to the Task Manager:
   (10 Hz) and every wake word on ``/voice/wake_heard``, both JSON in a
   ``std_msgs/String``. With ``wake_test`` true a wake word is only
   reported there: the Task Manager is not told, nothing turns, nothing
-  is recorded. ``threshold`` and ``min_doa_confidence`` can be changed
-  while running.
+  is recorded. ``threshold``, ``threshold_milk_dragon``,
+  ``threshold_nailong`` and ``min_doa_confidence`` can be changed while
+  running.
 * The wake word says what the robot waits for (``gaze_wake_words``):
 
   - "Milk Dragon": a spoken command. The gaze camera stays closed and
@@ -78,6 +79,8 @@ from urllib.parse import urlparse
 from action_msgs.msg import GoalStatus, GoalStatusArray
 from geometry_msgs.msg import Twist
 from mlkdrg_control import direction_calibration, gaze_fusion, task_parser
+from mlkdrg_control import wake_thresholds
+from mlkdrg_control.wake_thresholds import wake_key, WAKE_KEYS
 from mlkdrg_control.xvf_service import default_repo_dir, MicService
 import rclpy
 from rclpy.executors import ExternalShutdownException
@@ -140,6 +143,10 @@ class VoiceNode(Node):
         declare('mic', '')
         declare('speaker', '')
         declare('threshold', 0.20)
+        # Per wake word (WAKE_KEYS); 0 or less uses threshold. They start
+        # as saved by the console's Apply button (wake_thresholds.py).
+        for key, value in wake_thresholds.load().items():
+            declare(f'threshold_{key}', value)
         # Also check each short stretch of speech for 奶龙 / Milk Dragon
         # with the clip classifier (voice/wake_clip.py). Off by default:
         # it still takes much ordinary speech for a wake word. Its
@@ -164,6 +171,11 @@ class VoiceNode(Node):
         declare('speak', True)
         # Answer a wake word with a small left-right turn of the base.
         declare('wake_wiggle', True)
+        # While the base drives, wake words are ignored anyway. False: also
+        # stop listening for "stop" (the keyword spotter) and turn the
+        # microphone off (capture, denoiser, direction reads), to save the
+        # CPU; the robot then cannot be stopped by voice while it drives.
+        declare('stop_word_while_driving', False)
         # Test the wake word and direction alone: report, start nothing.
         declare('wake_test', False)
         declare('wiggle_speed', 0.6)      # rad/s
@@ -222,8 +234,9 @@ class VoiceNode(Node):
         # read from them on every block, so changing them takes effect.
         self.args = None
         self.calibration = None
-        self.live = {'score': 0.0, 'word': '', 'direction': None,
-                     'scored_at': None}
+        self.live = {'score': 0.0, 'word': '', 'scores': {},
+                     'direction': None, 'scored_at': None}
+        self.wake_models = set()      # openWakeWord model names seen
         self.live_lock = threading.Lock()
         self.live_pub = self.create_publisher(String, '/voice/live', 10)
         self.wake_pub = self.create_publisher(
@@ -233,6 +246,12 @@ class VoiceNode(Node):
                        durability=DurabilityPolicy.TRANSIENT_LOCAL))
         self.create_timer(LIVE_PERIOD, self._publish_live)
         self.driving = {}    # action name -> whether a goal is running
+        # The microphone is off while the base drives (_quiet_check): the
+        # in-process mic service and the voice loop's audio reader.
+        self.mic_quiet = False
+        self.mic_service = None
+        self.audio_source = None
+        self.create_timer(0.25, self._quiet_check)
 
         self.wake_client = self.create_client(Wake, '/interaction/wake')
         self.submit_client = self.create_client(SubmitTask, '/task/submit')
@@ -384,10 +403,33 @@ class VoiceNode(Node):
                 time.sleep(0.05)
             self.wiggling.release()
 
+    def _quiet_check(self):
+        """Turn the microphone off while the base drives, back on after."""
+        quiet = self.navigating() and not bool(self.get_parameter(
+            'stop_word_while_driving').value)
+        if quiet == self.mic_quiet:
+            return
+        self.mic_quiet = quiet
+        self._pause_mic()
+        self.report('Microphone off while the robot drives' if quiet
+                    else 'Microphone on')
+
+    def _pause_mic(self):
+        for part in (self.mic_service, self.audio_source):
+            if part is not None and hasattr(part, 'set_paused'):
+                part.set_paused(self.mic_quiet)
+
     def on_event(self, name, **data):
         """Take one event from the voice loop."""
+        if name == 'audio':
+            self.audio_source = data['source']
+            self._pause_mic()
+            return None
         if name == 'paused':
             return self.navigating()
+        if name == 'deaf':
+            return (self.navigating() and not bool(self.get_parameter(
+                'stop_word_while_driving').value))
         if name == 'ready':
             self.say_out_loud = data['say']
             return None
@@ -413,6 +455,12 @@ class VoiceNode(Node):
                 live = self.live
                 if data['score'] >= live['score'] or live['word'] == '':
                     live['score'], live['word'] = data['score'], data['word']
+                scores = data.get('scores') or {data['word']: data['score']}
+                for model, value in scores.items():
+                    key = wake_key(model) or model
+                    live['scores'][key] = max(live['scores'].get(key, 0.0),
+                                              value)
+                self.wake_models.update(scores)
                 live['direction'] = data['direction']
                 live['scored_at'] = time.monotonic()
             return None
@@ -671,17 +719,31 @@ class VoiceNode(Node):
         self.wake_pub.publish(String(data=json.dumps(heard)))
         return ignored
 
+    def wake_thresholds(self):
+        """Return the threshold of each WAKE_KEYS wake word."""
+        base = float(self.get_parameter('threshold').value)
+        values = {}
+        for key in WAKE_KEYS:
+            value = float(self.get_parameter(f'threshold_{key}').value)
+            values[key] = value if value > 0 else base
+        return values
+
     def _publish_live(self):
         """Publish the live wake score and direction (/voice/live)."""
         param = self.get_parameter
+        thresholds = self.wake_thresholds()
         if self.args is not None:
             self.args.threshold = float(param('threshold').value)
+            self.args.thresholds = {
+                model: thresholds[wake_key(model)]
+                for model in list(self.wake_models) if wake_key(model)}
             self.args.min_doa_confidence = float(
                 param('min_doa_confidence').value)
         now = time.monotonic()
         with self.live_lock:
             live = dict(self.live)
             self.live['score'], self.live['word'] = 0.0, ''
+            self.live['scores'] = {}
         direction = live['direction']
         calibrated = self.calibration
         message = {
@@ -689,6 +751,8 @@ class VoiceNode(Node):
             'paused': self.navigating(),
             'test': bool(param('wake_test').value),
             'threshold': float(param('threshold').value),
+            'thresholds': thresholds,
+            'scores': live['scores'],
             'min_confidence': float(param('min_doa_confidence').value),
             'score': live['score'], 'word': live['word'],
             'score_age_s': (None if live['scored_at'] is None
@@ -927,6 +991,8 @@ class VoiceNode(Node):
                 min_energy=float(param('min_doa_energy').value),
             ).start()
             time.sleep(1.5)  # first audio blocks and direction readings
+            self.mic_service = service
+            self._pause_mic()
 
         sign = int(param('doa_sign').value)
         if sign == 0:

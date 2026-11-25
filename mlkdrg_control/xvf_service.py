@@ -84,6 +84,7 @@ class MicService:
         self.url = f'http://{host}:{port}'
         self.direction_error = None
         self.min_energy = min_energy
+        self.paused = False
         if offset_deg is not None:
             # The calibrated front, whatever orientation.json says.
             tracker = server.audio.speaker_tracker
@@ -97,6 +98,16 @@ class MicService:
             threading.Thread(target=target, daemon=True).start()
         return self
 
+    def set_paused(self, paused):
+        """
+        Stop (True) or restart (False) the microphone and direction reads.
+
+        Paused, the capture (arecord, its denoiser) and the USB direction
+        reads stop: nothing of the microphone uses the CPU.
+        """
+        self.paused = bool(paused)
+        self.server.audio.paused = self.paused
+
     def stop(self):
         """Stop everything started by :meth:`start`."""
         self.stopping.set()
@@ -109,6 +120,9 @@ class MicService:
         full_at = 0.0
         control = self.server.control
         while not self.stopping.is_set():
+            if self.paused:
+                self.stopping.wait(0.1)
+                continue
             try:
                 if device is None:
                     device = self.xvf_control.XVFControl()

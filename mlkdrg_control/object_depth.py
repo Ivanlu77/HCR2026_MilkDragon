@@ -32,6 +32,15 @@ reported. A slot name on
 ``/object_depth/select`` (``std_msgs/String``) makes it the active one;
 ``object_approach`` sends it at the start of each fine positioning. An
 unknown or empty slot switches detection off.
+
+Asleep (``start_awake`` false, as the task launch has it) the node does
+not even subscribe to the colour and depth images: taking 30 raw
+pictures a second into Python costs a good part of a core, for
+detections that only the fine positioning on arrival uses. The model
+stays loaded. ``/object_depth/enable`` (``std_msgs/Bool``) wakes it or
+puts it to sleep; selecting a slot with a model wakes it too.
+``object_approach`` wakes it as a positioning starts and puts it back to
+sleep when it ends.
 """
 
 import collections
@@ -119,7 +128,7 @@ def main(args=None):
     from rclpy.node import Node
     from rclpy.qos import qos_profile_sensor_data
     from sensor_msgs.msg import CameraInfo, Image
-    from std_msgs.msg import String
+    from std_msgs.msg import Bool, String
     from object_locator_interfaces.msg import DetectedObject
     from object_locator_interfaces.msg import DetectedObjectArray
 
@@ -148,6 +157,8 @@ def main(args=None):
             self.declare_parameter('image_topic', '/oak/rgb/image_raw')
             self.declare_parameter('depth_topic', '/oak/stereo/image_raw')
             self.declare_parameter('info_topic', '/oak/rgb/camera_info')
+            # False: asleep until /object_depth/enable or a slot select.
+            self.declare_parameter('start_awake', True)
 
             p = self.get_parameter
             self.min_conf = float(p('min_confidence').value)
@@ -202,6 +213,7 @@ def main(args=None):
                     model.overrides.get('imgsz') or 640)
                 for name, (model, _classes, _label) in self.slots.items()}
             self.active = next(iter(self.slots), None)
+            self.warm_up()
             self.get_logger().info(
                 f'YOLO on {device}, confidence >= {self.min_conf}, depth '
                 f'from the central {self.fraction:.0%} of each box; active: '
@@ -214,17 +226,16 @@ def main(args=None):
             self.K = None
             self.warned = set()
             self.last_log = 0.0
-            self.create_subscription(
-                Image, p('image_topic').value, self.on_rgb,
-                qos_profile_sensor_data)
-            self.create_subscription(
-                Image, p('depth_topic').value, self.on_depth,
-                qos_profile_sensor_data)
+            self.Bool = Bool
+            self.inputs = []        # the image subscriptions, while awake
             self.create_subscription(
                 CameraInfo, p('info_topic').value, self.on_info,
                 qos_profile_sensor_data)
             self.create_subscription(
                 String, '/object_depth/select', self.on_select, 10)
+            self.create_subscription(
+                Bool, '/object_depth/enable',
+                lambda msg: self.set_awake(msg.data), 10)
             self.det_pub = self.create_publisher(
                 DetectedObjectArray, '~/detections', 10)
             self.img_pub = self.create_publisher(Image, '~/image', 1)
@@ -232,6 +243,55 @@ def main(args=None):
             self.DetectedObjectArray = DetectedObjectArray
             self.Image = Image
             self.create_timer(1.0 / float(p('rate_hz').value), self.tick)
+            if bool(p('start_awake').value):
+                self.set_awake(True)
+            else:
+                self.get_logger().info(
+                    'Asleep until a fine positioning (/object_depth/enable)')
+
+        def warm_up(self):
+            """
+            Run each model once on a blank picture, now.
+
+            The first inference on the GPU sets up CUDA and compiles its
+            kernels: on the Orin, under load, that took 36 s. Asleep until
+            a fine positioning, that would happen during the positioning,
+            which gives up after a few seconds without a detection.
+            """
+            started = time.monotonic()
+            blank = np.zeros((400, 640, 3), np.uint8)   # the OAK-D's picture
+            done = set()
+            for name, (model, _classes, _label) in self.slots.items():
+                if id(model) in done:
+                    continue
+                done.add(id(model))
+                model.predict(blank, imgsz=self.sizes[name],
+                              device=self.device, verbose=False)
+            self.get_logger().info(
+                f'YOLO warmed up in {time.monotonic() - started:.1f} s')
+
+        def set_awake(self, on):
+            """Subscribe to the images (awake) or drop them (asleep)."""
+            if bool(on) == bool(self.inputs):
+                return
+            p = self.get_parameter
+            if on:
+                self.inputs = [
+                    self.create_subscription(
+                        self.Image, p('image_topic').value, self.on_rgb,
+                        qos_profile_sensor_data),
+                    self.create_subscription(
+                        self.Image, p('depth_topic').value, self.on_depth,
+                        qos_profile_sensor_data),
+                ]
+            else:
+                for subscription in self.inputs:
+                    self.destroy_subscription(subscription)
+                self.inputs = []
+                self.rgb = None
+                self.depths.clear()
+            self.get_logger().info('Awake: detecting' if on
+                                   else 'Asleep: no images taken')
 
         def warn_once(self, key, text):
             if key not in self.warned:
@@ -250,6 +310,8 @@ def main(args=None):
             if msg.data and slot is None:
                 self.get_logger().warn(
                     f"Slot '{msg.data}' has no model; detection off")
+            if slot is not None:
+                self.set_awake(True)
             if slot != self.active:
                 self.active = slot
                 self.get_logger().info('Active: ' + self.describe_active())
@@ -264,6 +326,8 @@ def main(args=None):
             self.K = [msg.k[0:3], msg.k[3:6], msg.k[6:9]]
 
         def tick(self):
+            if not self.inputs:
+                return      # asleep
             rgb_msg = self.rgb
             if rgb_msg is None or not self.depths or self.K is None:
                 missing = [n for n, v in (('colour', rgb_msg),

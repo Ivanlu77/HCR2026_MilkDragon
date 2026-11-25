@@ -41,7 +41,7 @@ from rclpy.parameter import Parameter
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 from xlerobot_interfaces.action import ApproachObject, ArmTask, MoveTo
 from xlerobot_interfaces.msg import RobotState, TaskStatus
-from xlerobot_interfaces.srv import SubmitTask, TaskControl, Wake
+from xlerobot_interfaces.srv import ArmCommand, SubmitTask, TaskControl, Wake
 
 # Tuple settings: ROS has no type for an empty list, so these are
 # declared without a default, and [''] clears one from the command line.
@@ -107,6 +107,8 @@ class TaskManager(Node):
         self.align_client = ActionClient(
             self, ApproachObject, '/object_approach/align'
         )
+        self.arm_command = self.create_client(
+            ArmCommand, '/arm_station/command')
         self.create_subscription(
             RobotState, '/robot/state', self._on_robot_state, 10
         )
@@ -244,6 +246,34 @@ class TaskManager(Node):
         self.get_logger().info(
             f'Arm: {operation}, instruction {goal.instruction!r}')
         self._send(self.arm_client, goal, command_id)
+
+    def prepare_arm(self, operation):
+        """Ask the arm station to stow and load while the base drives."""
+        self._arm_command('PREPARE', operation)
+
+    def sleep_arm(self):
+        """Ask the arm station to unload and sleep."""
+        self._arm_command('SLEEP')
+
+    def _arm_command(self, command, operation=''):
+        if not self.arm_command.service_is_ready():
+            self.get_logger().warn(
+                f'Arm {command}: /arm_station/command is not there')
+            return
+        request = ArmCommand.Request()
+        request.command = command
+        request.operation = operation
+        future = self.arm_command.call_async(request)
+
+        def done(future):
+            reply = future.result()
+            if reply is None or not reply.success:
+                self.get_logger().warn(
+                    f'Arm {command} {operation}: refused, '
+                    f'{reply.error if reply else "no answer"}')
+            else:
+                self.get_logger().info(f'Arm {command}: {reply.message}')
+        future.add_done_callback(done)
 
     def _load_instructions(self, path):
         """Read the arm's sentences; '' is the packaged file."""

@@ -245,6 +245,7 @@ def run(args, turner, on_event=None):
     directions = DirectionHistory(sign=args.doa_sign) if use_xvf else None
     if use_xvf:
         audio = XvfClient(args.xvf_url, blocks, BLOCK_SIZE, directions)
+        on_event("audio", source=audio)  # so the caller can pause it (set_paused) while nothing is listened for
     else:
         audio = sd.InputStream(samplerate=mic_rate, channels=min(2, mic_info["max_input_channels"]), dtype="int16",
                                device=mic, blocksize=round(BLOCK_SIZE * mic_rate / SAMPLE_RATE),
@@ -264,6 +265,7 @@ def run(args, turner, on_event=None):
     print(f"\nSay an openWakeWord wake word ({', '.join(wake_model.models)}). Press Ctrl+C to stop.")
     mode = "wake"         # wake -> respond (answer + turn) -> (beep) -> command -> wake
     response = None
+    deaf = False          # the last block was skipped (on_event("deaf"))
     def detect_keyword(samples):
         stream.accept_waveform(SAMPLE_RATE, samples)
         while spotter.is_ready(stream):
@@ -277,15 +279,20 @@ def run(args, turner, on_event=None):
     def detect_wake_word(samples, now):
         """Return (model name, score) when this block completes a wake word, else None."""
         audio = np.clip(np.rint(samples * 32768), -32768, 32767).astype(np.int16)
-        scores = wake_model.predict(audio)
+        scores = {word: float(value) for word, value in wake_model.predict(audio).items()}
         name = max(scores, key=scores.get)
-        score = float(scores[name])
+        score = scores[name]
         # For the console's wake-word test: every score, and where the sound is coming from right now.
-        on_event("score", word=name, score=score,
+        on_event("score", word=name, score=score, scores=scores,
                  direction=directions.estimate(now, LIVE_WINDOW) if directions else None)
-        if score >= args.threshold:
+        # Each model may have its own threshold (args.thresholds, set by the voice node); the others use
+        # args.threshold. Of the models past their threshold, the one furthest past it wins.
+        thresholds = getattr(args, "thresholds", None) or {}
+        margins = {word: value - thresholds.get(word, args.threshold) for word, value in scores.items()}
+        name = max(margins, key=margins.get)
+        if margins[name] >= 0:
             wake_model.reset()
-            return name, round(score, 3)
+            return name, round(scores[name], 3)
         return None
 
     def clip_wake(samples):
@@ -343,6 +350,15 @@ def run(args, turner, on_event=None):
                 now = time.monotonic()
                 if directions:
                     directions.set_listening(response is None and mode in ("wake", "command"))
+                # Nothing to listen for at all (the robot drives and the stop word is off then): skip even the
+                # keyword spotter. "wake" with no answer pending is the only mode this applies to.
+                if mode == "wake" and response is None and on_event("deaf"):
+                    if not deaf:
+                        deaf = True
+                        wake_model.reset()
+                        spotter.reset_stream(stream)
+                    continue
+                deaf = False
                 samples = block.astype(np.float32) / 32768
                 if mic_rate != SAMPLE_RATE:
                     samples = resample_poly(samples, SAMPLE_RATE // rate_divisor,

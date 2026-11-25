@@ -295,3 +295,24 @@ board; never give it as an arm port.
 The policy shares the GPU with navigation and the object detector: watch
 `tegrastats` during the first operations.
 
+**Asleep between operations** (`sleep_when_idle: true`). The station
+starts asleep: no head pictures (`/arm/head/enable` false, so
+`arm_head_camera` decodes nothing) and no reading of the arms every
+`idle_check_s`; its state is `ASLEEP`. The Task Manager wakes it on the
+drive to the place where the arm works (`prepare_arm:=true`, ArmCommand
+`PREPARE`): the arms go to the stow pose if they are not known to be
+there, and the policy loads, while the base drives. The goal on arrival
+then starts at once. After the task's last arm operation (or when the
+task ends any other way) `SLEEP` unloads the policy and the station goes
+back to sleep. A LOAD from the console wakes it too; an UNLOAD puts it to
+sleep.
+
+For the base to drive meanwhile, `robot_state` counts the arms as stowed
+while the policy loads or unloads from the stow pose
+(`load_while_driving:=true`; the arms do not move) and while they move to
+the stow pose (`stow_while_driving:=true`; they DO move while the base
+drives: set it to false to keep the base still until they are there).
+`object_depth` sleeps the same way (`start_awake:=false` in the task
+launch): it takes no images until `object_approach` starts a fine
+positioning.
+

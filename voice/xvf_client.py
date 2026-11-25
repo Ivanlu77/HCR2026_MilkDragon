@@ -21,6 +21,7 @@ AFTER_WAKE = 0.3      # seconds after it that still do (the trigger fires before
 MIN_SAMPLES = 3       # fewer direction readings than this lowers the confidence
 POLL_INTERVAL = 0.1   # the server refreshes its direction about every 0.15 s
 RETRY_DELAY = 1.0
+RESUME_GRACE = 5.0    # s after a pause in which a lost stream is expected (the server starts its capture again)
 
 
 class Rechunker:
@@ -108,6 +109,8 @@ class XvfClient:
         self.rechunker = Rechunker(block_size)
         self.directions = directions
         self.dropped = 0  # audio blocks the server sent that never arrived (a sequence gap)
+        self.paused = False  # set_paused: no reading, no polling
+        self.resumed_at = 0.0
         self.stopping = threading.Event()
         self.threads = [threading.Thread(target=self._read_audio, daemon=True),
                         threading.Thread(target=self._poll_direction, daemon=True)]
@@ -120,8 +123,17 @@ class XvfClient:
     def __exit__(self, *exc):
         self.stopping.set()
 
+    def set_paused(self, paused):
+        """Stop (True) or restart (False) reading audio and directions. The server is paused alongside."""
+        if self.paused and not paused:
+            self.resumed_at = time.monotonic()
+        self.paused = bool(paused)
+
     def _read_audio(self):
         while not self.stopping.is_set():
+            if self.paused:
+                self.stopping.wait(0.1)
+                continue
             previous = None
             self.rechunker.reset()
             try:
@@ -129,6 +141,8 @@ class XvfClient:
                     for line in response:
                         if self.stopping.is_set():
                             return
+                        if self.paused:
+                            break
                         block = json.loads(line)
                         if previous is not None and block["sequence"] != previous + 1:
                             self.dropped += max(block["sequence"] - previous - 1, 1)
@@ -137,12 +151,17 @@ class XvfClient:
                         for chunk in self.rechunker.push(base64.b64decode(block["pcm_base64"])):
                             self.blocks.put(chunk)
             except (URLError, OSError, ValueError) as e:
-                print(f"\nAudio stream lost ({e}), reconnecting...")
+                # A pause ends the stream, and the server takes a moment to capture again after it.
+                if not self.paused and time.monotonic() - self.resumed_at > RESUME_GRACE:
+                    print(f"\nAudio stream lost ({e}), reconnecting...")
             self.stopping.wait(RETRY_DELAY)
 
     def _poll_direction(self):
         failing = False
         while not self.stopping.is_set():
+            if self.paused:
+                self.stopping.wait(0.1)
+                continue
             try:
                 with urlopen(f"{self.url}/api/tracking", timeout=1) as response:
                     self.directions.add(json.load(response), time.monotonic())

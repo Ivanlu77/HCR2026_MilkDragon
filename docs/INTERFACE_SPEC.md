@@ -157,6 +157,8 @@ applicable".
 | `/robot/state` | `RobotState.msg` | `robot_state` → Task Manager, arm Jetson | tray and safety observations |
 | `/arm_station/status` | `ArmStationStatus.msg` | arm Jetson → `robot_state`, console | its devices, policies, arms stowed |
 | `/arm/head/image/compressed` | `sensor_msgs/CompressedImage` | `arm_head_camera` → arm Jetson | the head camera for the policy |
+| `/arm/head/enable` | `std_msgs/Bool` (latched) | `arm_station` → `arm_head_camera` | head pictures only while the arm is awake |
+| `/arm_station/command` | `ArmCommand.srv` | console, Task Manager → arm Jetson | LOAD / START / STOP / UNLOAD; PREPARE (stow and load while driving) / SLEEP |
 | `/task/status` | `TaskStatus.msg` | Task Manager → everyone | state, on every change |
 | `/gaze/decide`, `/gaze/release` | `GazeDecision.srv`, `std_srvs/Trigger` | voice → gaze | which table the user looked at; give the camera back ([GAZE.md](GAZE.md)) |
 

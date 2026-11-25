@@ -187,18 +187,28 @@ class GazeNode(Node):
             self.get_logger().warning(f'{field}: {problem}; home facing 180')
             self.home_facing = 180.0
 
+        # TF only while a session is wanted (_tf_on/_tf_off): a Python
+        # listener decodes every /tf message, about a fifth of a core on
+        # the Jetson with nothing to look at.
         self.tf = Buffer()
-        self.tf_listener = TransformListener(self.tf, self)
+        self.tf_listener = None
+        self.tf_since = 0.0
+        self.tf_lock = threading.Lock()
+        if self.keep_open:
+            self._tf_on()
         self.stop_client = self.create_client(
             Trigger, str(self.get_parameter('camera_stop_service').value),
             callback_group=self.group)
         self.start_client = self.create_client(
             Trigger, str(self.get_parameter('camera_start_service').value),
             callback_group=self.group)
-        self.create_subscription(
-            CameraInfo, str(self.get_parameter('camera_ready_topic').value),
-            lambda _message: self.camera_seen.set(),
-            qos_profile_sensor_data, callback_group=self.group)
+        if not self.own_camera:
+            # Only a lent camera waits for the driver's images again.
+            self.create_subscription(
+                CameraInfo,
+                str(self.get_parameter('camera_ready_topic').value),
+                lambda _message: self.camera_seen.set(),
+                qos_profile_sensor_data, callback_group=self.group)
         self.create_subscription(
             TaskStatus, '/task/status', self._on_status,
             QoSProfile(depth=10, reliability=ReliabilityPolicy.RELIABLE,
@@ -299,7 +309,10 @@ class GazeNode(Node):
         last_frame = None
         restart_at = None
         while rclpy.ok() and not self.stopping:
-            time.sleep(period)
+            idle = (self.session == 'idle' and not self.wanted
+                    and not self.keep_open)
+            # Idle: once a second is enough for the console (stale at 3 s).
+            time.sleep(max(period, 1.0) if idle else period)
             if self.port_problem:
                 # Not /pose: what answers there is the other program.
                 self._publish_state({}, problem=self.port_problem)
@@ -500,9 +513,38 @@ class GazeNode(Node):
                 f'{client.srv_name}: {result.message}')
         return result.success
 
+    def _tf_on(self):
+        """Listen to TF (again), with a fresh buffer: no stale poses."""
+        with self.tf_lock:
+            if self.tf_listener is None:
+                self.tf = Buffer()
+                self.tf_listener = TransformListener(self.tf, self)
+                self.tf_since = time.monotonic()
+
+    def _tf_off(self):
+        """Stop listening to TF unless a session still needs it."""
+        with self.tf_lock:
+            if (self.tf_listener is None or self.keep_open or self.wanted
+                    or self.session != 'idle'):
+                return
+            self.tf_listener.unregister()
+            self.tf_listener = None
+
+    def _wait_tf(self, frames, base, wait_s=1.0):
+        """Wait, after _tf_on, for the first of frames to reach TF."""
+        deadline = self.tf_since + wait_s
+        while time.monotonic() < deadline:
+            if self.tf.can_transform(frames[0], base, Time()):
+                return
+            time.sleep(0.05)
+
     def _robot_facing(self):
         """Return the facing for the field model, or None if unknown."""
-        for frame in self.get_parameter('heading_frames').value:
+        self._tf_on()
+        frames = list(self.get_parameter('heading_frames').value)
+        if frames:
+            self._wait_tf(frames, str(self.get_parameter('base_frame').value))
+        for frame in frames:
             try:
                 transform = self.tf.lookup_transform(
                     frame, str(self.get_parameter('base_frame').value),
@@ -553,6 +595,7 @@ class GazeNode(Node):
             if not self.wanted or self.session == 'running':
                 return
             self.session = 'acquiring'
+            self._tf_on()     # fills while the camera driver stops
             started = time.monotonic()
             stopped = None if self.own_camera else self._trigger(
                 self.stop_client, 10.0)
@@ -612,6 +655,12 @@ class GazeNode(Node):
 
     def _release(self):
         """Close the session and give the camera back. Returns a message."""
+        try:
+            return self._release_session()
+        finally:
+            self._tf_off()
+
+    def _release_session(self):
         with self.op_lock:
             if self.session == 'idle' and not self.driver_stopped:
                 return True, 'camera already with navigation'
