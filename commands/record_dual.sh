@@ -10,7 +10,7 @@ source "$PROJECT_ROOT/lerobot/.venv/bin/activate"
 REPO_ID="${1:-jay/recording_dual_so101_box}"
 TASK="${2:-Open the box and move the vial to the platform.}"
 DATASET_ROOT="$PROJECT_ROOT/data/$REPO_ID"
-RESUME=true
+RESUME=false
 [[ -f "$DATASET_ROOT/meta/info.json" ]] && RESUME=true
 RIGHT_WRIST_CAMERA="${RIGHT_WRIST_CAMERA:-/dev/video2}"
 LEFT_WRIST_CAMERA="${LEFT_WRIST_CAMERA:-/dev/video4}"

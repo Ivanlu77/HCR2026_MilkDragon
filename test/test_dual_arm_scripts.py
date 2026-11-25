@@ -12,6 +12,8 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def dry_run(script: str, *args: str) -> list[str]:
     env = {**os.environ, "DRY_RUN": "1"}
+    env.pop("LEFT_WRIST_CAMERA", None)
+    env.pop("RIGHT_WRIST_CAMERA", None)
     result = subprocess.run(
         ["bash", str(ROOT / "commands" / script), *args],
         cwd=ROOT,
@@ -40,8 +42,8 @@ class DualArmScriptsTest(unittest.TestCase):
         self.assertIn("--robot.right_arm_config.port=/dev/serial/by-id/usb-1a86_USB_Single_Serial_58CD176748-if00", args)
         self.assertIn("--teleop.left_arm_config.port=/dev/serial/by-id/usb-1a86_USB_Single_Serial_58FA092587-if00", args)
         self.assertIn("--teleop.right_arm_config.port=/dev/serial/by-id/usb-1a86_USB_Single_Serial_5A46084459-if00", args)
-        self.assertTrue(any(a.startswith("--robot.left_arm_config.cameras=") and "2.4.3:1.0" in a for a in args))
-        self.assertTrue(any(a.startswith("--robot.right_arm_config.cameras=") and "2.2:1.0" in a for a in args))
+        self.assertTrue(any(a.startswith("--robot.left_arm_config.cameras=") and "/dev/video4" in a for a in args))
+        self.assertTrue(any(a.startswith("--robot.right_arm_config.cameras=") and "/dev/video2" in a for a in args))
         self.assertTrue(any(a.startswith("--robot.cameras=") and "head" in a for a in args))
 
     def test_teleop_command_uses_same_pair(self):
@@ -52,8 +54,8 @@ class DualArmScriptsTest(unittest.TestCase):
         self.assertIn("--teleop.type=mixed_so_leader", args)
         self.assertIn("--robot.id=follower_arm", args)
         self.assertIn("--teleop.id=leader_arm", args)
-        self.assertTrue(any(a.startswith("--robot.left_arm_config.cameras=") and "2.4.3:1.0" in a for a in args))
-        self.assertTrue(any(a.startswith("--robot.right_arm_config.cameras=") and "2.2:1.0" in a for a in args))
+        self.assertTrue(any(a.startswith("--robot.left_arm_config.cameras=") and "/dev/video4" in a for a in args))
+        self.assertTrue(any(a.startswith("--robot.right_arm_config.cameras=") and "/dev/video2" in a for a in args))
 
 
 if __name__ == "__main__":

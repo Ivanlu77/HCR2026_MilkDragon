@@ -8,6 +8,14 @@ webctl/users.json
 webctl/.secret
 *.log
 
+# Local Python environments and generated tool state
+.venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+*.egg-info/
+*.bak
+
 # External repository checkout
 /lerobot/
 /XLeRobot/
