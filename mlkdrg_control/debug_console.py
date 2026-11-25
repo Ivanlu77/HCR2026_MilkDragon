@@ -105,6 +105,7 @@ from mlkdrg_control import (
     map_view,
     odom_modes,
     robot_env,
+    wake_thresholds,
 )
 from mlkdrg_control.nav_goal import RTABMAP_INFO
 from mlkdrg_control.xvf_service import default_repo_dir
@@ -567,7 +568,8 @@ class DebugConsole(Node):
         # The voice node's wake-word test (Debug > Voice): the live score
         # and direction, and the wake words heard.
         self.voice_live = None      # (arrival, message)
-        # (number, arrival, score) of every /voice/live, for the graph:
+        # (number, arrival, score, score of each wake word) of every
+        # /voice/live, for the graph:
         # the page asks every few tenths of a second for what is new.
         self.voice_scores = collections.deque(maxlen=200)
         self.voice_seq = 0
@@ -2392,7 +2394,8 @@ class DebugConsole(Node):
             self.voice_live = (now, live)
             self.voice_seq += 1
             self.voice_scores.append(
-                (self.voice_seq, now, float(live.get('score') or 0.0)))
+                (self.voice_seq, now, float(live.get('score') or 0.0),
+                 dict(live.get('scores') or {})))
 
     def _on_wake_heard(self, message):
         try:
@@ -2422,20 +2425,32 @@ class DebugConsole(Node):
             if self.voice_live is not None:
                 arrival, message = self.voice_live
                 live = dict(message, age_s=round(now - arrival, 2))
-            scores = [[n, round(now - t, 2), round(score, 3)]
-                      for n, t, score in self.voice_scores if n > after]
+            scores = [[n, round(now - t, 2), round(score, 3),
+                       {k: round(v, 3) for k, v in each.items()}]
+                      for n, t, score, each in self.voice_scores
+                      if n > after]
         return {'live': live, 'heard': heard[::-1], 'scores': scores,
                 'seq': self.voice_seq,
+                'saved_thresholds': wake_thresholds.load(),
                 'running': 'voice_node' in self.nodes}
 
     def voice_test(self, body):
-        """Set the voice node's test mode, threshold or min confidence."""
+        """
+        Set the voice node's test mode, thresholds or min confidence.
+
+        ``apply``: {wake word: threshold} for the whole robot: set on the
+        voice node and saved, so the next start uses them too.
+        """
+        if 'apply' in body:
+            return self._apply_wake_thresholds(body['apply'])
         values = []
         if 'test' in body:
             values.append(Parameter('wake_test', Parameter.Type.BOOL,
                                     bool(body['test'])))
         for key, name, low, high in (
                 ('threshold', 'threshold', 0.05, 0.95),
+                ('threshold_milk_dragon', 'threshold_milk_dragon', 0.05, 0.95),
+                ('threshold_nailong', 'threshold_nailong', 0.05, 0.95),
                 ('min_confidence', 'min_doa_confidence', 0.0, 1.0)):
             if key in body:
                 try:
@@ -2458,6 +2473,31 @@ class DebugConsole(Node):
                 return {'ok': False,
                         'error': result.reason or 'PARAMETER_REJECTED'}
         return {'ok': True}
+
+    def _apply_wake_thresholds(self, given):
+        """Set the wake thresholds on the voice node, then save them."""
+        if not isinstance(given, dict):
+            return {'ok': False, 'error': 'BAD_VALUE'}
+        values = wake_thresholds.load()
+        for key in wake_thresholds.WAKE_KEYS:
+            if key in given:
+                try:
+                    values[key] = float(given[key])
+                except (TypeError, ValueError):
+                    return {'ok': False, 'error': 'BAD_VALUE'}
+        # Set first: a voice node that refuses them leaves the file alone.
+        if 'voice_node' in self.nodes:
+            result = self.voice_test({
+                f'threshold_{key}': value for key, value in values.items()})
+            if not result['ok']:
+                return result
+        try:
+            saved = wake_thresholds.save(values)
+        except OSError as problem:
+            return {'ok': False, 'error': f'SAVE_FAILED: {problem}'}
+        self._note('INFO', 'Voice: wake thresholds applied and saved: '
+                   + ', '.join(f'{k} {v:.2f}' for k, v in saved.items()))
+        return {'ok': True, 'saved': saved}
 
     def module_action(self, body):
         """Call one of the Debug workspace's test services."""

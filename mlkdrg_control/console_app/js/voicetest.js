@@ -5,6 +5,8 @@
 import {$, T, draw, esc, notice, post} from './core.js';
 
 const SPAN = 10;            // seconds of score history in the graph
+// The wake words with a threshold each (the voice node's threshold_<key>).
+const WORDS = [['nailong', () => T('Hey Nailong', '奶龙')], ['milk_dragon', () => 'Milk Dragon']];
 const POLL_MS = 200;
 let timer = 0, busy = false, polled = false, seq = 0, reply = null, history = [], lastWake = 0, flashUntil = 0;
 
@@ -19,13 +21,16 @@ export function build(id) {
     <div class="vt-grid">
       <div>
         <h3>${T('Wake score', '唤醒分数')}</h3>
-        <div class="vt-score"><b id="vt-num">—</b><span id="vt-word" class="fine"></span></div>
-        <div class="vt-bar" aria-hidden="true"><i id="vt-fill"></i><s id="vt-peak"></s><u id="vt-thr"></u></div>
+        ${WORDS.map(([k, name]) => `<div class="vt-word vt-${k}">
+          <div class="vt-score"><span class="vt-name"><i></i>${esc(name())}</span><b id="vt-num-${k}">—</b></div>
+          <div class="vt-bar" aria-hidden="true"><i id="vt-fill-${k}"></i><s id="vt-peak-${k}"></s><u id="vt-thr-${k}"></u></div>
+          <label class="vt-slider"><span>${T('Threshold', '阈值')} <b id="vt-thr-val-${k}"></b></span>
+            <input type="range" id="vt-thr-in-${k}" min="0.05" max="0.95" step="0.01"></label></div>`).join('')}
+        <div class="btn-row vt-apply"><button class="btn primary" id="vt-apply">${T('Apply to the whole robot', '应用到整个流程')}</button></div>
+        <p class="fine" id="vt-saved"></p>
         <svg class="vt-graph" id="vt-graph" viewBox="0 0 300 90" preserveAspectRatio="none" role="img"
-          aria-label="${T('Wake score over the last 10 seconds', '最近 10 秒的唤醒分数')}"></svg>
-        <label class="vt-slider"><span>${T('Threshold', '阈值')} <b id="vt-thr-val"></b></span>
-          <input type="range" id="vt-thr-in" min="0.05" max="0.95" step="0.01"></label>
-        <p class="fine">${T('A wake word counts when the score reaches the threshold. Lower: easier to wake, more false wakes.', '分数达到阈值就算唤醒。调低更容易唤醒，也更容易误唤醒。')}</p>
+          aria-label="${T('Wake scores over the last 10 seconds', '最近 10 秒的唤醒分数')}"></svg>
+        <p class="fine">${T('Each wake word counts when its score reaches its own threshold. Lower: easier to wake, more false wakes.', '每个唤醒词的分数达到它自己的阈值就算唤醒。调低更容易唤醒，也更容易误唤醒。')}</p>
       </div>
       <div>
         <h3>${T('Direction of the voice', '声源方位')}</h3>
@@ -48,14 +53,24 @@ export function build(id) {
     else notice(on ? T('Test mode on: wake words start nothing', '测试模式已开：唤醒词不会启动任何任务') : T('Test mode off: wake words go to the Task Manager again', '测试模式已关：唤醒词重新交给任务管理器'));
     poll();
   });
-  for (const [input, key] of [['vt-thr-in', 'threshold'], ['vt-conf-in', 'min_confidence']]) {
-    $(input).addEventListener('input', e => { $(input === 'vt-thr-in' ? 'vt-thr-val' : 'vt-conf-val').textContent = Number(e.target.value).toFixed(2); });
+  for (const [input, key, shown] of [...WORDS.map(([k]) => [`vt-thr-in-${k}`, `threshold_${k}`, `vt-thr-val-${k}`]),
+                                     ['vt-conf-in', 'min_confidence', 'vt-conf-val']]) {
+    $(input).addEventListener('input', e => { $(shown).textContent = Number(e.target.value).toFixed(2); });
     $(input).addEventListener('change', async e => {
       const r = await post('/api/voice_test', {[key]: Number(e.target.value)});
       if (!r.ok) notice(r.error === 'VOICE_NODE_UNAVAILABLE' ? T('The voice node is not running', '语音节点没在运行') : r.error, true);
       poll();
     });
   }
+  $('vt-apply').addEventListener('click', async e => {
+    const apply = Object.fromEntries(WORDS.map(([k]) => [k, Number($(`vt-thr-in-${k}`).value)]));
+    e.currentTarget.disabled = true;
+    const r = await post('/api/voice_test', {apply});
+    e.currentTarget.disabled = false;
+    if (!r.ok) notice(r.error === 'VOICE_NODE_UNAVAILABLE' ? T('The voice node is not running', '语音节点没在运行') : r.error, true);
+    else notice(T('Applied: the robot uses these thresholds now and after a restart', '已应用：整个流程现在就用这组阈值，重启后也用'));
+    poll();
+  });
   $('vt-clear').addEventListener('click', async () => { await post('/api/voice_test', {clear: true}); poll(); });
   for (const k of ['vt-line', 'vt-dir', 'vt-heard', 'vt-mode']) draw(k, '');
   reply = null; history = []; seq = 0; polled = false;
@@ -72,7 +87,7 @@ async function poll() {
     const r = await (await fetch(`/api/voice_test?after=${seq}`)).json();
     if (r.seq < seq) history = [];       // the console restarted
     const now = performance.now() / 1000;
-    for (const [, ago, score] of r.scores) history.push([now - ago, score]);
+    for (const [, ago, score, each] of r.scores) history.push([now - ago, score, each || {}]);
     history = history.filter(([t]) => now - t <= SPAN);
     seq = r.seq;
     const newest = r.heard.length ? r.heard[0].time : 0;
@@ -81,7 +96,7 @@ async function poll() {
     reply = r;
   } catch (e) { reply = null; }
   busy = false; polled = true;
-  if ($('vt-num')) render();
+  if ($(`vt-num-${WORDS[0][0]}`)) render();
 }
 
 const fmt = (v, d = 2) => v == null ? '—' : Number(v).toFixed(d);
@@ -117,25 +132,39 @@ function render() {
   $('vt-line').className = `line ${tone}${now < flashUntil ? ' vt-flash' : ''}`;
   draw('vt-line', `<span class="dot ${tone}"></span><span>${esc(text)}</span>`);
 
-  // ---- score
-  const thr = live ? live.threshold : 0.5;
-  const score = fresh ? live.score : null;
-  const peak = history.filter(([tt]) => now - tt <= 2).reduce((m, [, s]) => Math.max(m, s), 0);
-  $('vt-num').textContent = fmt(score);
-  $('vt-num').className = score != null && score >= thr ? 'hit' : '';
-  $('vt-word').textContent = fresh && live.word ? live.word : '';
-  $('vt-fill').style.width = `${Math.min(100, (score || 0) * 100)}%`;
-  $('vt-fill').className = score != null && score >= thr ? 'hit' : '';
-  $('vt-peak').style.left = `${Math.min(100, peak * 100)}%`;
-  $('vt-thr').style.left = `${thr * 100}%`;
-  const thrIn = $('vt-thr-in');
-  if (live && document.activeElement !== thrIn) { thrIn.value = thr; $('vt-thr-val').textContent = fmt(thr); }
-  thrIn.disabled = !live || stale;
+  // ---- score: one bar, slider and graph line per wake word
+  const thrOf = k => live ? ((live.thresholds || {})[k] ?? live.threshold) : 0.5;
+  const scoreOf = k => fresh ? ((live.scores || {})[k] ?? 0) : null;
   const y = s => (88 - s * 86).toFixed(1);
-  const pts = history.map(([tt, s]) => `${(300 - (now - tt) / SPAN * 300).toFixed(1)},${y(s)}`).join(' ');
-  draw('vt-graph', `<line class="thr" x1="0" x2="300" y1="${y(thr)}" y2="${y(thr)}"/>`
-    + (pts ? `<polyline points="${pts}"/>` : '')
-    + history.filter(([, s]) => s >= thr).map(([tt, s]) => `<circle cx="${(300 - (now - tt) / SPAN * 300).toFixed(1)}" cy="${y(s)}" r="2.5"/>`).join(''));
+  const x = tt => (300 - (now - tt) / SPAN * 300).toFixed(1);
+  let graph = '';
+  for (const [k] of WORDS) {
+    const thr = thrOf(k), score = scoreOf(k);
+    const peak = history.filter(([tt]) => now - tt <= 2).reduce((m, [, , e]) => Math.max(m, e[k] || 0), 0);
+    const hit = score != null && score >= thr;
+    $(`vt-num-${k}`).textContent = fmt(score);
+    $(`vt-num-${k}`).className = hit ? 'hit' : '';
+    $(`vt-fill-${k}`).style.width = `${Math.min(100, (score || 0) * 100)}%`;
+    $(`vt-fill-${k}`).className = hit ? 'hit' : '';
+    $(`vt-peak-${k}`).style.left = `${Math.min(100, peak * 100)}%`;
+    $(`vt-thr-${k}`).style.left = `${thr * 100}%`;
+    const thrIn = $(`vt-thr-in-${k}`);
+    if (live && document.activeElement !== thrIn) { thrIn.value = thr; $(`vt-thr-val-${k}`).textContent = fmt(thr); }
+    thrIn.disabled = !live || stale;
+    const pts = history.map(([tt, , e]) => `${x(tt)},${y(e[k] || 0)}`).join(' ');
+    graph += `<g class="vt-${k}"><line class="thr" x1="0" x2="300" y1="${y(thr)}" y2="${y(thr)}"/>`
+      + (pts ? `<polyline points="${pts}"/>` : '')
+      + history.filter(([, , e]) => (e[k] || 0) >= thr).map(([tt, , e]) => `<circle cx="${x(tt)}" cy="${y(e[k])}" r="2.5"/>`).join('') + '</g>';
+  }
+  draw('vt-graph', graph);
+  const saved = reply && reply.saved_thresholds;
+  const list = v => WORDS.map(([k, name]) => `${name()} ${fmt(v[k])}`).join(' · ');
+  const current = Object.fromEntries(WORDS.map(([k]) => [k, thrOf(k)]));
+  const same = saved && live && WORDS.every(([k]) => Math.abs(current[k] - saved[k]) < 0.005);
+  draw('vt-saved', !saved ? ''
+    : same ? esc(T(`Applied: ${list(saved)}. The whole robot uses them, also after a restart.`, `已应用：${list(saved)}。整个流程都用这组阈值，重启后也用。`))
+    : esc(T(`Not applied: the sliders work now, but a restart goes back to ${list(saved)}. Press Apply to keep them.`, `未应用：滑块的值现在就生效，但重启后会回到 ${list(saved)}。点「应用」保存。`)));
+  $('vt-apply').disabled = !reply;
 
   // ---- direction
   const minConf = live ? live.min_confidence : 0.5;

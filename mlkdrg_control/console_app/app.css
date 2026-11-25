@@ -409,6 +409,18 @@ pre.msg { margin: 0 0 8px 20px; max-height: 320px; overflow: auto; padding: 10px
 .vt-graph polyline { fill: none; stroke: var(--accent); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
 .vt-graph line.thr { stroke: var(--error); stroke-dasharray: 4 3; vector-effect: non-scaling-stroke; }
 .vt-graph circle { fill: var(--ok); }
+.vt-nailong { --vt-c: var(--accent); }
+.vt-milk_dragon { --vt-c: #a855f7; }
+.vt-word { margin-bottom: 10px; }
+.vt-apply { margin: 4px 0 6px; }
+.vt-word .vt-score { justify-content: space-between; }
+.vt-word .vt-score b { font-size: 26px; }
+.vt-name { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; }
+.vt-name i { width: 10px; height: 10px; border-radius: 50%; background: var(--vt-c); }
+.vt-word .vt-bar i { background: var(--vt-c); }
+.vt-word .vt-bar i.hit { background: var(--ok); }
+.vt-graph g polyline { stroke: var(--vt-c); }
+.vt-graph g line.thr { stroke: var(--vt-c); opacity: .8; }
 .vt-slider { display: block; margin-top: 10px; font-size: 13.5px; color: var(--muted); }
 .vt-slider b { color: var(--ink); font-family: var(--mono); }
 .vt-slider input { width: 100%; accent-color: var(--accent); }
