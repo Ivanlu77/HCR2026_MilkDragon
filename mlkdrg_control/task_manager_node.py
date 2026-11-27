@@ -18,6 +18,10 @@ Interfaces (see the interface spec in ``docs/``):
   ``/manipulation/execute`` (``ArmTask.action``): the modules it drives.
 * ``/robot/state`` (``RobotState.msg``): tray and safety observations.
 
+While an arm step runs (``quiet_during_arm``), Nav2, RTAB-Map and
+move_to_server are paused (``quiet_mode``); the step's result goes to the
+state machine once they are back, so the next navigation finds them.
+
 The state machine itself is ``task_fsm.TaskFsm``; this node only connects
 it to ROS. Every step is also written to a JSON-lines log, one file per
 run, under ``log_dir``.
@@ -30,6 +34,7 @@ from pathlib import Path
 from action_msgs.msg import GoalStatus
 from ament_index_python.packages import get_package_share_directory
 from mlkdrg_control import arm_instructions
+from mlkdrg_control.quiet_mode import QuietMode
 from mlkdrg_control.task_fsm import FsmConfig, TaskFsm
 from rcl_interfaces.msg import SetParametersResult
 import rclpy
@@ -112,6 +117,12 @@ class TaskManager(Node):
         self.create_subscription(
             RobotState, '/robot/state', self._on_robot_state, 10
         )
+        # Pause what the arm does not need while it works.
+        self.declare_parameter('quiet_during_arm', True)
+        self.quiet = QuietMode(
+            self, bool(self.get_parameter('quiet_during_arm').value))
+        self.quiet_command = None   # the arm step that paused them
+        self.create_timer(1.0, self._quiet_watch)
         self.fsm = TaskFsm(self, config)
         self.create_service(Wake, '/interaction/wake', self._on_wake)
         self.create_service(SubmitTask, '/task/submit', self._on_submit)
@@ -245,6 +256,8 @@ class TaskManager(Node):
         goal.timeout_s = float(timeout_s)
         self.get_logger().info(
             f'Arm: {operation}, instruction {goal.instruction!r}')
+        self.quiet_command = command_id
+        self.quiet.pause(f'arm step {operation}')
         self._send(self.arm_client, goal, command_id)
 
     def prepare_arm(self, operation):
@@ -327,7 +340,7 @@ class TaskManager(Node):
     def _on_goal_response(self, future, command_id):
         handle = future.result()
         if handle is None or not handle.accepted:
-            self.fsm.step_result(command_id, False, 'REJECTED')
+            self._report(command_id, False, 'REJECTED')
             return
         active = self.fsm.active
         if active is None or active['command_id'] != command_id:
@@ -359,11 +372,40 @@ class TaskManager(Node):
             info['arms_stowed'] = result.arms_stowed
             if result.success and not result.arms_stowed:
                 # The arm must be stowed before the base may move again.
-                self.fsm.step_result(
-                    command_id, False, 'ARMS_NOT_STOWED', info
-                )
+                self._report(command_id, False, 'ARMS_NOT_STOWED', info)
                 return
-        self.fsm.step_result(command_id, result.success, error, info)
+        self._report(command_id, result.success, error, info)
+
+    def _report(self, command_id, success, error, info=None):
+        """
+        Give a step's result to the state machine.
+
+        After an arm step, only once what was paused for it is back.
+        """
+        def report():
+            self.fsm.step_result(command_id, success, error, info or {})
+        if command_id is not None and command_id == self.quiet_command:
+            self.quiet_command = None
+            self.quiet.resume(report)
+        else:
+            report()
+
+    def _quiet_watch(self):
+        """
+        Resume if the arm step that paused things ended without a result.
+
+        The task was reset, or the arm station vanished.
+        """
+        if self.quiet_command is None:
+            if self.quiet.active:
+                self.quiet.resume()
+            return
+        active = self.fsm.active
+        if active is None or active.get('command_id') != self.quiet_command:
+            self.get_logger().warn(
+                'Arm step over without a result: resuming Nav2 and the rest')
+            self.quiet_command = None
+            self.quiet.resume()
 
     # ---- services and topics -----------------------------------------
 

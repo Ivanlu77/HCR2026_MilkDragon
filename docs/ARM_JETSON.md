@@ -233,6 +233,28 @@ all), 217 MB GPU, 1.9 GB process memory, about 72 % of one
 CPU core while running, 135 ms per inference (the first one about 1 s),
 28–30 Hz arm commands.
 
+## 7. Quiet while the arm works
+
+The policy is held back by the CPU, not the GPU: an ACT chunk took
+~190 ms in a run with every core busy, ~75-85 ms with the CPU freer (the
+GPU was busy only 31-65% of the time even running back to back). While
+the arm works the base stands still, so the Task Manager (for a task's
+arm step) and the console (for a run started by hand) pause
+(`mlkdrg_control/quiet_mode.py`):
+
+| What | How | Measured, idle |
+|---|---|---|
+| Nav2 | `lifecycle_manager_navigation` PAUSE / RESUME | ~110% -> ~19% of a core |
+| RTAB-Map | `/rtabmap/pause`, `/rtabmap/resume` (map -> odom still published) | ~36% -> ~23% |
+| move_to_server | `/navigation/enable` false: no timer, no odometry or IMU callbacks | ~37% |
+
+Odometry, the console, the cameras, robot_state, safety_stop and the voice
+node (it listens for "stop") keep running. A task's arm step result goes
+to the state machine only once Nav2 and RTAB-Map have answered the resume
+(at most 20 s), so the next navigation finds them active; a goal wakes
+move_to_server by itself. `quiet_during_arm:=false` (a parameter of
+task_manager and debug_console) switches it off.
+
 ## Local inference (`arm:=local`)
 
 Everything in one Jetson: the two arms, their wrist cameras and the policy
@@ -286,8 +308,11 @@ board; never give it as an arm port.
 4. Calibration: `follower_arm1_left.json` and `follower_arm1_right.json`
    in `~/.cache/huggingface/lerobot/calibration/robots/so_follower/`
    (`robot_id: follower_arm1`).
-5. Checkpoints: each operation's `pretrained_model` folder, path under
-   `policies:`. `checkpoints/` in this repository is not in git.
+5. Checkpoints: each model's `pretrained_model` folder by name under
+   `models:` (`table`, `light`, `bin`, `box`); `policies:` says which
+   model each task operation uses (`PICK_TO_TRAY: table`). The console's
+   Arm page loads any model by its name. `checkpoints/` in this
+   repository is not in git.
 6. Build (`start.sh` builds `arm_station` with the rest), start with
    `./start.sh arm:=local`, then teach the stow pose:
    `ros2 run arm_station teach_stow --release`.

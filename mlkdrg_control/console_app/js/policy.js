@@ -2,20 +2,26 @@
 // arm:=remote on the arm Jetson over the Ethernet link
 // (docs/ARM_JETSON.md).
 //
-// The Inference card drives the policy by hand, in four steps:
+// The Inference card drives the policy by hand, in four steps, with any of
+// the arm station's models (table, light, bin, box: models: in its
+// settings; a task's step uses the one its operation names in policies:):
 //   Load   the checkpoint onto the GPU and connect both arms (they hold,
 //          torque on); where they are now is where every run ends
 //   Start  run it with an instruction for a number of seconds
 //   Stop   end the run: the arms go back to where they were at Load
 //   Unload go back, torque off, free the GPU
 // A task's arm step does the same by itself (loading when needed).
-import {$, T, draw, errorText, esc, explain, modelStateName, notice, operationName, post, store} from './core.js';
+import {$, T, draw, errorText, esc, explain, modelName, modelStateName, notice, OPERATION_NAMES, operationName, post, store} from './core.js';
 import * as camera from './camera.js';
 
-const OPERATIONS = ['PICK_TO_TRAY', 'TURN_OFF_LIGHT', 'DROP_TRASH'];
 // Where the model is, as a line of steps; the run loops back to READY.
 const FLOW = ['UNLOADED', 'LOADING', 'READY', 'RUNNING', 'RETURNING'];
-let chosen = '', instruction = '', edited = false, sending = false;
+let chosen = '', instruction = '', edited = false, sending = false;   // chosen: a model's name
+
+// The station's models ({name: policy type, '' without a checkpoint}) and
+// the operations whose task step uses one.
+const models = s => (s && s.fresh && s.models) || {};
+const usedBy = (s, name) => Object.entries((s && s.operation_models) || {}).filter(([, model]) => model === name).map(([op]) => op);
 
 export function build() {
   $('view-policy').innerHTML = `
@@ -25,8 +31,8 @@ export function build() {
         <div class="card-head"><h2>${T('Inference', '推理控制')}</h2><span class="state-tag" id="p-state"></span></div>
         <div class="track" id="p-flow"></div>
         <div class="arm-form">
-          <label class="field">${T('Operation (its checkpoint)', '动作（对应的模型）')}<select id="p-op"></select></label>
-          <label class="field">${T('Instruction (language policies use it; ACT ignores it)', '指令（语言策略会用到；ACT 不看）')}<input type="text" id="p-instr" spellcheck="false" autocomplete="off"></label>
+          <label class="field">${T('Model', '模型')}<select id="p-op"></select></label>
+          <label class="field">${T('Instruction (language policies use it; ACT ignores it)', '指令（语言策略会用到；ACT 不看）')}<input type="text" id="p-instr" spellcheck="false" autocomplete="off" placeholder="${T('empty: the model\'s own sentence', '留空：用模型自己配置的句子')}"></label>
           <label class="field">${T('Run for (s, 0 = its own duration)', '运行时长（秒，0 = 用配置的时长）')}<input type="number" id="p-dur" min="0" max="600" step="5" value="0"></label>
         </div>
         <div class="btn-row" id="p-acts">
@@ -74,7 +80,7 @@ export function build() {
         <div id="p-arm"></div>
       </div>
       <div class="card">
-        <h2>${T('Checkpoints', '模型')}</h2>
+        <h2>${T('Models', '模型')}</h2>
         <div id="p-ops"></div>
       </div>
     </div>
@@ -117,19 +123,22 @@ async function armAction(action) {
 }
 
 function load() {
-  if (!confirm(T(`Load the "${operationName(chosen)}" model?\nBoth arms are connected and hold where they are (torque on). They must be in the stow pose now.`, `加载“${operationName(chosen)}”的模型？\n两条机械臂会被连上并在原位上力矩保持。它们现在必须在收起姿态。`))) return;
+  if (!confirm(T(`Load the "${modelName(chosen)}" model?\nBoth arms are connected and hold where they are (torque on). They must be in the stow pose now.`, `加载“${modelName(chosen)}”模型？\n两条机械臂会被连上并在原位上力矩保持。它们现在必须在收起姿态。`))) return;
   send({command: 'LOAD', operation: chosen});
 }
 
 function start() {
   const seconds = Number($('p-dur').value) || 0;
-  if (!confirm(T(`The arms will move now ("${operationName(chosen)}"${seconds ? `, ${seconds} s` : ''}).\nKeep hands away and someone at the emergency stop.`, `机械臂马上开始动作（“${operationName(chosen)}”${seconds ? `，${seconds} 秒` : ''}）。\n手远离机械臂，并有人守在急停旁。`))) return;
+  if (!confirm(T(`The arms will move now ("${modelName(chosen)}"${seconds ? `, ${seconds} s` : ''}).\nKeep hands away and someone at the emergency stop.`, `机械臂马上开始动作（“${modelName(chosen)}”${seconds ? `，${seconds} 秒` : ''}）。\n手远离机械臂，并有人守在急停旁。`))) return;
   send({command: 'START', operation: chosen, instruction: $('p-instr').value.trim(), duration_s: seconds});
 }
 
+// The sentence of the first operation that uses the model ('' : the
+// model's own, from the arm station's settings).
 function fillInstruction(force) {
   const a = store.snap && store.snap.arm_station;
-  const text = (a && a.instructions && a.instructions[chosen]) || '';
+  const op = usedBy(a && a.station, chosen)[0];
+  const text = (a && a.instructions && op && a.instructions[op]) || '';
   if (force || (!edited && !instruction)) { instruction = text; $('p-instr').value = text; }
 }
 
@@ -158,24 +167,27 @@ export function update() {
   const worker = Boolean(m.state);               // a station with the policy worker
   const state = m.state || 'UNLOADED';
 
-  // ---- the operation picker: the loaded one, else the first with a checkpoint
-  const ops = fresh ? s.operations : {};
-  if (!chosen || (m.operation && ['RUNNING', 'RETURNING', 'LOADING'].includes(state))) {
-    chosen = m.operation || OPERATIONS.find(op => ops[op]) || OPERATIONS[0];
+  // ---- the model picker: the loaded one, else the first with a checkpoint
+  const ops = models(s), names = Object.keys(ops);
+  if (!chosen || (fresh && !(chosen in ops)) || (m.model && ['RUNNING', 'RETURNING', 'LOADING'].includes(state))) {
+    chosen = (m.model in ops && m.model) || names.find(name => ops[name]) || names[0] || '';
   }
-  const options = OPERATIONS.map(op => `<option value="${op}" ${op === chosen ? 'selected' : ''}>${esc(operationName(op))} · ${ops[op] ? esc(ops[op]) : T('no model', '没有模型')}${op === m.operation && state !== 'UNLOADED' ? T(' (loaded)', '（已加载）') : ''}</option>`).join('');
-  draw('p-op', options);
+  const options = names.map(name => {
+    const tasks = usedBy(s, name).map(operationName).join(', ');
+    return `<option value="${esc(name)}" ${name === chosen ? 'selected' : ''}>${esc(modelName(name))} · ${ops[name] ? esc(ops[name]) : T('no checkpoint', '没有权重')}${tasks ? ` · ${esc(tasks)}` : ''}${name === m.model && state !== 'UNLOADED' ? T(' (loaded)', '（已加载）') : ''}</option>`;
+  }).join('');
+  draw('p-op', options || `<option value="">${fresh ? T('no models configured', '没有配置模型') : T('station silent', '服务未上报')}</option>`);
   $('p-op').value = chosen;
   fillInstruction(false);
 
   // ---- state, flow, buttons
   const tone = {READY: 'ok', RUNNING: 'busy', RETURNING: 'busy', LOADING: 'busy', UNLOADING: 'busy', FAILED: 'error'}[state] || '';
-  $('p-state').textContent = !fresh ? T('station silent', '服务未上报') : modelStateName(state) + (m.operation && state !== 'UNLOADED' ? ` · ${operationName(m.operation)}` : '');
+  $('p-state').textContent = !fresh ? T('station silent', '服务未上报') : modelStateName(state) + (m.model && state !== 'UNLOADED' ? ` · ${modelName(m.model)}` : '');
   $('p-state').className = 'state-tag ' + (fresh ? tone : 'error');
   draw('p-flow', flow(m));
 
-  const thisLoaded = m.operation === chosen && ['READY', 'RUNNING', 'RETURNING'].includes(state);
-  const otherLoaded = m.operation && m.operation !== chosen && state === 'READY';
+  const thisLoaded = Boolean(chosen) && m.model === chosen && ['READY', 'RUNNING', 'RETURNING'].includes(state);
+  const otherLoaded = m.model && m.model !== chosen && state === 'READY';
   const loadBlock = !fresh ? 'ARM_STATION_UNAVAILABLE' : !ops[chosen] ? 'NO_POLICY'
     : ['LOADING', 'RUNNING', 'RETURNING', 'UNLOADING'].includes(state) ? 'ARM_BUSY'
     : thisLoaded ? '' : m.load_blocker;
@@ -225,7 +237,7 @@ export function update() {
   // ---- resources
   const loaded = ['READY', 'RUNNING', 'RETURNING'].includes(state);
   draw('p-res', !fresh || !worker ? '' : [
-    [T('Model', '模型'), loaded ? `${esc(operationName(m.operation))} · ${esc(m.policy_type)}` : modelStateName(state)],
+    [T('Model', '模型'), loaded ? `${esc(modelName(m.model))} · ${esc(m.policy_type)}` : modelStateName(state)],
     [T('Load time', '加载耗时'), num(m.load_s, T('s', '秒'), 1)],
     [T('GPU memory', '显存'), loaded ? num(m.gpu_mb, 'MB') : '—'],
     [T('Process memory', '进程内存'), loaded ? num(m.rss_mb, 'MB') : '—'],
@@ -264,5 +276,11 @@ export function update() {
     + row(T('Head pictures', '头部画面'), T(`sent ${a.head_sent_hz} Hz`, `发送 ${a.head_sent_hz} Hz`), s.head_hz >= 5 ? 'ok' : s.head_hz > 0 ? 'warn' : 'error', T(`${s.head_hz} Hz arrive`, `到达 ${s.head_hz} Hz`))
     + row(T('Arms stowed', '已收臂'), held ? T('at the pose of the load', '在加载时的位置') : s.check_age_s == null ? '' : T(`checked ${s.check_age_s.toFixed(0)} s ago`, `${s.check_age_s.toFixed(0)} 秒前检测`), s.arms_stowed ? 'ok' : s.arms_stowed == null ? 'off' : 'warn', s.arms_stowed == null ? T('not known', '未知') : s.arms_stowed ? T('yes', '是') : T('no', '否'))
     + row(T('Stow pose', '收起姿态'), '', s.stow_pose_set ? 'ok' : 'warn', s.stow_pose_set ? T('set', '已设置') : T('not set', '没设置')));
-  draw('p-ops', OPERATIONS.map(op => row(esc(operationName(op)), `<code>${op}</code>`, ops[op] ? 'ok' : 'off', ops[op] ? esc(ops[op]) : T('no model', '没有模型'))).join(''));
+  const unused = Object.keys(OPERATION_NAMES).filter(op => !(s.operation_models || {})[op]);
+  draw('p-ops', (names.map(name => {
+    const tasks = usedBy(s, name);
+    const sub = tasks.length ? T('task step: ', '任务步骤：') + tasks.map(op => `${esc(operationName(op))} <code>${op}</code>`).join(', ') : T('not used by a task step', '任务里不用');
+    return row(esc(modelName(name)) + (name === m.model && loaded ? T(' · loaded', ' · 已加载') : ''), sub, ops[name] ? 'ok' : 'off', ops[name] ? esc(ops[name]) : T('no checkpoint', '没有权重'));
+  }).join('') || `<p class="fine">${T('No models configured', '没有配置模型')}</p>`)
+    + unused.map(op => row(esc(operationName(op)), `<code>${op}</code>`, 'off', T('no model', '没有模型'))).join(''));
 }

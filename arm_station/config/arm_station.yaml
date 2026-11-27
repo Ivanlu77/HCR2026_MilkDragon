@@ -30,22 +30,33 @@ idle_check_s: 30.0               # read the arms this often when idle (0: never)
 sleep_when_idle: true             # no head pictures or arm reads until a task needs the arms
 log_dir: ~/.ros/arm_station_logs
 
-# One checkpoint per arm operation: the pretrained_model folder (with its
-# config.json, which says act or smolvla). An operation without a path is
-# refused with NO_POLICY. duration_s: how long the policy acts. instruction:
-# the task text when the main Jetson sends none (SmolVLA needs the wording
-# of its training data; ACT ignores it). extra_args: more LeRobot options.
-policies:
-  PICK_TO_TRAY:
+# The models (checkpoints) by name: each one's pretrained_model folder
+# (with its config.json, which says act or smolvla). The console's Arm page
+# loads any of them. duration_s: how long it acts. instruction: the task
+# text when the main Jetson sends none (SmolVLA needs the wording of its
+# training data; ACT ignores it). extra_args: more LeRobot options.
+models:
+  table:
     path: ~/arm_models/act_1120_01/040000/pretrained_model
     duration_s: 60
     instruction: "Pick and place the vial from the table to the platform."
     extra_args: ["--policy.n_action_steps=50"]
-  TURN_OFF_LIGHT:
-    path: ""
+  light:
+    path: ~/arm_models/light
     duration_s: 30
     instruction: "Press the light switch."
-  DROP_TRASH:
-    path: ""
+  bin:
+    path: ~/arm_models/bin
     duration_s: 40
     instruction: "Pick up the rubbish from the platform and drop it in the bin."
+  box:
+    path: ~/arm_models/box
+    duration_s: 60
+    instruction: "box"
+
+# The model each arm operation of a task uses. An operation without one
+# ("") is refused with NO_POLICY.
+policies:
+  PICK_TO_TRAY: table
+  TURN_OFF_LIGHT: light
+  DROP_TRASH: bin

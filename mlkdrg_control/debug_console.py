@@ -75,6 +75,7 @@ import json
 import math
 import os
 from pathlib import Path
+import re
 import shutil
 import signal
 import subprocess
@@ -108,6 +109,7 @@ from mlkdrg_control import (
     wake_thresholds,
 )
 from mlkdrg_control.nav_goal import RTABMAP_INFO
+from mlkdrg_control.quiet_mode import QuietMode
 from mlkdrg_control.xvf_service import default_repo_dir
 from mlkdrg_control.task_fsm import (
     INTERACTION_STEPS, LOCATION_STEPS, TASK_FLOWS,
@@ -156,6 +158,7 @@ PHOTO_COUNT_S = 2.0             # how often the folders are counted again
 PREREQ_KEEP_S = 3.0             # how long the files read for it are trusted
 DETECTION_STALE_S = 1.5
 MAX_TURN_DEG = 360.0
+ARM_MODEL_NAME = re.compile(r'^[A-Za-z0-9_-]{1,40}$')   # LOAD's model
 
 OAK_USB = ('03e7', None)        # Luxonis, any product: it changes on boot
 MIC_USB = ('2886', '001a')      # reSpeaker XVF3800
@@ -672,6 +675,13 @@ class DebugConsole(Node):
         # The arm's policy by hand: load / start / stop / unload.
         self.arm_command = self.create_client(
             ArmCommand, '/arm_station/command')
+        # While a run started here acts: Nav2, RTAB-Map and move_to_server
+        # paused (quiet_mode), resumed when the station says it is over.
+        self.declare_parameter('quiet_during_arm', True)
+        self.quiet = QuietMode(
+            self, bool(self.get_parameter('quiet_during_arm').value))
+        self.quiet_run = None       # {'since': monotonic, 'seen': bool}
+        self.create_timer(1.0, self._quiet_watch)
         self.create_timer(0.5, lambda: self.probe.tick(self.running))
         self.create_timer(1.0, self._refresh)
         self._refresh()
@@ -2089,9 +2099,11 @@ class DebugConsole(Node):
         command = str(body.get('command', '')).upper()
         if command not in ('LOAD', 'START', 'STOP', 'UNLOAD'):
             return {'ok': False, 'error': 'UNKNOWN_COMMAND'}
-        operation = str(body.get('operation', ''))
-        if command == 'LOAD' and operation not in arm_instructions.OPERATIONS:
-            return {'ok': False, 'error': 'UNKNOWN_OPERATION'}
+        # A model's name (table, light, ...: the arm station's models) or
+        # an operation (its model); the arm station checks it.
+        operation = str(body.get('operation', '')).strip()
+        if command == 'LOAD' and not ARM_MODEL_NAME.match(operation):
+            return {'ok': False, 'error': 'UNKNOWN_MODEL'}
         if command in ('LOAD', 'START') and self._task_running():
             return {'ok': False, 'error': 'BUSY'}
         if not self.arm_command.service_is_ready():
@@ -2113,6 +2125,8 @@ class DebugConsole(Node):
             return {'ok': False, 'error': 'ARM_STATION_TIMEOUT'}
         if not reply.success:
             self._note('WARN', f'Arm policy {command}: {reply.error}')
+        elif command == 'START':
+            self._quiet_start('a run from the Arm page')
         return {'ok': bool(reply.success), 'error': reply.error,
                 'message': reply.message}
 
@@ -2181,8 +2195,30 @@ class DebugConsole(Node):
         self.arm.send_goal_async(
             goal, feedback_callback=on_feedback
         ).add_done_callback(on_accepted)
+        self._quiet_start(f'{operation} from the console')
         self._note('INFO', f'Arm {operation}: started from the console')
         return {'ok': True}
+
+    def _quiet_start(self, why):
+        """Pause what the arm does not need for a run started here."""
+        self.quiet_run = {'since': time.monotonic(), 'seen': False}
+        self.quiet.pause(why)
+
+    def _quiet_watch(self):
+        """Resume once the station's policy no longer loads or acts."""
+        run = self.quiet_run
+        if run is None:
+            return
+        status = self.station[0] if self.station else None
+        state = getattr(status, 'model_state', '') if status else ''
+        if state in ('LOADING', 'RUNNING', 'RETURNING'):
+            run['seen'] = True
+            return
+        # Before the status shows the run (or with no station at all),
+        # give it a while.
+        if run['seen'] or time.monotonic() - run['since'] > 20.0:
+            self.quiet_run = None
+            self.quiet.resume()
 
     def _align_slot(self, waypoint):
         """

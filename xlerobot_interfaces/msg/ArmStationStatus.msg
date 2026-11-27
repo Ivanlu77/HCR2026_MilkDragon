@@ -26,6 +26,14 @@ float32 head_image_age_s        # -1: none received yet
 # What it can do: operations with a model and an instruction configured.
 string[] operations_ready
 string[] policy_types           # act / smolvla, one per operations_ready entry
+# The models (checkpoints) by name, as config/arm_station.yaml lists them
+# (table, light, ...): LOAD takes one of these names. model_types: its
+# policy type, '' when its checkpoint is missing. operation_models: the
+# model each OPERATIONS entry of a task uses, in model_operations order.
+string[] models
+string[] model_types
+string[] model_operations
+string[] operation_models
 bool stow_pose_set
 
 # Measured at the last check: both arms within tolerance of the stow pose.
@@ -50,7 +58,8 @@ string last_error
 # UNLOADING / FAILED. While a model is loaded its process owns both arms
 # (torque on, holding) and the servo boards cannot be read otherwise.
 string model_state
-string loaded_operation
+string loaded_model             # its name in models
+string loaded_operation         # the first operation that uses it ('' : none)
 string loaded_policy_type
 float32 load_s                  # how long the last load took, -1: none
 float32 gpu_mem_mb              # PyTorch memory allocated by the policy

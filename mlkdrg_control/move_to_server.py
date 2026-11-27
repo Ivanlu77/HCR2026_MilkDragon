@@ -42,6 +42,11 @@ Four kinds of goal, chosen by ``target_type``:
 Cancelling a goal stops the base. One goal runs at a time; a new goal is
 rejected while another is running.
 
+Asleep while the arm works (``/navigation/enable`` false, from
+``quiet_mode``): no turn timer and no odometry, IMU or RTAB-Map callbacks,
+which take about a third of a core here. A goal wakes it by itself and
+waits for fresh wheel odometry first.
+
 Everything runs in one thread. The goal callback is a coroutine that
 waits with ``await``, so sensor messages and cancel requests are handled
 while a goal is in progress; all callbacks share one reentrant group for
@@ -61,6 +66,7 @@ from mlkdrg_control.nav_goal import (
     RTABMAP_INFO,
     waypoint_file,
 )
+from mlkdrg_control.quiet_mode import NAV_ENABLE_TOPIC
 from nav2_msgs.action import NavigateToPose
 from nav_msgs.msg import Odometry
 from rcl_interfaces.msg import SetParametersResult
@@ -76,6 +82,7 @@ from rclpy.task import Future
 from rclpy.time import Time
 from rtabmap_msgs.msg import Info
 from sensor_msgs.msg import Imu
+from std_msgs.msg import Bool
 from tf2_ros import Buffer, TransformListener
 from xlerobot_interfaces.action import MoveTo
 
@@ -168,26 +175,13 @@ class MoveToServer(Node):
         self.cmd_pub = self.create_publisher(
             Twist, str(self.get_parameter('cmd_vel_topic').value), 10
         )
+        self.awake = True
+        self.woke_at = None      # a goal woke it: wait for fresh odometry
+        self.inputs = []
+        self._subscribe()
         self.create_subscription(
-            Odometry, str(self.get_parameter('wheel_odom_topic').value),
-            self._on_wheel_odom, 50, callback_group=self.group,
-        )
-        self.create_subscription(
-            Odometry, str(self.get_parameter('back_odom_topic').value),
-            self._on_position, 50, callback_group=self.group,
-        )
-        # Both compasses, so that either can be chosen at run time; only
-        # the chosen one is used.
-        for source, topic in (('phone', 'compass_topic'),
-                              ('bno', 'bno_topic')):
-            self.create_subscription(
-                Imu, str(self.get_parameter(topic).value),
-                lambda message, source=source:
-                self._on_compass(message, source),
-                50, callback_group=self.group,
-            )
-        self.create_subscription(
-            Info, RTABMAP_INFO, self._on_info, qos_profile_sensor_data,
+            Bool, NAV_ENABLE_TOPIC,
+            lambda message: self._set_awake(bool(message.data)), 10,
             callback_group=self.group,
         )
         self.buffer = Buffer()
@@ -207,7 +201,7 @@ class MoveToServer(Node):
             cancel_callback=lambda _goal: CancelResponse.ACCEPT,
             callback_group=self.group,
         )
-        self.create_timer(
+        self.tick_timer = self.create_timer(
             1.0 / float(self.get_parameter('control_rate_hz').value),
             self._turn_tick, callback_group=self.group,
         )
@@ -246,6 +240,45 @@ class MoveToServer(Node):
     def _now(self):
         return self.get_clock().now().nanoseconds * 1e-9
 
+    # ---- asleep and awake ------------------------------------------------
+
+    def _subscribe(self):
+        """Subscribe to odometry, both compasses and RTAB-Map's info."""
+        sub = self.create_subscription
+        self.inputs = [
+            sub(Odometry, str(self.get_parameter('wheel_odom_topic').value),
+                self._on_wheel_odom, 50, callback_group=self.group),
+            sub(Odometry, str(self.get_parameter('back_odom_topic').value),
+                self._on_position, 50, callback_group=self.group),
+            sub(Info, RTABMAP_INFO, self._on_info, qos_profile_sensor_data,
+                callback_group=self.group),
+        ]
+        # Both compasses, so that either can be chosen at run time; only
+        # the chosen one is used.
+        for source, topic in (('phone', 'compass_topic'),
+                              ('bno', 'bno_topic')):
+            self.inputs.append(sub(
+                Imu, str(self.get_parameter(topic).value),
+                lambda message, source=source:
+                self._on_compass(message, source),
+                50, callback_group=self.group))
+
+    def _set_awake(self, awake):
+        """Wake (subscribe, timer on) or sleep (neither); not in a goal."""
+        if awake == self.awake or (not awake and self.busy):
+            return
+        self.awake = awake
+        if awake:
+            self._subscribe()
+            self.tick_timer.reset()
+            self.get_logger().info('Awake')
+        else:
+            for subscription in self.inputs:
+                self.destroy_subscription(subscription)
+            self.inputs = []
+            self.tick_timer.cancel()
+            self.get_logger().info('Asleep while the arm works')
+
     def _on_position(self, message):
         position = message.pose.pose.position
         self.position = (self._now(), position.x, position.y)
@@ -274,6 +307,10 @@ class MoveToServer(Node):
         if self.busy:
             self.get_logger().warn('Rejecting a goal: one is running')
             return GoalResponse.REJECT
+        if not self.awake:
+            self.get_logger().warn('A goal while asleep: waking')
+            self._set_awake(True)
+            self.woke_at = time.monotonic()
         self.busy = True
         return GoalResponse.ACCEPT
 
@@ -285,6 +322,8 @@ class MoveToServer(Node):
         result = MoveTo.Result()
         label = f'{goal.target_type} [{goal.command_id}]'
         try:
+            if self.woke_at is not None:
+                await self._fresh_odometry()
             if goal.target_type == 'TURN':
                 result.turned_degrees = await self._turn(
                     handle, goal.yaw_degrees, goal.timeout_s)
@@ -317,6 +356,18 @@ class MoveToServer(Node):
             self.get_logger().error(f'{label} failed: {result.error}')
             handle.abort()
         return result
+
+    async def _fresh_odometry(self, wait_s=2.0):
+        """After waking: wait for wheel odometry newer than the wake."""
+        woke, self.woke_at = self.woke_at, None
+        limit = float(self.get_parameter('odom_timeout_s').value)
+        deadline = time.monotonic() + wait_s
+        while time.monotonic() < deadline:
+            age = self.estimator.wheel_age(self._now())
+            if (age is not None and age <= limit
+                    and time.monotonic() - woke >= age):
+                return
+            await self._sleep(0.05)
 
     def _stop_base(self):
         # omni_drive also stops by itself 0.5 s after the last command.

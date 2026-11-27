@@ -53,7 +53,8 @@ export const ERROR_TEXT = {
   NOT_LOCALIZED_YET: ['Localize first, then call the robot: it has not matched the map yet. Turn the camera towards a mapped part of the room (Manual), wait for "Localized" at the top, then press Start.', '先定位再叫：机器人还没和地图匹配上。到“手动”页让相机对着建图时看过的地方慢慢转，等顶部显示“已定位”后再点开始。'],
   // The arm's policy (Arm workspace: load / start / stop / unload).
   NOT_LOADED: ['No policy is loaded: load one first', '还没有加载模型：先点“加载模型”'],
-  OTHER_POLICY_LOADED: ['Another operation\'s policy is loaded: load this one first', '加载的是另一个动作的模型：先加载这个'],
+  OTHER_POLICY_LOADED: ['Another model is loaded: load this one first', '加载的是另一个模型：先加载这个'],
+  UNKNOWN_MODEL: ['The arm station has no model of that name', '机械臂服务里没有这个名字的模型'],
   ESTOP_LATCHED: ['The emergency stop is latched: release it first', '急停已锁定：先解除'],
   SAFETY_STOP: ['A stop is in force (Stop button or "stop")', '停止指令生效中（停止按钮或说了 stop）'],
   MAIN_JETSON_SILENT: ['No heartbeat (/robot/state): robot_state is not running', '没有心跳（/robot/state）：robot_state 没在运行'],
@@ -62,7 +63,7 @@ export const ERROR_TEXT = {
   ARM_NOT_CONNECTED: ['An arm\'s servo board is not connected', '有一条机械臂的舵机板没接上'],
   WRIST_CAMERA_MISSING: ['A wrist camera is not connected', '有一个腕部相机没接上'],
   NO_STOW_POSE: ['No stow pose: teach it first (Stow pose, right column)', '还没有收起姿态：先在右侧“收起姿态”卡片里示教'],
-  NO_POLICY: ['This operation has no checkpoint (config/arm_local.yaml)', '这个动作没有配置模型（config/arm_local.yaml）'],
+  NO_POLICY: ['This model\'s checkpoint is not there (models: in config/arm_local.yaml)', '这个模型的权重文件不在（config/arm_local.yaml 的 models:）'],
   ARM_NOT_RESPONDING: ['An arm does not answer: check its power', '有一条机械臂没有应答：检查电源'],
   NOT_STOWED_AT_START: ['The arms are not in the stow pose: every run comes back to where they are at loading', '机械臂不在收起姿态：每次推理结束都会回到加载时的位置'],
   LOAD_FAILED: ['Loading failed: see the arm station log', '模型加载失败：看 arm_station 的日志'],
@@ -275,6 +276,10 @@ export const MODEL_STATES = {
 export const modelStateName = state => MODEL_STATES[state] ? T(...MODEL_STATES[state]) : (state || T('unknown', '未知'));
 export const errorText = code => { const known = ERROR_TEXT[code]; return Array.isArray(known) ? T(...known) : S(known || code); };
 export const operationName = op => OPERATION_NAMES[op] ? T(...OPERATION_NAMES[op]) : op;
+// The arm's models (checkpoints), by their name in the arm station's settings.
+// The name is the one in the settings; Chinese adds what it is.
+export const MODEL_NAMES = {table: '桌面', light: '开关灯', bin: '垃圾桶', box: '箱子'};
+export const modelName = name => MODEL_NAMES[name] ? T(name, `${name}（${MODEL_NAMES[name]}）`) : name;
 // Every reason a task cannot run through yet, as short phrases.
 export function lacks(r) {
   return r.places.map(p => T(`place "${placeLabel(p)}" not marked`, `路点“${placeLabel(p)}”没标`))

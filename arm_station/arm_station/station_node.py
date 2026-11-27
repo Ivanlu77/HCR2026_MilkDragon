@@ -8,10 +8,12 @@ The policy is kept loaded between runs by a worker process
 a policy. See README.md for the checks and the reasons to stop.
 
 * ``/arm_station/command`` (``ArmCommand.srv``): LOAD / START / STOP /
-  UNLOAD by hand (the console's Arm workspace); PREPARE / SLEEP from the
-  Task Manager (below).
+  UNLOAD by hand (the console's Arm workspace), of any model by its name
+  (``models:`` in the settings: table, light, ...); PREPARE / SLEEP from
+  the Task Manager (below).
 * ``/manipulation/execute`` (``ArmTask.action``): a task's arm operation:
-  load its policy if needed, run it, wait for the arms to come back.
+  load its model (``policies:`` in the settings) if needed, run it, wait
+  for the arms to come back.
 * ``/arm/head/image/compressed`` in: the head camera, served to LeRobot as
   a ZMQ camera on localhost (head_relay).
 * ``/robot/state`` in: the main Jetson's heartbeat; the base must stand
@@ -158,11 +160,14 @@ class ArmStation(Node):
             cancel_callback=lambda _goal: CancelResponse.ACCEPT,
             callback_group=group)
 
-        ready = settings.ready_operations(self.config)
+        ready = settings.ready_models(self.config)
         self.get_logger().info(
-            f'Arm station ready ({path}); policies: '
-            + (', '.join(f'{op} ({kind})' for op, kind in ready.items())
-               or 'none')
+            f'Arm station ready ({path}); models: '
+            + (', '.join(
+                f'{name} ({kind}'
+                + ''.join(f', {op}' for op in settings.operations_of(
+                    self.config, name)) + ')'
+                for name, kind in ready.items()) or 'none')
             + f'; stow pose {"set" if self._stow() else "NOT set"}'
             + ('; asleep until a task needs the arms'
                if self.config.sleep_when_idle else ''))
@@ -215,7 +220,7 @@ class ArmStation(Node):
             self.head_enable_pub.publish(Bool(data=False))
             self.get_logger().info('Asleep: head pictures off')
 
-    def _prepare(self, operation, gen):
+    def _prepare(self, model, gen):
         """PREPARE: wake, stow if needed, load. Runs in its own thread."""
         canceled = lambda: gen != self.prep_gen     # noqa: E731
         problem = ''
@@ -229,19 +234,19 @@ class ArmStation(Node):
                     if not canceled() and self.is_stowed is not True:
                         problem = 'NOT_STOWED_AFTER_MOVE'
             if not problem and not canceled():
-                problem = self._load(operation, canceled)
+                problem = self._load(model, canceled)
                 if not problem:
                     problem = self._wait_loaded(self.config.startup_s)
         finally:
             if canceled():
-                self.get_logger().info(f'Preparing {operation}: canceled')
+                self.get_logger().info(f'Preparing {model}: canceled')
             elif problem:
                 self.get_logger().error(
-                    f'Preparing {operation} failed: {problem} (the goal '
+                    f'Preparing {model} failed: {problem} (the goal '
                     'tries again on arrival)')
             else:
                 self.get_logger().info(
-                    f'Prepared: {operation} loaded, arms stowed')
+                    f'Prepared: {model} loaded, arms stowed')
             if self._loaded() is None:
                 self._sleep()
 
@@ -302,7 +307,7 @@ class ArmStation(Node):
             base_stopped=self.base_stopped,
             head_age_s=self.relay.received.age(),
             devices=settings.devices(self.config),
-            ready=settings.ready_operations(self.config),
+            ready=settings.ready_models(self.config),
             stow_set=self._stow() is not None,
         )
 
@@ -400,18 +405,18 @@ class ArmStation(Node):
 
     # ---- the policy: load, start, stop, unload --------------------------
 
-    def _load(self, operation, canceled=lambda: False):
-        """Start loading ``operation``'s policy; return an error or ''."""
+    def _load(self, model, canceled=lambda: False):
+        """Start loading a model (by its name); return an error or ''."""
         with self.control:
             worker = self._loaded()
-            if worker is not None and worker.operation == operation:
+            if worker is not None and worker.model == model:
                 return '' if worker.state in ('READY', 'LOADING') else (
                     'ARM_BUSY')
             if worker is not None and worker.state != 'READY':
                 return 'ARM_BUSY'
             # LeRobot reads a head picture as it connects.
             self._wake(max(5.0, 3.0 * self.config.head_timeout_s))
-            problem = load_problem(self._inputs(), operation,
+            problem = load_problem(self._inputs(), model,
                                    self.config.head_timeout_s)
             if problem:
                 return problem
@@ -426,17 +431,17 @@ class ArmStation(Node):
                 # The read takes long (a LeRobot process): a SLEEP may
                 # have come meanwhile.
                 return 'CANCELED'
-            stamp = f'{datetime.now():%Y%m%d_%H%M%S}_{operation}'
-            policy = self.config.policies[operation]
+            stamp = f'{datetime.now():%Y%m%d_%H%M%S}_{model}'
+            policy = settings.model_table(self.config)[model]
             self.worker = PolicyWorker(
-                settings.worker_command(self.config, operation,
+                settings.worker_command(self.config, model,
                                         policy.instruction),
-                self.cwd, self.log_dir / f'{stamp}.log', operation,
+                self.cwd, self.log_dir / f'{stamp}.log', model,
                 env={'ACTION_TRACE_PATH': str(
                     self.log_dir / f'{stamp}_action_trace.jsonl')})
             self.detail = ''
             self.get_logger().info(
-                f'Loading the {operation} policy ({policy.path}); '
+                f'Loading the {model} model ({policy.path}); '
                 f'log {self.log_dir / stamp}.log')
             return ''
 
@@ -465,7 +470,7 @@ class ArmStation(Node):
         worker = self.worker
         if worker is None or not worker.alive():
             return
-        self.get_logger().info(f'Unloading the {worker.operation} policy')
+        self.get_logger().info(f'Unloading the {worker.model} model')
         # Still loading (the arms do not move, and they were stowed to
         # start it) or ready at the pose of the load: unloading, or killing
         # it, leaves them where they are.
@@ -501,7 +506,7 @@ class ArmStation(Node):
         problem = run_problem(inputs, self.config)
         if problem:
             return problem
-        policy = self.config.policies[worker.operation]
+        policy = settings.model_table(self.config)[worker.model]
         if seconds <= 0:
             seconds = float(policy.duration_s)
         self.run_reason = ''
@@ -511,7 +516,7 @@ class ArmStation(Node):
         if worker.state != 'RUNNING':
             return 'START_FAILED'
         self.get_logger().info(
-            f'{worker.operation}: running for {seconds:.0f} s, '
+            f'{worker.model}: running for {seconds:.0f} s, '
             f'instruction {worker.instruction!r}')
         return ''
 
@@ -523,7 +528,7 @@ class ArmStation(Node):
         if not self.run_reason:
             self.run_reason = reason
         worker.stop()
-        self.get_logger().warn(f'{worker.operation}: {reason}, arms going '
+        self.get_logger().warn(f'{worker.model}: {reason}, arms going '
                                'back')
         return True
 
@@ -670,6 +675,8 @@ class ArmStation(Node):
     def _on_command(self, request, response):
         command = request.command.strip().upper()
         operation = request.operation.strip()
+        # A model's name, or an operation for its model.
+        model = settings.model_of(self.config, operation)
         error, message = '', ''
         if command == 'STOP':
             if self._stop_move(hard=False):
@@ -683,30 +690,32 @@ class ArmStation(Node):
         elif command == 'PREPARE':
             if operation not in settings.OPERATIONS:
                 error = 'UNKNOWN_OPERATION'
-            elif operation not in settings.ready_operations(self.config):
+            elif model not in settings.ready_models(self.config):
                 error = 'NO_POLICY'
             else:
                 self.prep_gen += 1
                 self.prep_thread = threading.Thread(
-                    target=self._prepare, args=(operation, self.prep_gen),
+                    target=self._prepare, args=(model, self.prep_gen),
                     daemon=True)
                 self.prep_thread.start()
-                message = f'preparing {operation}: stow, load'
+                message = f'preparing {operation} ({model}): stow, load'
         elif command == 'SLEEP':
             self.prep_gen += 1
             threading.Thread(target=self._go_to_sleep, args=(self.prep_gen,),
                              daemon=True).start()
             message = 'going to sleep'
         elif command == 'LOAD':
-            if operation not in settings.OPERATIONS:
-                error = 'UNKNOWN_OPERATION'
+            if operation in settings.OPERATIONS and not model:
+                error = 'NO_POLICY'
+            elif not model:
+                error = 'UNKNOWN_MODEL'
             else:
-                error = self._load(operation)
-                message = '' if error else f'loading {operation}'
+                error = self._load(model)
+                message = '' if error else f'loading {model}'
         elif command == 'START':
             worker = self._loaded()
             if operation and worker is not None and (
-                    worker.operation != operation):
+                    worker.model != model):
                 error = 'OTHER_POLICY_LOADED'
             else:
                 error = self._start(request.instruction.strip(),
@@ -751,6 +760,7 @@ class ArmStation(Node):
         operation = goal.operation
         if operation not in settings.OPERATIONS:
             return self._finish(handle, operation, 'UNKNOWN_OPERATION')
+        model = settings.model_of(self.config, operation)
         started = time.monotonic()
         prep = self.prep_thread
         if prep is not None and prep.is_alive():
@@ -763,9 +773,10 @@ class ArmStation(Node):
         inputs = self._inputs()
         problem = run_problem(inputs, self.config)
         if not problem and self._loaded() is None:
-            problem = load_problem(inputs, operation,
+            problem = load_problem(inputs, model,
                                    self.config.head_timeout_s)
-        problem = problem or self._load(operation)
+        problem = problem or ('' if model else 'NO_POLICY') or self._load(
+            model)
         if not problem:
             problem = self._wait_loaded(self.config.startup_s)
         if problem:
@@ -838,6 +849,7 @@ class ArmStation(Node):
     def _publish_status(self):
         found = settings.devices(self.config)
         ready = settings.ready_operations(self.config)
+        models = settings.ready_models(self.config)
         inputs = self._inputs()
         worker = self.worker
         loaded = self._loaded()
@@ -868,7 +880,9 @@ class ArmStation(Node):
         elif loaded is not None and state == 'RUNNING' and self.run_reason:
             detail = f'stopping: {self.run_reason}'
         message.detail = detail
-        message.operation = loaded.operation if loaded else ''
+        loaded_operation = (next(iter(settings.operations_of(
+            self.config, loaded.model)), '') if loaded else '')
+        message.operation = loaded_operation
         message.left_arm_connected = found['left_arm']
         message.right_arm_connected = found['right_arm']
         message.left_wrist_camera_connected = found['left_wrist']
@@ -894,6 +908,10 @@ class ArmStation(Node):
         message.head_image_age_s = -1.0 if age is None else age
         message.operations_ready = list(ready)
         message.policy_types = list(ready.values())
+        message.models = list(settings.model_table(self.config))
+        message.model_types = [models.get(name, '') for name in message.models]
+        message.model_operations = list(self.config.operation_models)
+        message.operation_models = list(self.config.operation_models.values())
         message.stow_pose_set = self._stow() is not None
         message.arms_stowed_valid = stowed is not None
         message.arms_stowed = bool(stowed)
@@ -907,7 +925,8 @@ class ArmStation(Node):
         message.run_elapsed_s = -1.0
         if worker is not None:
             stats = worker.stats if loaded else {}
-            message.loaded_operation = worker.operation if loaded else ''
+            message.loaded_model = worker.model if loaded else ''
+            message.loaded_operation = loaded_operation
             message.loaded_policy_type = worker.policy_type if loaded else ''
             if worker.load_s is not None:
                 message.load_s = float(worker.load_s)

@@ -25,9 +25,9 @@ LIVE_STATES = ('LOADING', 'READY', 'RUNNING', 'RETURNING', 'UNLOADING')
 class PolicyWorker:
     """One policy worker process and what it last reported."""
 
-    def __init__(self, command, cwd, log_path, operation, env=None,
+    def __init__(self, command, cwd, log_path, model, env=None,
                  popen=subprocess.Popen, clock=time.monotonic):
-        self.operation = operation
+        self.model = model          # its name in the settings' models
         self.clock = clock
         self.cond = threading.Condition()
         self.state = 'LOADING'

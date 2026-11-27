@@ -35,19 +35,33 @@ idle_check_s: 30.0               # read the arms this often when idle (0: never)
 sleep_when_idle: true             # no head pictures or arm reads until a task needs the arms
 log_dir: ~/.ros/arm_station_logs
 
-# One checkpoint per arm operation (its pretrained_model folder). The
-# checkpoints/ folder of this repository is not in git: copy them in.
-policies:
-  PICK_TO_TRAY:
+# The models (checkpoints) by name: each one's pretrained_model folder, with
+# its config.json (act / smolvla). The console's Arm page loads any of
+# them. The checkpoints/ folder of this repository is not in git: copy
+# them in. duration_s: how long it acts; instruction: the task text when
+# none is given (ACT ignores it); extra_args: more LeRobot options.
+models:
+  table:                         # act_1120_01, step 40000: the vial, table -> platform
     path: ~/HCR_ws/src/HCR2026_MilkDragon/checkpoints/act_1120_01/040000/pretrained_model
     duration_s: 60
     instruction: "Pick and place the vial from the table to the platform."
     extra_args: ["--policy.n_action_steps=50"]
-  TURN_OFF_LIGHT:
-    path: ""
+  light:                         # act_data1126_h200, recording_dual_so101_light
+    path: ~/HCR_ws/src/HCR2026_MilkDragon/checkpoints/light
     duration_s: 30
     instruction: "Press the light switch."
-  DROP_TRASH:
-    path: ""
+  bin:                           # act_data1126_h200, recording_dual_so101_bin
+    path: ~/HCR_ws/src/HCR2026_MilkDragon/checkpoints/bin
     duration_s: 40
     instruction: "Pick up the rubbish from the platform and drop it in the bin."
+  box:                           # act_data1126_h200, recording_dual_so101_box
+    path: ~/HCR_ws/src/HCR2026_MilkDragon/checkpoints/box
+    duration_s: 60
+    instruction: "box"
+
+# The model each arm operation of a task uses ("" : none, refused with
+# NO_POLICY).
+policies:
+  PICK_TO_TRAY: table
+  TURN_OFF_LIGHT: light
+  DROP_TRASH: bin

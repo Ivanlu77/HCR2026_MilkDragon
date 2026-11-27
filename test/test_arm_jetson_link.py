@@ -19,6 +19,26 @@ class Clock:
         return self.now
 
 
+def test_console_lists_the_models_and_the_loaded_one():
+    summary = console_arm.station_summary(station(
+        models=['table', 'light', 'bin', 'box'],
+        model_types=['act', 'act', '', 'act'],
+        model_operations=['PICK_TO_TRAY', 'TURN_OFF_LIGHT', 'DROP_TRASH'],
+        operation_models=['table', 'light', 'bin'],
+        model_state='READY', loaded_model='box', loaded_operation=''), 0.2)
+    assert summary['models'] == {
+        'table': 'act', 'light': 'act', 'bin': '', 'box': 'act'}
+    assert summary['operation_models']['DROP_TRASH'] == 'bin'
+    assert summary['model']['model'] == 'box'
+    # An older station loads by operation: each one is a model.
+    old = console_arm.station_summary(station(
+        model_state='READY', loaded_operation='PICK_TO_TRAY'), 0.2)
+    assert old['models'] == {
+        'PICK_TO_TRAY': 'smolvla', 'TURN_OFF_LIGHT': '', 'DROP_TRASH': ''}
+    assert old['operation_models']['PICK_TO_TRAY'] == 'PICK_TO_TRAY'
+    assert old['model']['model'] == 'PICK_TO_TRAY'
+
+
 def station(**fields):
     """Return an ArmStationStatus stand-in with sensible defaults."""
     values = {

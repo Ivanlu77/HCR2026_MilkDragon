@@ -3,13 +3,20 @@ The arm station's settings and the commands it runs. No ROS imports.
 
 Everything machine-specific is in one YAML file
 (``config/arm_station.yaml``): the two servo boards, the two wrist
-cameras, the LeRobot Python, and one policy per arm operation.
+cameras, the LeRobot Python, the models (checkpoints) by name, and which
+model each arm operation of a task uses.
+
+The station loads a model by its name (``models:``). A task asks for an
+operation; ``policies:`` says which model that is. An older file without
+``models:`` gives each operation its own checkpoint: the model is then
+named after the operation.
 """
 
 from dataclasses import dataclass, field
 import json
 import os
 from pathlib import Path
+import re
 
 import yaml
 
@@ -21,9 +28,12 @@ JOINTS = ('shoulder_pan', 'shoulder_lift', 'elbow_flex', 'wrist_flex',
 COMMANDS_PARENT_ENV = 'ARM_STATION_COMMANDS_PARENT'
 
 
+MODEL_NAME = re.compile(r'^[A-Za-z0-9_-]{1,40}$')
+
+
 @dataclass
 class Policy:
-    """One arm operation's checkpoint and how long it runs."""
+    """One model: its checkpoint, how long it runs, its default sentence."""
 
     path: str = ''
     duration_s: float = 60.0
@@ -65,12 +75,25 @@ class Config:
     sleep_when_idle: bool = True
     unload_s: float = 20.0          # going back + letting go, at most
     log_dir: str = '~/.ros/arm_station_logs'
+    models: dict = field(default_factory=dict)      # name -> Policy
     policies: dict = field(default_factory=dict)    # operation -> Policy
+    operation_models: dict = field(default_factory=dict)  # operation -> name
 
 
 def expand(path):
     """Return a path with ``~`` and environment variables expanded."""
     return os.path.expandvars(os.path.expanduser(str(path))) if path else ''
+
+
+def _policy(path, where, entry):
+    entry = dict(entry or {})
+    unknown = set(entry) - set(Policy.__dataclass_fields__)
+    if unknown:
+        raise ValueError(f'{path}: {where}: unknown settings {sorted(unknown)}')
+    policy = Policy(**entry)
+    policy.path = expand(policy.path)
+    policy.extra_args = [str(arg) for arg in policy.extra_args]
+    return policy
 
 
 def load(path):
@@ -79,31 +102,75 @@ def load(path):
 
     Unknown keys and unknown operations are an error, so a typo does not
     silently leave a setting at its default.
+
+    ``models:`` maps a name to a checkpoint (path, duration_s,
+    instruction, extra_args); ``policies:`` maps an operation to a model
+    name (``PICK_TO_TRAY: table``) or '' for none. Without ``models:``
+    (an older file) each ``policies:`` entry is a checkpoint itself, as a
+    model named after its operation.
     """
     data = yaml.safe_load(Path(path).read_text(encoding='utf-8')) or {}
     if not isinstance(data, dict):
         raise ValueError(f'{path}: expected a mapping')
+    models = data.pop('models', None) or {}
     policies = data.pop('policies', None) or {}
-    known = set(Config.__dataclass_fields__) - {'policies'}
+    known = set(Config.__dataclass_fields__) - {
+        'models', 'policies', 'operation_models'}
     unknown = set(data) - known
     if unknown:
         raise ValueError(f'{path}: unknown settings {sorted(unknown)}')
     config = Config(**data)
     for name in ('lerobot_python', 'stow_file', 'log_dir'):
         setattr(config, name, expand(getattr(config, name)))
+    for name, entry in models.items():
+        name = str(name)
+        if not MODEL_NAME.match(name) or name in OPERATIONS:
+            raise ValueError(f'{path}: bad model name {name!r}')
+        config.models[name] = _policy(path, name, entry)
     for operation, entry in policies.items():
         if operation not in OPERATIONS:
             raise ValueError(f'{path}: unknown operation {operation!r}')
-        entry = dict(entry or {})
-        unknown = set(entry) - set(Policy.__dataclass_fields__)
-        if unknown:
-            raise ValueError(
-                f'{path}: {operation}: unknown settings {sorted(unknown)}')
-        policy = Policy(**entry)
-        policy.path = expand(policy.path)
-        policy.extra_args = [str(arg) for arg in policy.extra_args]
-        config.policies[operation] = policy
+        if models:
+            name = '' if entry is None else str(entry).strip()
+            if name and name not in config.models:
+                raise ValueError(
+                    f'{path}: {operation}: no model named {name!r}')
+            if name:
+                config.operation_models[operation] = name
+                config.policies[operation] = config.models[name]
+        else:
+            policy = _policy(path, operation, entry)
+            config.models[operation] = policy
+            config.policies[operation] = policy
+            config.operation_models[operation] = operation
     return config
+
+
+def model_table(config):
+    """Return ``{model name: Policy}`` (one per operation for an old file)."""
+    return config.models or dict(config.policies)
+
+
+def model_of(config, name):
+    """
+    Return the model a LOAD / PREPARE / goal means by ``name``, or ''.
+
+    ``name`` is a model's name or an operation (its model, from
+    ``policies:``).
+    """
+    if name in config.models:
+        return name
+    if name in config.operation_models:
+        return config.operation_models[name]
+    if not config.models and name in config.policies:
+        return name
+    return ''
+
+
+def operations_of(config, model):
+    """Return the operations that use ``model``, in OPERATIONS order."""
+    return [operation for operation in OPERATIONS
+            if model_of(config, operation) == model]
 
 
 def policy_type(path):
@@ -115,15 +182,24 @@ def policy_type(path):
         return ''
 
 
+def ready_models(config):
+    """Return ``{model name: policy type}`` for the checkpoints that exist."""
+    ready = {}
+    for name, policy in model_table(config).items():
+        kind = policy_type(policy.path) if policy.path else ''
+        if kind:
+            ready[name] = kind
+    return ready
+
+
 def ready_operations(config):
-    """Return ``{operation: policy type}`` for the policies that exist."""
+    """Return ``{operation: policy type}`` for those with a model there."""
+    models = ready_models(config)
     ready = {}
     for operation in OPERATIONS:
-        policy = config.policies.get(operation)
-        if policy and policy.path:
-            kind = policy_type(policy.path)
-            if kind:
-                ready[operation] = kind
+        model = model_of(config, operation)
+        if model in models:
+            ready[operation] = models[model]
     return ready
 
 
@@ -145,10 +221,12 @@ def duration(config, operation, timeout_s):
     """
     Return how long the policy may act, in seconds.
 
+    ``operation`` is an operation or a model name.
+
     Its own ``duration_s``, but short enough that loading it and the arms
     going back fit in the goal's ``timeout_s`` (0: no limit).
     """
-    wanted = float(config.policies[operation].duration_s)
+    wanted = float(model_table(config)[model_of(config, operation)].duration_s)
     if timeout_s and timeout_s > 0:
         wanted = min(wanted, timeout_s - config.startup_s - config.return_s)
     return max(wanted, 0.0)
@@ -159,17 +237,17 @@ def _camera_source(path):
     return str(path) if str(path).isdigit() else f"'{path}'"
 
 
-def rollout_command(config, operation, instruction, seconds,
+def rollout_command(config, model, instruction, seconds,
                     module='commands.mixed_rollout'):
     """
-    Return the command that runs one operation's policy with LeRobot.
+    Return the command that runs one model with LeRobot.
 
     The same as the data collection branch's ``infer_dual_act.sh``: both
     arms, a wrist camera on each, and the head camera from the ZMQ feed
     this station serves on localhost. ``instruction`` is the task given to
     the policy (SmolVLA uses it; ACT ignores it).
     """
-    policy = config.policies[operation]
+    policy = model_table(config)[model_of(config, model)]
     camera = (f'width: {config.camera_width}, '
               f'height: {config.camera_height}, fps: {config.camera_fps}')
 
@@ -200,15 +278,15 @@ def rollout_command(config, operation, instruction, seconds,
     ]
 
 
-def worker_command(config, operation, instruction=''):
+def worker_command(config, model, instruction=''):
     """
-    Return the command of the policy worker for one operation.
+    Return the command of the policy worker for one model.
 
     The same robot, cameras and policy as :func:`rollout_command`; the
     worker keeps the policy loaded and runs it on request
     (commands/policy_worker.py), so no duration is given here.
     """
-    return rollout_command(config, operation, instruction, 0.0,
+    return rollout_command(config, model, instruction, 0.0,
                            module='commands.policy_worker')
 
 

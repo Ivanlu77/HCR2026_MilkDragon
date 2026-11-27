@@ -33,11 +33,11 @@ class Inputs:
     base_stopped: bool = False      # in that /robot/state (and valid)
     head_age_s: float = None        # since the last head picture
     devices: dict = None            # config.devices()
-    ready: dict = None              # config.ready_operations()
+    ready: dict = None              # config.ready_models()
     stow_set: bool = False
 
 
-def load_problem(inputs, operation=None, head_timeout_s=1.0):
+def load_problem(inputs, model=None, head_timeout_s=1.0):
     """
     Return why a policy cannot be loaded now, or '' if it can.
 
@@ -45,13 +45,14 @@ def load_problem(inputs, operation=None, head_timeout_s=1.0):
     run comes back to, so it needs the arms, their cameras and the stow
     pose (the arms are read before, and must be in it). LeRobot also
     reads a head picture as it connects: no head pictures, no load.
-    ``operation`` None leaves out its own checkpoint, for the status.
+    ``model`` (a model's name) None leaves out its own checkpoint, for
+    the status.
     """
     if inputs.estop_latched:
         return 'ESTOP_LATCHED'
     if inputs.busy:
         return 'ARM_BUSY'
-    if operation is not None and operation not in (inputs.ready or {}):
+    if model is not None and model not in (inputs.ready or {}):
         return 'NO_POLICY'
     devices = inputs.devices or {}
     if not (devices.get('left_arm') and devices.get('right_arm')):
@@ -82,9 +83,9 @@ def run_problem(inputs, config):
     return ''
 
 
-def start_problem(inputs, operation, config):
-    """Return why ``operation`` cannot start now (load and run), or ''."""
-    return (load_problem(inputs, operation, config.head_timeout_s)
+def start_problem(inputs, model, config):
+    """Return why ``model`` cannot start now (load and run), or ''."""
+    return (load_problem(inputs, model, config.head_timeout_s)
             or run_problem(inputs, config))
 
 

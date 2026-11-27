@@ -77,6 +77,79 @@ def test_only_checkpoints_that_exist_are_ready(tmp_path):
     assert settings.ready_operations(config) == {'PICK_TO_TRAY': 'act'}
 
 
+def test_models_by_name_and_the_operations_that_use_them(tmp_path):
+    for name in ('table', 'light', 'box'):
+        checkpoint(tmp_path / name, 'act')
+    path = tmp_path / 'a.yaml'
+    path.write_text(textwrap.dedent(f"""\
+        models:
+          table: {{path: {tmp_path / 'table'}, duration_s: 60,
+                  extra_args: [--policy.n_action_steps=50]}}
+          light: {{path: {tmp_path / 'light'}, duration_s: 30}}
+          bin: {{path: {tmp_path / 'missing'}}}
+          box: {{path: {tmp_path / 'box'}, duration_s: 45}}
+        policies:
+          PICK_TO_TRAY: table
+          TURN_OFF_LIGHT: light
+          DROP_TRASH: ""
+        """))
+    config = settings.load(path)
+    assert list(config.models) == ['table', 'light', 'bin', 'box']
+    assert settings.ready_models(config) == {
+        'table': 'act', 'light': 'act', 'box': 'act'}
+    # DROP_TRASH has no model: a task's step there is refused.
+    assert settings.ready_operations(config) == {
+        'PICK_TO_TRAY': 'act', 'TURN_OFF_LIGHT': 'act'}
+    assert settings.model_of(config, 'box') == 'box'
+    assert settings.model_of(config, 'PICK_TO_TRAY') == 'table'
+    assert settings.model_of(config, 'DROP_TRASH') == ''
+    assert settings.model_of(config, 'nothing') == ''
+    assert settings.operations_of(config, 'table') == ['PICK_TO_TRAY']
+    assert settings.operations_of(config, 'box') == []
+    # The operation and its model run the same checkpoint.
+    assert settings.rollout_command(config, 'PICK_TO_TRAY', '', 5.0) == (
+        settings.rollout_command(config, 'table', '', 5.0))
+    assert f'--policy.path={tmp_path / "box"}' in settings.rollout_command(
+        config, 'box', '', 5.0)
+    assert settings.duration(config, 'TURN_OFF_LIGHT', 0.0) == 30.0
+    assert settings.duration(config, 'box', 0.0) == 45.0
+
+
+def test_a_policy_must_name_a_model_that_is_there(tmp_path):
+    path = tmp_path / 'a.yaml'
+    path.write_text('models:\n  table: {path: x}\n'
+                    'policies:\n  PICK_TO_TRAY: tabel\n')
+    with pytest.raises(ValueError):
+        settings.load(path)
+    path.write_text('models:\n  PICK_TO_TRAY: {path: x}\n')
+    with pytest.raises(ValueError):
+        settings.load(path)
+    path.write_text('models:\n  "my model": {path: x}\n')
+    with pytest.raises(ValueError):
+        settings.load(path)
+
+
+def test_an_older_file_names_each_model_after_its_operation(tmp_path):
+    checkpoint(tmp_path / 'act', 'act')
+    path = tmp_path / 'a.yaml'
+    path.write_text(f'policies:\n  PICK_TO_TRAY: {{path: {tmp_path / "act"}}}\n'
+                    '  DROP_TRASH: {path: ""}\n')
+    config = settings.load(path)
+    assert settings.ready_models(config) == {'PICK_TO_TRAY': 'act'}
+    assert settings.model_of(config, 'PICK_TO_TRAY') == 'PICK_TO_TRAY'
+    assert settings.ready_operations(config) == {'PICK_TO_TRAY': 'act'}
+
+
+def test_both_packaged_settings_have_the_four_models():
+    local = Path(__file__).resolve().parents[2] / 'config' / 'arm_local.yaml'
+    for path in (PACKAGED, local):
+        config = settings.load(path)
+        assert list(config.models) == ['table', 'light', 'bin', 'box']
+        assert config.operation_models == {
+            'PICK_TO_TRAY': 'table', 'TURN_OFF_LIGHT': 'light',
+            'DROP_TRASH': 'bin'}
+
+
 def test_devices_are_there_when_their_nodes_exist(tmp_path):
     config = make_config(tmp_path)
     (tmp_path / 'left').write_text('')

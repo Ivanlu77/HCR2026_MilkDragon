@@ -41,6 +41,7 @@ def station_summary(status, age_s, skew_s=None):
         return None
     ready = list(status.operations_ready)
     kinds = dict(zip(ready, status.policy_types))
+    models, links = station_models(status)
     return {
         'fresh': age_s is not None and age_s <= STATION_STALE_S,
         'age_s': None if age_s is None else round(age_s, 1),
@@ -66,6 +67,10 @@ def station_summary(status, age_s, skew_s=None):
             op: (kinds.get(op) or 'ready') if op in ready else ''
             for op in OPERATIONS
         },
+        # model name -> its policy type, '' if its checkpoint is missing;
+        # operation -> the model a task's step uses.
+        'models': models,
+        'operation_models': links,
         'stow_pose_set': bool(status.stow_pose_set),
         'arms_stowed': (bool(status.arms_stowed)
                         if status.arms_stowed_valid else None),
@@ -78,6 +83,26 @@ def station_summary(status, age_s, skew_s=None):
         } if status.last_operation else None,
         'model': model_summary(status),
     }
+
+
+def station_models(status):
+    """
+    Return ``({model: policy type or ''}, {operation: model})``.
+
+    An arm station from before named models (no ``models`` field) loads
+    by operation: each operation is then a model of its own name.
+    """
+    names = list(getattr(status, 'models', None) or [])
+    if not names:
+        ready = list(status.operations_ready)
+        kinds = dict(zip(ready, status.policy_types))
+        return ({op: kinds.get(op, 'ready') if op in ready else ''
+                 for op in OPERATIONS}, {op: op for op in OPERATIONS})
+    kinds = list(getattr(status, 'model_types', None) or [])
+    kinds += [''] * (len(names) - len(kinds))
+    links = dict(zip(getattr(status, 'model_operations', None) or [],
+                     getattr(status, 'operation_models', None) or []))
+    return dict(zip(names, kinds)), links
 
 
 def model_summary(status):
@@ -99,6 +124,7 @@ def model_summary(status):
         # UNLOADED / LOADING / READY / RUNNING / RETURNING / UNLOADING /
         # FAILED ('' from an arm station without the policy worker).
         'state': get('model_state', ''),
+        'model': get('loaded_model', '') or get('loaded_operation', ''),
         'operation': get('loaded_operation', ''),
         'policy_type': get('loaded_policy_type', ''),
         'load_s': None if load_s < 0 else round(load_s, 1),
