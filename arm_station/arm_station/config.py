@@ -285,8 +285,21 @@ def worker_command(config, model, instruction=''):
     worker keeps the policy loaded and runs it on request
     (commands/policy_worker.py), so no duration is given here.
     """
-    return rollout_command(config, model, instruction, 0.0,
-                           module='commands.policy_worker')
+    command = rollout_command(config, model, instruction, 0.0,
+                              module='commands.policy_worker')
+    policy = model_table(config)[model_of(config, model)]
+    with open(os.path.join(policy.path, 'config.json'), encoding='utf-8') as f:
+        policy_type = json.load(f).get('type')
+    if policy_type == 'act':
+        command = [arg for arg in command
+                   if not arg.startswith('--policy.n_action_steps=')]
+        command.extend((
+            '--inference.type=rtc',
+            '--inference.rtc.enabled=false',
+            '--inference.queue_threshold=10',
+            '--policy.n_action_steps=20',
+        ))
+    return command
 
 
 def tool_command(config, action):

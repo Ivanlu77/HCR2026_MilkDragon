@@ -40,7 +40,6 @@ models:
     path: ~/arm_models/act_1120_01/040000/pretrained_model
     duration_s: 60
     instruction: "Pick and place the vial from the table to the platform."
-    extra_args: ["--policy.n_action_steps=50"]
   light:
     path: ~/arm_models/light
     duration_s: 30

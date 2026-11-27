@@ -32,7 +32,8 @@ else on stdout or stderr is LeRobot's log.
 
 Built on LeRobot's ``RolloutController`` (``lerobot.rollout``), with the
 safety hooks of ``mixed_rollout``: the state clamp to the checkpoint's
-range and no non-finite action ever sent.
+range and no non-finite action ever sent. ACT uses local asynchronous
+20-action chunks with aligned overlap blending.
 """
 
 from __future__ import annotations
@@ -49,6 +50,7 @@ import threading
 import time
 
 from commands import mixed_so  # noqa: F401  (registers mixed_so_follower)
+from commands.act_async import configure_chunk_blending
 from commands.mixed_rollout import (
     _enable_normalized_state_clamp,
     _find_nonfinite_values,
@@ -192,6 +194,11 @@ def install_hooks(rollout_context, meter):
                     getattr(config, 'pretrained_path', '<unknown>')))
         engine = original(*args, **kwargs)
         robot = kwargs.get('robot_wrapper')
+        if getattr(config, 'type', None) == 'act':
+            from lerobot.inference.rtc import RTCInferenceEngine
+            if not isinstance(engine, RTCInferenceEngine) or robot is None:
+                raise ValueError('ACT requires local asynchronous chunk inference')
+            configure_chunk_blending(engine, robot)
         if robot is not None:
             send = robot.send_action
 

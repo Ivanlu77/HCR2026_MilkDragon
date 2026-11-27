@@ -1,11 +1,16 @@
 """Tests for the arm station's ROS-free parts."""
 
 import base64
+from dataclasses import dataclass
 import json
 from pathlib import Path
 import sys
 import textwrap
 import time
+from threading import RLock
+from types import SimpleNamespace
+
+from commands.act_async import configure_chunk_blending
 
 from arm_station import config as settings
 from arm_station import head_relay
@@ -355,12 +360,12 @@ def test_loading_needs_the_arms_and_running_needs_the_robot(tmp_path):
     assert load_problem(inputs, 'PICK_TO_TRAY') == 'NO_STOW_POSE'
 
 
-def test_the_worker_command_is_the_rollout_one_without_a_duration(tmp_path):
+def test_the_worker_command_keeps_the_rollout_hardware_settings(tmp_path):
     config = make_config(tmp_path)
     command = settings.worker_command(config, 'PICK_TO_TRAY', 'Pick it.')
     rollout = settings.rollout_command(config, 'PICK_TO_TRAY', 'Pick it.', 0)
     assert command[:3] == ['/venv/bin/python', '-m', 'commands.policy_worker']
-    assert command[3:] == rollout[3:]
+    assert command[3:-4] == rollout[3:-1]
 
 
 # A stand-in for commands/policy_worker.py: the same lines in and out.
@@ -462,3 +467,50 @@ def test_going_to_stow_is_slow_smooth_and_ends_on_the_pose():
     far = tool.plan_stow({'left': dict(rest, elbow_flex=120.0), 'right': rest},
                          target, speed_deg_s=20.0, min_s=4.0)
     assert len(far) == 6 * 30                         # 120 deg at 20 deg/s
+
+
+def test_act_worker_uses_async_twenty_step_chunks(tmp_path):
+    config = make_config(tmp_path)
+    command = settings.worker_command(config, 'PICK_TO_TRAY')
+    assert '--inference.type=rtc' in command
+    assert '--inference.rtc.enabled=false' in command
+    assert '--inference.queue_threshold=10' in command
+    assert command.count('--policy.n_action_steps=20') == 1
+    assert '--policy.n_action_steps=50' not in command
+
+
+def test_non_act_worker_keeps_its_inference_settings(tmp_path):
+    config = make_config(tmp_path)
+    config.policies['PICK_TO_TRAY'] = settings.Policy(
+        path=str(checkpoint(tmp_path / 'smolvla', 'smolvla')))
+    command = settings.worker_command(config, 'PICK_TO_TRAY')
+    assert '--inference.type=rtc' not in command
+    assert '--policy.n_action_steps=20' not in command
+
+
+def test_act_chunk_blending_uses_capture_cursor():
+    @dataclass(frozen=True)
+    class Observation:
+        capture_time: float
+        action_cursor: int | None = None
+        execution_generation: int | None = None
+
+    queue = SimpleNamespace(snapshot=lambda: SimpleNamespace(cursor=3))
+    runtime = SimpleNamespace(
+        queue=queue, generation=2, lock=RLock(), begin=lambda obs: obs)
+    engine = SimpleNamespace(
+        _runtime=runtime, _canonical_action_dim=2,
+        _policy_spec=SimpleNamespace(execution_steps=20),
+        _obs_lock=RLock(), _obs_holder={})
+    robot = SimpleNamespace(
+        action_features={'left.pos': None, 'right.pos': None},
+        observation_time=12.0)
+    configure_chunk_blending(engine, robot)
+    engine.notify_observation({'left': [1.0]})
+    queue.snapshot = lambda: SimpleNamespace(cursor=5)
+    captured = runtime.begin(Observation(12.0))
+    assert (captured.action_cursor, captured.execution_generation) == (3, 2)
+    assert runtime.begin(Observation(11.0)) is None
+    assert (runtime.chunk_merge, runtime.blend_steps,
+            runtime.blend_weight, runtime.blend_indices) == (
+                'aligned', 6, 0.5, (0, 1))

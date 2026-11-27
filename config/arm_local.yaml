@@ -45,7 +45,6 @@ models:
     path: ~/HCR_ws/src/HCR2026_MilkDragon/checkpoints/act_1120_01/040000/pretrained_model
     duration_s: 60
     instruction: "Pick and place the vial from the table to the platform."
-    extra_args: ["--policy.n_action_steps=50"]
   light:                         # act_data1126_h200, recording_dual_so101_light
     path: ~/HCR_ws/src/HCR2026_MilkDragon/checkpoints/light
     duration_s: 30

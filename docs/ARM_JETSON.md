@@ -320,6 +320,13 @@ board; never give it as an arm port.
 The policy shares the GPU with navigation and the object detector: watch
 `tegrastats` during the first operations.
 
+For ACT models, the policy worker predicts on a background thread and
+executes 20 actions from each prediction. It requests the next chunk with
+about 10 actions left. When the predictions overlap, it blends the first
+six pending joint targets at equal weight, aligned to the observation's
+control cursor. A stop or stale prediction invalidates pending actions.
+Other policy types keep their existing inference path.
+
 **Asleep between operations** (`sleep_when_idle: true`). The station
 starts asleep: no head pictures (`/arm/head/enable` false, so
 `arm_head_camera` decodes nothing) and no reading of the arms every
