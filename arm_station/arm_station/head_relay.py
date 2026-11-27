@@ -7,7 +7,7 @@ The main Jetson publishes the head picture as a normal JPEG
 ``{"timestamps": {name: t}, "images": {name: base64 JPEG}}`` on a ZMQ PUB
 socket, and decodes the JPEG with ``cv2.imdecode`` without converting the
 colours. So the picture is re-encoded with its channels in RGB order, as
-the data collection's OAK-D stream (``commands/_oak_stream.sh``) did:
+the OAK-D stream used during data collection did:
 the policy then gets RGB, as in training.
 """
 

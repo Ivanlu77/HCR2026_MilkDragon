@@ -53,7 +53,7 @@ and opens the console at <http://127.0.0.1:8090>. See
 | [docs/LAUNCH_INSTRUCTIONS.md](docs/LAUNCH_INSTRUCTIONS.md) | Start the robot, use the console, debug a task step by step |
 | [docs/INTERFACE_SPEC.md](docs/INTERFACE_SPEC.md) | Look up the state machine and the ROS interfaces between modules |
 | [docs/NAVIGATION.md](docs/NAVIGATION.md) | Calibrate odometry, build a map, set waypoints, navigate |
-| [docs/ARM_JETSON.md](docs/ARM_JETSON.md) | The arm Jetson: two SO-101 arms and their policies on a second Jetson, over Ethernet |
+| [docs/ARM_JETSON.md](docs/ARM_JETSON.md) | Two SO-101 arms and their policies, on this Jetson or a second one over Ethernet |
 | [voice/README.md](voice/README.md) | Wake word, speech-to-text and direction calibration |
 | [sound_localization/README.md](sound_localization/README.md) | The reSpeaker microphone server |
 | [docs/GAZE.md](docs/GAZE.md) | Which table the user looks at while asking, and how the camera is shared |
@@ -93,6 +93,8 @@ and opens the console at <http://127.0.0.1:8090>. See
 | Path | Content |
 |---|---|
 | `mlkdrg_control/` | The ROS nodes (Python) and the console page |
+| `arm_station/` | Arm control and policy workers used by the local and remote arm modes |
+| `extra_dependnecies/` | LeRobot source and calibration references for arm setup |
 | `xlerobot_interfaces/` | Message, service and action definitions |
 | `launch/`, `config/`, `urdf/` | Launch files, parameters, udev rules, robot model |
 | `scripts/start.sh` | One-command start (`~/HCR_ws/start.sh` links to it) |

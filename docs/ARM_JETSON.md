@@ -105,7 +105,7 @@ On the arm Jetson: `ros2 launch arm_station arm_station.launch.py` (see its
 README). The order does not matter; each side waits for the other.
 
 **Field of view.** The policy was trained on the OAK-D's own 640×480
-output (`commands/_oak_stream.sh` on the data collection branch). The
+output used during data collection. The
 navigation driver's picture may be another size; `arm_head_camera` cuts its
 middle to 4:3 and scales it. Compare the console's **Arm** picture with a
 training picture before trusting the policy; if they differ, set the

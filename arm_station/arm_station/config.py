@@ -242,10 +242,9 @@ def rollout_command(config, model, instruction, seconds,
     """
     Return the command that runs one model with LeRobot.
 
-    The same as the data collection branch's ``infer_dual_act.sh``: both
-    arms, a wrist camera on each, and the head camera from the ZMQ feed
-    this station serves on localhost. ``instruction`` is the task given to
-    the policy (SmolVLA uses it; ACT ignores it).
+    It uses both arms, a wrist camera on each, and the head camera from the
+    ZMQ feed this station serves on localhost. ``instruction`` is the task
+    given to the policy (SmolVLA uses it; ACT ignores it).
     """
     policy = model_table(config)[model_of(config, model)]
     camera = (f'width: {config.camera_width}, '
