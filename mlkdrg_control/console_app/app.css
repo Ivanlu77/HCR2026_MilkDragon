@@ -447,3 +447,23 @@ pre.msg { margin: 0 0 8px 20px; max-height: 320px; overflow: auto; padding: 10px
 .state-tag.warn { background: var(--warn-tint); color: var(--warn); } .state-tag.error { background: var(--error-tint); color: var(--error-text); }
 .meter { height: 8px; margin-top: 14px; border-radius: 999px; background: var(--chip); overflow: hidden; }
 .meter i { display: block; height: 100%; border-radius: inherit; background: var(--accent); transition: width .4s linear; }
+
+/* ---- Jetson workspace ---- */
+.j-bar { margin-top: 12px; } .j-bar:first-child { margin-top: 0; }
+.j-bar-head { display: flex; justify-content: space-between; gap: 12px; font-size: 13.5px; }
+.j-bar-head span { color: var(--muted); } .j-bar .meter { margin-top: 6px; }
+.j-bar.warn .meter i, .j-core.warn .meter i { background: var(--warn); }
+.j-bar.error .meter i, .j-core.error .meter i { background: var(--error); }
+.j-bar.ok .meter i, .j-core.ok .meter i { background: var(--ok); }
+.j-cores { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 12px 16px; margin-top: 14px; }
+.j-core { display: grid; grid-template-columns: 1fr auto; font-size: 12.5px; }
+.j-core span { color: var(--muted); } .j-core .meter { grid-column: 1 / -1; margin-top: 4px; height: 6px; }
+.j-core.off { color: var(--faint); }
+.j-table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+.j-table th { text-align: left; font-weight: 500; color: var(--muted); padding: 0 8px 6px 0; }
+.j-table td { padding: 6px 8px 6px 0; border-top: 1px solid var(--line); }
+.j-table th:not(:first-child), .j-table td:not(:first-child) { text-align: right; white-space: nowrap; }
+.j-table tr.ours td:first-child { font-weight: 600; }
+.j-gap { margin-top: 12px; }
+.chip-label { font-weight: 600; }
+.chip.stale { opacity: .55; }

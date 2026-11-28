@@ -16,6 +16,7 @@
     <a href="#map" data-view="map"></a>
     <a href="#manual" data-view="manual"></a>
     <a href="#policy" data-view="policy"></a>
+    <a href="#jetson" data-view="jetson"></a>
     <a href="#debug" data-view="debug"></a>
     <a href="#system" data-view="system"></a>
   </nav>
@@ -26,6 +27,7 @@
     <div class="where"><h1 id="view-title"></h1><p id="view-sub"></p></div>
     <span class="spacer"></span>
     <span class="chip load" id="chip-load"><span class="gauge" id="load-cpu"><span class="meter"><i></i></span><span></span></span><span class="gauge" id="load-mem"><span class="meter"><i></i></span><span></span></span></span>
+    <a class="chip load" id="chip-jetson" href="#jetson" hidden><span class="chip-label">Jetson</span><span class="gauge" id="jet-cpu"><span class="meter"><i></i></span><span></span></span><span class="gauge" id="jet-gpu"><span class="meter"><i></i></span><span></span></span></a>
     <a class="chip" id="chip-link" href="#system"><span class="dot"></span><span></span></a>
     <span class="chip" id="chip-motors"></span>
     <a class="chip" id="chip-loc" href="#map"><span class="dot"></span><span></span></a>
@@ -40,6 +42,7 @@
     <section class="view" id="view-map" hidden></section>
     <section class="view" id="view-manual" hidden></section>
     <section class="view" id="view-policy" hidden></section>
+    <section class="view" id="view-jetson" hidden></section>
     <section class="view" id="view-debug" hidden></section>
     <section class="view" id="view-system" hidden></section>
   </main>

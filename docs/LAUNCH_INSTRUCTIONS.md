@@ -148,18 +148,19 @@ ros2 run mlkdrg_control direction_calibrate
 
 ## 3. The console
 
-Opens at <http://127.0.0.1:8090>. The page has six workspaces, chosen in
+Opens at <http://127.0.0.1:8090>. The page has eight workspaces, chosen in
 the rail on the left; it is in English or Chinese, light or dark with the
 system.
 
 | Area | Content |
 |---|---|
-| Top bar (always there) | Modules ready, motor state (**motors live** or dry run), Task Manager state, and the two stop buttons: **Stop** (`/stop`) and **E-stop** (`/estop`, held until released on the page). See [ROBOT_STACK.md](ROBOT_STACK.md), "Stopping" |
+| Top bar (always there) | This computer's CPU and memory, the arm Jetson's CPU and GPU while it reports (click: the Jetson workspace), modules ready, motor state (**motors live** or dry run), Task Manager state, and the two stop buttons: **Stop** (`/stop`) and **E-stop** (`/estop`, held until released on the page). See [ROBOT_STACK.md](ROBOT_STACK.md), "Stopping" |
 | **Run** | For the person next to the robot: what is happening, what to do now, and the one button for it (Start, Continue, the hand-over confirmation, Reset). The run's steps, what the voice node heard and understood, the camera picture with the detections, which of the four tasks can run, the safety observations, the latest log lines |
 | **Tasks** | Section 2; breakpoints in section 4. What each task still lacks: modules, waypoints, taught arm motions, saved alignment distances |
 | **Map** | Map set, map, costmap, waypoints, Go; **Drive to a point** sends a pose placed on the map |
 | **Manual** | Keyboard drive (its switch goes off when the workspace is left); a measured turn of 90° or 180°; the fine positioning on a detected object, by hand, and saving a place's target distance; trying one arm operation on the arm Jetson |
 | **Arm** | The arm Jetson of [ARM_JETSON.md](ARM_JETSON.md), from the cable to the policy: ping, ROS link both ways, clock difference, each arm and wrist camera, the head camera at both ends, the policy of each operation, the stow pose; and the head picture it gets |
+| **Jetson** | The arm Jetson itself ([ARM_JETSON.md](ARM_JETSON.md), "The Jetson page"): board and power mode, CPU per core, GPU, memory and swap, temperatures, power rails, fan, disk, the cable's speed and traffic, the clock offset, its busiest processes, and the models on its GPU |
 | **Debug** | One module at a time (base, odometry, heading, OAK-D, RTAB-Map, navigation, voice, detection, arm Jetson link, safety stop, Task Manager), found in the ROS graph from its nodes: which of them run; each topic they publish or listen to, with who is at the other end, its rate, kB/s and, on a click, its latest message (pictures and point clouds are only listened to while their row is open); their services and actions, parameters and log; the module's checks and its camera. For the arm Jetson link, everything this Jetson sends it. `#debug/<module>` opens one directly, e.g. `#debug/arm_link` |
 | **System** | Problems first, each with its hint; hardware (serial ports, mouse, OAK-D, microphone) and software modules with live topic rates; module switches; the settings of the robot service (`~/HCR_ws/robot.env`), with a restart where `sudo -n systemctl restart mlkdrg-robot` is allowed; the calibration tools (`direction_calibrate`, `mouse_distance_test`, `mouse_rotation_calibrate`) started from the page with their output; the log, with a problems-only filter and a search. Green: fine. Yellow: present but with a problem. Red: missing or stalled. Grey: not started |
 

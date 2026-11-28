@@ -1035,6 +1035,11 @@ class ArmStation(Node):
         if worker is not None:
             stats = worker.stats if loaded else {}
             message.loaded_model = worker.model if loaded else ''
+            if loaded and state != 'LOADING':
+                message.loaded_models = list(worker.models)
+                message.skipped_models = list(worker.skipped)
+                message.skipped_reasons = [
+                    str(why)[:200] for why in worker.skipped.values()]
             message.loaded_operation = loaded_operation
             message.loaded_policy_type = worker.policy_type if loaded else ''
             if worker.load_s is not None:

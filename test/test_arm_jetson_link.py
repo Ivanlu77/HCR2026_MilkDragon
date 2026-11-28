@@ -340,3 +340,15 @@ def test_console_reads_the_loaded_policy_from_the_status():
         model_state='UNLOADED', load_s=-1.0, run_elapsed_s=-1.0), 0.2)
     assert idle['model']['load_s'] is None
     assert idle['model']['elapsed_s'] is None
+
+
+def test_jetson_summary_freshness_and_skew():
+    from mlkdrg_control import console_arm
+    assert console_arm.jetson_summary(None, 10.0, 100.0) == {
+        'seen': False, 'fresh': False}
+    page = console_arm.jetson_summary(
+        (9.0, {'time': 100.5, 'cpu': {'percent': 12}}), 10.0, 100.0)
+    assert page['fresh'] and page['skew_s'] == 0.5
+    assert page['cpu'] == {'percent': 12}
+    stale = console_arm.jetson_summary((1.0, {}), 10.0, 100.0)
+    assert stale['seen'] and not stale['fresh'] and stale['skew_s'] is None

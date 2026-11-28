@@ -166,6 +166,9 @@ export function update() {
   const m = (fresh && s.model) || {state: ''};
   const worker = Boolean(m.state);               // a station with the policy worker
   const state = m.state || 'UNLOADED';
+  // Every model on the GPU (preload_models), else the one loaded.
+  const held = ['READY', 'RUNNING', 'RETURNING', 'UNLOADING'].includes(state);
+  const onGpu = !held ? [] : m.loaded_models && m.loaded_models.length ? m.loaded_models : m.model ? [m.model] : [];
 
   // ---- the model picker: the loaded one, else the first with a checkpoint
   const ops = models(s), names = Object.keys(ops);
@@ -174,7 +177,7 @@ export function update() {
   }
   const options = names.map(name => {
     const tasks = usedBy(s, name).map(operationName).join(', ');
-    return `<option value="${esc(name)}" ${name === chosen ? 'selected' : ''}>${esc(modelName(name))} · ${ops[name] ? esc(ops[name]) : T('no checkpoint', '没有权重')}${tasks ? ` · ${esc(tasks)}` : ''}${name === m.model && state !== 'UNLOADED' ? T(' (loaded)', '（已加载）') : ''}</option>`;
+    return `<option value="${esc(name)}" ${name === chosen ? 'selected' : ''}>${esc(modelName(name))} · ${ops[name] ? esc(ops[name]) : T('no checkpoint', '没有权重')}${tasks ? ` · ${esc(tasks)}` : ''}${onGpu.includes(name) ? T(' (loaded)', '（已加载）') : ''}</option>`;
   }).join('');
   draw('p-op', options || `<option value="">${fresh ? T('no models configured', '没有配置模型') : T('station silent', '服务未上报')}</option>`);
   $('p-op').value = chosen;
@@ -182,12 +185,13 @@ export function update() {
 
   // ---- state, flow, buttons
   const tone = {READY: 'ok', RUNNING: 'busy', RETURNING: 'busy', LOADING: 'busy', UNLOADING: 'busy', FAILED: 'error'}[state] || '';
-  $('p-state').textContent = !fresh ? T('station silent', '服务未上报') : modelStateName(state) + (m.model && state !== 'UNLOADED' ? ` · ${modelName(m.model)}` : '');
+  $('p-state').textContent = !fresh ? T('station silent', '服务未上报') : modelStateName(state) + (m.model && state !== 'UNLOADED' ? ` · ${modelName(m.model)}` : '')
+    + (onGpu.length > 1 ? T(` · ${onGpu.length} models on the GPU`, ` · 显存里 ${onGpu.length} 个模型`) : '');
   $('p-state').className = 'state-tag ' + (fresh ? tone : 'error');
   draw('p-flow', flow(m));
 
-  const thisLoaded = Boolean(chosen) && m.model === chosen && ['READY', 'RUNNING', 'RETURNING'].includes(state);
-  const otherLoaded = m.model && m.model !== chosen && state === 'READY';
+  const thisLoaded = Boolean(chosen) && onGpu.includes(chosen) && ['READY', 'RUNNING', 'RETURNING'].includes(state);
+  const otherLoaded = m.model && !onGpu.includes(chosen) && state === 'READY';
   const loadBlock = !fresh ? 'ARM_STATION_UNAVAILABLE' : !ops[chosen] ? 'NO_POLICY'
     : ['LOADING', 'RUNNING', 'RETURNING', 'UNLOADING'].includes(state) ? 'ARM_BUSY'
     : thisLoaded ? '' : m.load_blocker;
@@ -280,7 +284,8 @@ export function update() {
   draw('p-ops', (names.map(name => {
     const tasks = usedBy(s, name);
     const sub = tasks.length ? T('task step: ', '任务步骤：') + tasks.map(op => `${esc(operationName(op))} <code>${op}</code>`).join(', ') : T('not used by a task step', '任务里不用');
-    return row(esc(modelName(name)) + (name === m.model && loaded ? T(' · loaded', ' · 已加载') : ''), sub, ops[name] ? 'ok' : 'off', ops[name] ? esc(ops[name]) : T('no checkpoint', '没有权重'));
+    const left = (m.skipped || {})[name];
+    return row(esc(modelName(name)) + (onGpu.includes(name) ? T(' · loaded', ' · 已加载') : left ? T(' · left out', ' · 没加载') : ''), left ? esc(left) : sub, ops[name] ? 'ok' : 'off', ops[name] ? esc(ops[name]) : T('no checkpoint', '没有权重'));
   }).join('') || `<p class="fine">${T('No models configured', '没有配置模型')}</p>`)
     + unused.map(op => row(esc(operationName(op)), `<code>${op}</code>`, 'off', T('no model', '没有模型'))).join(''));
 }

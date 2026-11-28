@@ -32,7 +32,7 @@ def test_every_module_a_script_imports_exists():
 def test_each_workspace_has_its_section_and_its_tab():
     page = console_app.page()
     main = (FOLDER / 'js' / 'main.js').read_text(encoding='utf-8')
-    for name in ('run', 'tasks', 'map', 'manual', 'policy', 'debug',
+    for name in ('run', 'tasks', 'map', 'manual', 'policy', 'jetson', 'debug',
                  'system'):
         assert f'id="view-{name}"' in page
         assert f'data-view="{name}"' in page

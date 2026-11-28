@@ -134,6 +134,7 @@ OAK-D driver's RGB size (config/oakd_slam.yaml) or `crop:=false`.
 | `/arm_station/status` | `ArmStationStatus.msg` | arm → main | reliable, 2 Hz | below |
 | `/arm_station/command` | `ArmCommand.srv` | Task Manager, console → arm | service | `PREPARE`, `LOAD`, `START`, `STOP`, `UNLOAD`, `SLEEP` ([section 6](#6-the-model-kept-loaded-load--start--stop--unload)) |
 | `/arm/head/enable` | `std_msgs/Bool` | arm → main | reliable, latched | the arm station is awake: `arm_head_camera` sends pictures only then |
+| `/arm_jetson/system` | `std_msgs/String` (JSON) | arm → main | 1 Hz, about 2 kB | the Jetson itself, for the console's **Jetson** page ([section 4](#the-jetson-page)) |
 
 "main" is the laptop.
 
@@ -169,6 +170,32 @@ so the first red row is where it breaks:
 
 The Tasks page counts an operation without a policy as a gap of the task,
 as it did untaught motions. The Manual page tries one operation at a time.
+
+### The Jetson page
+
+The console's **Jetson** workspace shows the arm Jetson itself, as
+`jetson_monitor` (started by `arm_station.launch.py`, so by `start_arm.sh`
+and `mlkdrg-arm.service`; `monitor:=false` leaves it out) reads it once a
+second from `/proc`, `/sys`, `tegrastats`, `nvpmodel` and `chronyc`:
+
+- the board, L4T release, power mode, uptime, and its clock against the
+  laptop's (chrony offset);
+- CPU over all cores and per core (busy share and clock), load average;
+- GPU busy share and clock, the memory bus (EMC), memory and swap (the GPU
+  shares the memory: the policy's GPU memory is part of it);
+- the busiest processes, with the arm station and its policy worker always
+  listed;
+- the models on the GPU (all of them with `preload_models`), the ones left
+  out and why, the worker's GPU memory, CPU and inference time;
+- the cable: interface, link speed (1000 Mbit/s expected), traffic in and
+  out, errors and drops;
+- temperatures, power rails (whole board `VDD_IN` and each rail), the fan
+  and the root disk.
+
+While it reports, the top bar also shows a **Jetson** chip with its CPU and
+GPU next to the laptop's own CPU and memory; the chip greys when the Jetson
+falls silent and opens the page when clicked. Without `tegrastats` (not a
+Jetson) the GPU, power and EMC figures are empty.
 
 ## 5. What the arm Jetson does with an operation
 
@@ -241,6 +268,8 @@ worker owns the servo boards.
 worker's memory and CPU, the inference time and rate, the control rate,
 the run's elapsed time, and `load_blocker` / `start_blocker`: why Load or
 Start would be refused now (the console greys the buttons with the reason).
+With `preload_models` it lists every model on the GPU (`loaded_models`)
+and the ones left out with why (`skipped_models`, `skipped_reasons`).
 
 Measured on the Orin Nano Super (ACT `act_1120_01`, three 640×480 cameras,
 `n_action_steps: 50`): load 1.6 s once LeRobot is up (about 12 s from Load to Ready in

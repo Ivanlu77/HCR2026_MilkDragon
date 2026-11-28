@@ -30,6 +30,7 @@ setup(
         'console_scripts': [
             'arm_station = arm_station.station_node:main',
             'teach_stow = arm_station.teach_stow:main',
+            'jetson_monitor = arm_station.jetson_monitor:main',
         ],
     },
 )

@@ -75,3 +75,9 @@ string instruction              # the sentence of this (or the last) run
 # load one leaves out what depends on the operation (its checkpoint).
 string load_blocker
 string start_blocker
+
+# preload_models: every model the worker holds on the GPU (loaded_model is
+# the one that runs or ran last), and the ones it left out, with why.
+string[] loaded_models
+string[] skipped_models
+string[] skipped_reasons

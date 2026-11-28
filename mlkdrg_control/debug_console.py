@@ -528,6 +528,10 @@ class DebugConsole(Node):
         self._watch('/arm_station/status', ArmStationStatus,
                     self._on_station)
         self.station = None         # (message, arrival, clock skew)
+        # The arm Jetson's own CPU, memory, GPU, temperatures
+        # (arm_station's jetson_monitor): (arrival, reading).
+        self.jetson = None
+        self._watch('/arm_jetson/system', String, self._on_jetson)
         self.arm_mode = str(self.get_parameter('arm_mode').value)
         self.pinger = console_arm.Pinger(
             str(self.get_parameter('arm_host').value))
@@ -726,6 +730,17 @@ class DebugConsole(Node):
                  + message.header.stamp.nanosec * 1e-9)
         self.station = (message, time.monotonic(),
                         console_arm.clock_skew(stamp, console_arm.now_s()))
+
+    def _on_jetson(self, message):
+        try:
+            self.jetson = (time.monotonic(), json.loads(message.data))
+        except ValueError:
+            pass
+
+    def jetson_state(self):
+        """Return the arm Jetson's last system reading for the page."""
+        return console_arm.jetson_summary(
+            self.jetson, time.monotonic(), console_arm.now_s())
 
     def station_summary(self, now=None):
         """Return the arm Jetson's last status for the page, or None."""
@@ -2690,6 +2705,7 @@ class DebugConsole(Node):
             'tools': self.tools_state(),
             'config': self.config_state(),
             'arm_station': self.arm_station_state(),
+            'jetson': self.jetson_state(),
             'modules': self.modules_state(checks),
             'events': events,
         }

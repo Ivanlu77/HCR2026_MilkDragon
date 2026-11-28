@@ -139,6 +139,34 @@ def model_summary(status):
         'instruction': get('instruction', ''),
         'load_blocker': get('load_blocker', ''),
         'start_blocker': get('start_blocker', ''),
+        # preload_models: every model on the GPU, and those left out.
+        'loaded_models': list(get('loaded_models', None) or []),
+        'skipped': dict(zip(get('skipped_models', None) or [],
+                            get('skipped_reasons', None) or [])),
+    }
+
+
+JETSON_STALE_S = 3.0        # /arm_jetson/system comes once a second
+
+
+def jetson_summary(reading, now, wall_now):
+    """
+    Return the arm Jetson's system reading for the page.
+
+    ``reading`` is ``(arrival, dict)`` from ``/arm_jetson/system`` or
+    None; ``now`` the monotonic time, ``wall_now`` this machine's clock
+    (the reading's own ``time`` against it is the clock difference).
+    """
+    if reading is None:
+        return {'seen': False, 'fresh': False}
+    at, data = reading
+    stamp = data.get('time')
+    return {
+        'seen': True,
+        'fresh': now - at <= JETSON_STALE_S,
+        'age_s': round(now - at, 1),
+        'skew_s': None if not stamp else round(stamp - wall_now, 3),
+        **data,
     }
 
 
