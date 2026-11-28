@@ -78,7 +78,7 @@ def main() -> None:
 
     arm = build_arm(
         args.arm,
-        follower_id=os.environ.get("FOLLOWER_ID", "follower_arm1"),
+        follower_id=os.environ.get("FOLLOWER_ID", "follower_arm"),
         leader_id=os.environ.get("LEADER_ID", "leader_arm"),
     )
     print(f"Calibrating {args.arm} on {arm.bus.port}; calibration ID: {arm.id}", flush=True)

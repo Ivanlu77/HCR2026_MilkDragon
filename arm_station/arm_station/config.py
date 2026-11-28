@@ -45,7 +45,7 @@ class Policy:
 class Config:
     """Everything in config/arm_station.yaml."""
 
-    robot_id: str = 'follower_arm1'
+    robot_id: str = 'follower_arm'
     left_port: str = ''
     right_port: str = ''
     left_wrist_camera: str = ''

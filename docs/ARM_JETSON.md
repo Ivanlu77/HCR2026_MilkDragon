@@ -395,9 +395,9 @@ board; never give it as an arm port.
 3. Ports and wrist cameras in `config/arm_local.yaml`
    (`ls -l /dev/serial/by-id/ /dev/v4l/by-path/`). Plug the wrist cameras
    in one at a time to tell left from right.
-4. Calibration: `follower_arm1_left.json` and `follower_arm1_right.json`
+4. Calibration: `follower_arm_left.json` and `follower_arm_right.json`
    in this repository, `extra_dependnecies/calibration/robots/so_follower/`
-   (`robot_id: follower_arm1`, `calibration_dir:`). arm_station points
+   (`robot_id: follower_arm`, `calibration_dir:`). arm_station points
    LeRobot there at every start (`HF_LEROBOT_CALIBRATION`), whatever is in
    `~/.cache/huggingface/lerobot/calibration`, and does not start when one
    is missing. To recalibrate an arm, `python -m commands.calibrate_arm

@@ -2,7 +2,7 @@
 
 Run with the LeRobot Python, from the folder that holds ``commands/``::
 
-    python -m commands.arm_tool read    --robot-id follower_arm1 \
+    python -m commands.arm_tool read    --robot-id follower_arm \
         --left-port /dev/serial/by-id/...  --right-port /dev/serial/by-id/...
     python -m commands.arm_tool release --robot-id ... --left-port ... --right-port ...
     python -m commands.arm_tool stow --stow-file ~/.ros/arm_station_stow.yaml \
