@@ -47,9 +47,11 @@ overrides the defaults above. Examples:
   start.sh --lan             (console reachable at http://<robot IP>:8090)
   start.sh llm:=deepseek
   start.sh arm:=sim          (no arm: its steps succeed without moving)
-  start.sh arm:=remote       (the arm Jetson over Ethernet, docs/ARM_JETSON.md)
-  start.sh arm:=real         (start nothing for the arm; default arm:=local:
-                              arms and policy on this Jetson, config/arm_local.yaml)
+  start.sh arm:=remote       (the arms on the Jetson over Ethernet, docs/ARM_JETSON.md;
+                              the default on a laptop / PC)
+  start.sh arm:=local        (arms and policy on this Jetson, config/arm_local.yaml;
+                              the default on a Jetson)
+  start.sh arm:=real         (start nothing for the arm)
   start.sh map:=2            (map set 2; see config/map_sets.yaml)
   start.sh odom:=wheel_gyro  (odometry sources; default: mouse position + IMU heading)
   start.sh turn_heading:=phone (turns corrected by the phone; default: the BNO08x IMU)
@@ -118,6 +120,9 @@ fi
 [[ -f "$ROS_SETUP" ]] || die "$ROS_SETUP not found"
 # shellcheck disable=SC1090
 source "$ROS_SETUP"
+# Domain 10, DDS on this machine and the cable to the arm Jetson only.
+# shellcheck disable=SC1091
+source "$REPO/scripts/ros_env.sh"
 
 for env_file in "$WS/.env" "$REPO/.env"; do
     if [[ -f "$env_file" ]]; then
@@ -187,6 +192,12 @@ case "$gaze" in
     auto)   tm_args+=("gaze:=$voice") ;;
 esac
 $lan && tm_args+=(console_host:=0.0.0.0)
+# The arms: on this Jetson (local), or on the Jetson over the cable when this
+# is the laptop (remote). arm:= on the command line overrides it.
+if [[ -e /etc/nv_tegra_release ]]; then default_arm=local; else default_arm=remote; fi
+arm="$(arg_value arm "$default_arm")"
+[[ "$mode" == sim ]] && arm="$(arg_value arm sim)"
+[[ "$mode" == sim ]] || tm_args+=("arm:=$arm")
 tm_args+=("${extra[@]}")
 # Navigation must load the same map set as the tasks' waypoints, and it
 # runs the base, so the odometry choices are its arguments.
@@ -227,6 +238,17 @@ if [[ "$(arg_value voice "$voice")" == true ]]; then
     [[ -n "${!key_name:-}" ]] || warn "$key_name is not set; voice commands use keyword rules only"
     if ! lsusb 2>/dev/null | grep -qiE 'respeaker|xvf|2886:'; then
         warn "reSpeaker microphone not detected"
+    fi
+fi
+
+if [[ "$arm" == remote ]]; then
+    arm_host="$(arg_value arm_host 192.168.50.2)"
+    if [[ -z "${MLKDRG_LINK_ADDRESS:-}" ]]; then
+        warn "no address on the cable to the arm Jetson (192.168.50.x): plug it in, or run scripts/setup_link.sh main once. The arm will not be reachable."
+    elif ! ping -c 1 -W 1 "$arm_host" >/dev/null 2>&1; then
+        warn "the arm Jetson ($arm_host) does not answer ping: is it on? The robot starts anyway; the arm steps wait for it."
+    else
+        say "arm Jetson $arm_host answers on the cable ($MLKDRG_LINK_ADDRESS)"
     fi
 fi
 

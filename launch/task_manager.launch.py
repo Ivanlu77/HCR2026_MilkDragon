@@ -175,6 +175,7 @@ def generate_launch_description():
             'require_robot_state': flag('require_robot_state'),
             'use_arm': flag('use_arm'),
             'prepare_arm': flag('prepare_arm'),
+            'quiet_during_arm': flag('quiet_during_arm'),
             'wake_needs_start': flag('wait_for_start'),
             'realign_min_deg': ParameterValue(
                 LaunchConfiguration('realign_min_deg'), value_type=float
@@ -223,11 +224,10 @@ def generate_launch_description():
         condition=IfCondition(arm_station_used),
         output='screen',
         parameters=[{
-            # Off until arm_station wakes (/arm/head/enable). An arm
-            # Jetson may run an arm_station that never says so: always on.
-            'always_on': ParameterValue(
-                PythonExpression(["'", LaunchConfiguration('arm'),
-                                  "' != 'local'"]), value_type=bool),
+            # Off until arm_station wakes (/arm/head/enable): the same
+            # arm_station runs on the arm Jetson. head_always_on:=true for
+            # an arm Jetson whose arm_station never says so.
+            'always_on': flag('head_always_on'),
         }],
     )
     robot_state = Node(
@@ -263,6 +263,7 @@ def generate_launch_description():
             'waypoint_file': LaunchConfiguration('waypoint_file'),
             'arm_mode': LaunchConfiguration('arm'),
             'arm_host': LaunchConfiguration('arm_host'),
+            'quiet_during_arm': flag('quiet_during_arm'),
         }],
     )
 
@@ -376,6 +377,15 @@ def generate_launch_description():
         # Wake the arm, stow it and load its policy on the way to where it
         # works (arm_station PREPARE); unload and sleep after the task.
         DeclareLaunchArgument('prepare_arm', default_value='true'),
+        # Pause Nav2, RTAB-Map and move_to_server while the arm works, to
+        # give the policy this computer's CPU: only when it runs here.
+        DeclareLaunchArgument(
+            'quiet_during_arm',
+            default_value=PythonExpression([
+                "'true' if '", LaunchConfiguration('arm'),
+                "' == 'local' else 'false'"]),
+        ),
+        DeclareLaunchArgument('head_always_on', default_value='false'),
         # The base may drive while the policy loads from the stow pose
         # (the arms do not move) ...
         DeclareLaunchArgument('load_while_driving', default_value='true'),

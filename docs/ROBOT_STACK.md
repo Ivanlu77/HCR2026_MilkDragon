@@ -13,7 +13,8 @@ ros2 launch mlkdrg_control robot.launch.py mode:=task enable_hardware:=true
 | | `mapping` | The same, but RTAB-Map builds a new map. Do this once per room. |
 | | `turn` | No map, no Nav2: wake word, turn to the speaker, listen. |
 | `arm` | `none` (default) | No arm. A task that needs it fails at that step. |
-| | `remote` | The arm Jetson at `arm_host` (default `192.168.50.2`) serves the arm over the Ethernet link ([ARM_JETSON.md](ARM_JETSON.md)); here `arm_head_camera` and `robot_state` start, and `/robot/state` is checked before every step. |
+| | `remote` | The arm Jetson at `arm_host` (default `192.168.50.2`) serves the arm over the Ethernet link, and this laptop runs the rest ([ARM_JETSON.md](ARM_JETSON.md)); here `arm_head_camera` and `robot_state` start, and `/robot/state` is checked before every step. `start.sh` uses it by default on a laptop. |
+| | `local` | The arms and their policy on this Jetson (`config/arm_local.yaml`); `start.sh`'s default on a Jetson. |
 | | `sim` | Simulated arm (`sim_robot`). |
 | `nav` | `real` / `sim` | `sim`: MoveTo goals succeed without driving. |
 | `enable_hardware` | `false` (default) / `true` | `true` turns the wheel motors on. The arm Jetson's motors do not depend on it. |
@@ -56,8 +57,9 @@ None of this replaces a hardware power cut-off within reach.
 ## The arm
 
 The two SO-101 arms and their wrist cameras are on the arm Jetson, reached
-over an Ethernet cable. It runs the arm's policy (ACT or SmolVLA) and serves
-`/manipulation/execute`; this Jetson sends it the head camera, the
+over an Ethernet cable from the laptop, which runs everything else. The
+Jetson runs the arm's policy (ACT or SmolVLA) and serves
+`/manipulation/execute`; the laptop sends it the head camera, the
 operation, the sentence for the policy (`config/arm_instructions.yaml`) and
 the stops. Setup, the topics between the two and the checks:
 [ARM_JETSON.md](ARM_JETSON.md).
@@ -92,7 +94,7 @@ Settings in `~/HCR_ws/robot.env`:
 
 ```bash
 MLKDRG_MODE=task        # task | mapping | turn
-MLKDRG_ARM=none         # none | real | sim
+MLKDRG_ARM=remote       # none | remote | local | sim (default: remote on a laptop, local on a Jetson)
 MLKDRG_HARDWARE=true    # false: nothing moves
 MLKDRG_ARGS="console_host:=0.0.0.0"
 ```

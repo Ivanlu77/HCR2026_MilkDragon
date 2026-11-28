@@ -1,108 +1,119 @@
-# The arm Jetson
+# The laptop and the arm Jetson
 
-The two SO-101 arms and their wrist cameras are on a second Jetson, the
-**arm Jetson**. It runs the arm's learned policy (ACT or SmolVLA, with
-LeRobot) and nothing else. This Jetson, the **main Jetson**, keeps the
-base, navigation, voice, the Task Manager and the console, and sends the
-arm Jetson what it needs over one Ethernet cable:
+The robot runs on two computers joined by one Ethernet cable:
+
+* the **laptop** (the main computer: CPU, no NVIDIA GPU) runs everything
+  that needs CPU: the base and odometry, RTAB-Map, Nav2, the Task Manager,
+  the console, voice, gaze and the object detector (YOLO on the CPU, about
+  14 ms a frame on a Ryzen 7 7840HS). The navigation OAK-D, the gaze OAK-D,
+  the wheels' servo board, the floor mouse, the BNO08x IMU and the
+  microphone array are plugged into it.
+* the **arm Jetson** runs only `arm_station`: the two SO-101 arms, their
+  wrist cameras and the arm's learned policy (ACT or SmolVLA, with LeRobot)
+  on its GPU. The two servo boards and the two wrist cameras take its four
+  USB ports.
 
 ```text
-Main Jetson                                         Arm Jetson (branch arm-station)
-OAK-D (navigation) ── arm_head_camera ── head picture ──► arm_station ── ZMQ ──┐
-Task Manager ──────── /manipulation/execute (ArmTask) ──►   │                  ▼
+Laptop (start.sh, arm:=remote)                      Arm Jetson (start_arm.sh)
+OAK-D (navigation) ── arm_head_camera ── head picture ──► arm_station ── ZMQ 127.0.0.1 ──┐
+Task Manager ──────── /manipulation/execute (ArmTask) ──►   │                           ▼
    operation + instruction ("Pick and place the vial…")      └─ lerobot rollout ── left arm,  left wrist camera
 safety_stop ───────── /safety/stop_active, /estop_latched ──►     (ACT/SmolVLA)  └ right arm, right wrist camera
 robot_state ───────── /robot/state (heartbeat, base stopped) ─►
 robot_state, console ◄── /arm_station/status (2 Hz): devices, policies, arms stowed
+Task Manager, console ── /arm_station/command (PREPARE, LOAD, SLEEP…) ──►
 ```
 
-Why so: a Jetson has four USB ports, and the two arms and the two wrist
-cameras take all four. The head camera is the navigation OAK-D, which stays
-here, so its picture goes over the cable.
+The head camera is the navigation OAK-D, on the laptop, so its picture goes
+over the cable. Both computers use **this branch**: the laptop builds
+everything, the Jetson only `xlerobot_interfaces` and `arm_station`, so the
+messages are the same on both by construction. The arms' settings are
+`config/arm_local.yaml` (ports, wrist cameras, models), the same file
+whether the arms are driven from the laptop or the whole robot runs on the
+Jetson ([Local inference](#local-inference-armlocal)).
 
-The arm Jetson's software is on its own branch, **`arm-station`**: the
-`arm_station` ROS package, the LeRobot rollout scripts and a copy of
-`xlerobot_interfaces`. Its README covers installing it. The two copies of
-`xlerobot_interfaces` must stay the same: after changing a message here,
-copy the folder there and rebuild both.
+## 1. Connect the two
 
-The same `arm_station` package is also in this repository
-(`arm_station/`), so it can run **on this Jetson** instead: see
-[Local inference](#local-inference-armlocal) at the end. Keep the two
-copies of `arm_station` the same as well.
+### How they talk
 
-## 1. Connect the two Jetsons
+| Layer | What |
+|---|---|
+| Cable | Gigabit Ethernet, laptop `192.168.50.1/24` (USB adapter), Jetson `192.168.50.2/24` (`enP8p1s0`); no gateway, so internet stays on Wi-Fi. |
+| ROS | ROS 2 Jazzy, Fast DDS, `ROS_DOMAIN_ID` 10 on both. Nodes find each other by multicast on the cable (SPDP, UDP 9900 for domain 10) and then send by unicast (UDP 9910+). Nodes on the same machine use shared memory. |
+| DDS only on the cable | `scripts/ros_env.sh` writes `~/.ros/fastdds_link.xml`: shared memory, `127.0.0.1` and this machine's `192.168.50.x` only. Without it DDS would also use Wi-Fi: the head pictures twice, and every robot on the same Wi-Fi and domain 10 in the graph. `start.sh`, `start_arm.sh` and `set_ros_domain_10.bash` source it. Fast DDS takes the addresses it sees at start: **plug the cable in before starting ROS**. A terminal for `ros2 topic ...` must source `set_ros_domain_10.bash` too (and `ros2 daemon stop` once), or it sees nothing. `MLKDRG_DDS_ANY=1` turns this off. |
+| Traffic | The head picture, 640×480 JPEG of 50-100 kB at up to 30 Hz (12-24 Mbit/s) and only while the arm station is awake; `/robot/state` 10 Hz, `/arm_station/status` 2 Hz, the stops, the `ArmTask` action and `ArmCommand` service: a few kB/s. |
+| Clock | chrony over the cable (UDP 123): the Jetson follows the laptop, because it tells the age of a head picture from its stamp. |
+| Not on the cable | ZMQ 5555 (`arm_station` → LeRobot) stays inside the Jetson. The console is the laptop's `127.0.0.1:8090`. SSH to the Jetson goes over Wi-Fi. |
 
-1. Ethernet cable between them. Static addresses on that port, no gateway:
-   main `192.168.50.1/24`, arm `192.168.50.2/24`. For example with
-   NetworkManager (the port's name from `nmcli device`):
+When the cable or the laptop goes away, `/robot/state` falls silent and the
+Jetson stops the policy within 1 s (the arms go back). When the Jetson goes
+away, `/arm_station/status` falls silent, the arms are not known and the
+base does not drive.
 
-   ```bash
-   sudo nmcli connection add type ethernet ifname eth0 con-name arm-link \
-       ipv4.method manual ipv4.addresses 192.168.50.1/24 ipv6.method disabled
-   ```
+### Once, on each
 
-   (`192.168.50.2/24` on the arm Jetson.) `ping 192.168.50.2` must work
-   both ways.
-2. The same `ROS_DOMAIN_ID` (10) and RMW (`rmw_fastrtps_cpp`, the default)
-   on both: `source set_ros_domain_10.bash` in every terminal, or put it in
-   `~/.bashrc`. `start.sh` already does it here.
-3. The clocks. The arm Jetson tells how old a head picture is from its
-   stamp, so the two clocks must agree to a few milliseconds. Let the arm
-   Jetson follow this one with chrony: `sudo apt install chrony` on both;
-   here add `allow 192.168.50.0/24` and `local stratum 10` to
-   `/etc/chrony/chrony.conf`; there add `server 192.168.50.1 iburst prefer`.
-   Restart chrony on both. The console shows the difference.
-4. Socket buffers, on both. A head picture is 50-100 kB, which DDS sends
-   as many UDP fragments; with Linux's default buffers (about 200 kB)
-   whole pictures are lost when a few arrive together. Fast DDS, without
-   its own settings, takes the system's *default* buffer size, so raise
-   the defaults too, not only the maximum:
+```bash
+scripts/setup_link.sh main --ifname enx50f8ade25dd8   # on the laptop
+scripts/setup_link.sh arm --service                   # on the Jetson, over Wi-Fi SSH
+```
 
-   ```bash
-   sudo tee /etc/sysctl.d/60-ros-dds.conf <<'EOF'
-   net.core.rmem_max=2147483647
-   net.core.wmem_max=2147483647
-   net.core.rmem_default=8388608
-   net.core.wmem_default=8388608
-   net.ipv4.ipfrag_time=3
-   net.ipv4.ipfrag_high_thresh=134217728
-   EOF
-   sudo sysctl --system
-   ```
+It sets, on both: the NetworkManager profile `mlkdrg-link` with the static
+address (priority 100; older profiles on the same port stop autoconnecting),
+the DDS socket buffers (`/etc/sysctl.d/60-ros-dds.conf`: a head picture is
+many UDP fragments, and Linux's default 200 kB buffers lose whole pictures)
+and chrony. On the laptop also the udev rules of `config/` (OAK-D without
+USB autosuspend, floor mouse, reSpeaker), no suspend when the lid is closed
+(after a reboot) or when idle. On the Jetson `--service` installs and
+enables `mlkdrg-arm.service`, so `arm_station` starts at boot.
 
-   Then restart the ROS nodes. The console's **Debug** page (arm Jetson
-   link) shows this Jetson's values.
-5. Test ROS over the cable, without the arms (`scripts/ros2_link_test.py` is
-   on both branches):
+USB on the laptop: each OAK-D in its own USB 3 port on the laptop itself;
+the wheels' board, mouse, IMU, microphone array and the Ethernet adapter
+may share a powered hub.
 
-   ```bash
-   python3 scripts/ros2_link_test.py publish --label main    # here
-   python3 scripts/ros2_link_test.py listen                  # there
-   ```
+Then test ROS over the cable without the arms:
 
-   If ping works but nothing arrives: the domain ID, a firewall (`ufw`), or
-   DDS using Wi-Fi instead of the cable.
+```bash
+ping 192.168.50.2                                        # laptop
+source set_ros_domain_10.bash
+python3 scripts/ros2_link_test.py publish --label laptop # laptop
+python3 scripts/ros2_link_test.py listen                 # Jetson
+```
+
+If ping works but nothing arrives: ROS was started before the cable was
+plugged in (restart it), a terminal without `set_ros_domain_10.bash`, or a
+firewall (`ufw`). `chronyc tracking` on the Jetson shows the clock offset;
+the console shows it too.
 
 ## 2. Start
 
-Here, the whole robot with the arm Jetson:
+On the Jetson (or `sudo systemctl start mlkdrg-arm`):
 
 ```bash
-./start.sh arm:=remote                         # or robot.launch.py arm:=remote
-./start.sh arm:=remote arm_host:=192.168.50.2  # another address
+~/HCR_ws/src/HCR2026_MilkDragon/scripts/start_arm.sh
 ```
+
+On the laptop, the whole robot:
+
+```bash
+./start.sh                              # arm:=remote is the default on a laptop
+./start.sh arm_host:=192.168.50.3       # the Jetson at another address
+```
+
+On a Jetson `start.sh` still defaults to `arm:=local` (everything on one
+Jetson). The order of the two does not matter; each side waits for the
+other. `start.sh` says whether the Jetson answers ping.
 
 `arm:=remote` adds two nodes to the Task Manager launch and turns on
 `require_robot_state`:
 
 | Node | What it does |
 |---|---|
-| `arm_head_camera` | `/oak/rgb/image_raw` → `/arm/head/image/compressed`: the middle cut to 4:3, 640×480 JPEG, at most 30 Hz, best effort |
+| `arm_head_camera` | `/oak/rgb/image_raw` → `/arm/head/image/compressed`: the middle cut to 4:3, 640×480 JPEG, at most 30 Hz, best effort; only while `arm_station` is awake (`/arm/head/enable`; `head_always_on:=true` for an arm station that never says so) |
 | `robot_state` | `/robot/state` at 10 Hz: `base_stopped` (wheel odometry), `safety_ok` (`/safety/stop_active`), the tray (task flow and the arm Jetson's results), `arms_stowed` from `/arm_station/status` |
 
-On the arm Jetson: `ros2 launch arm_station arm_station.launch.py` (see its
-README). The order does not matter; each side waits for the other.
+Nav2, RTAB-Map and move_to_server keep running while the arm works
+(`quiet_during_arm` is false with `remote`): the policy has the Jetson's
+CPU to itself, and the next drive does not wait for them to resume.
 
 **Field of view.** The policy was trained on the OAK-D's own 640×480
 output used during data collection. The
@@ -121,6 +132,10 @@ OAK-D driver's RGB size (config/oakd_slam.yaml) or `crop:=false`.
 | `/safety/stop_active` | `std_msgs/Bool` | main → arm | reliable, latched | soft stop (and hard): end the policy, arms back to where they started |
 | `/safety/estop_latched` | `std_msgs/Bool` | main → arm | reliable, latched | hard stop: kill the policy at once, arms hold where they are |
 | `/arm_station/status` | `ArmStationStatus.msg` | arm → main | reliable, 2 Hz | below |
+| `/arm_station/command` | `ArmCommand.srv` | Task Manager, console → arm | service | `PREPARE`, `LOAD`, `START`, `STOP`, `UNLOAD`, `SLEEP` ([section 6](#6-the-model-kept-loaded-load--start--stop--unload)) |
+| `/arm/head/enable` | `std_msgs/Bool` | arm → main | reliable, latched | the arm station is awake: `arm_head_camera` sends pictures only then |
+
+"main" is the laptop.
 
 `ArmStationStatus.msg` (in `xlerobot_interfaces`): the station's `state`
 (`IDLE`, `CHECKING`, `RUNNING`, `STOWING`, `HOLDING`, `FAULT`) and `detail`;
@@ -234,6 +249,9 @@ CPU core while running, 135 ms per inference (the first one about 1 s),
 28–30 Hz arm commands.
 
 ## 7. Quiet while the arm works
+
+Only with `arm:=local` (the default `quiet_during_arm` there): with the
+laptop, the policy has the Jetson's CPU to itself.
 
 The policy is held back by the CPU, not the GPU: an ACT chunk took
 ~190 ms in a run with every core busy, ~75-85 ms with the CPU freer (the

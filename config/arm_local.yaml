@@ -1,7 +1,8 @@
-# arm_station's settings when it runs on this Jetson (arm:=local): the arms,
-# their wrist cameras and the policy all here, no arm Jetson. The same keys
-# as arm_station/config/arm_station.yaml (the arm Jetson's copy); see
-# docs/ARM_JETSON.md, "Local inference". Paths may use ~.
+# arm_station's settings on the Jetson that has the arms: used both when
+# the whole robot runs on that Jetson (arm:=local) and when the laptop runs
+# the rest and the Jetson only the arms (scripts/start_arm.sh). The same keys
+# as arm_station/config/arm_station.yaml; see docs/ARM_JETSON.md. Paths may
+# use ~ and are the Jetson's.
 #
 # Servo boards and cameras by a name that stays the same when they are
 # replugged: ls -l /dev/serial/by-id/ and ls -l /dev/v4l/by-path/.
