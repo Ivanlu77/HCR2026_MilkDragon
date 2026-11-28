@@ -248,6 +248,49 @@ all), 217 MB GPU, 1.9 GB process memory, about 72 % of one
 CPU core while running, 135 ms per inference (the first one about 1 s),
 28–30 Hz arm commands.
 
+### Every model loaded from the start (`preload_models`)
+
+On the arm Jetson (`config/arm_local.yaml`, branch `jetson-arm`) one worker
+holds **every ACT model** of `models:` (table, light, bin, box) on the GPU,
+so a run of any of them starts at once (0.35-0.4 s from the goal to
+RUNNING with a test robot, instead of a load of ~12 s first). A model's
+`extra_args` apply only when it is the first one loaded.
+
+* **When.** As soon as the arms are known to be in the stow pose and head
+  pictures come: at start, and again after a hard stop or an UNLOAD once
+  something brings them back (Go to stow, PREPARE, a task). The station
+  never moves the arms by itself to load. `start.sh` on the laptop must be
+  running, since loading needs a head picture.
+* **How.** The first model (the one of the first operation) is loaded by
+  LeRobot as before: the arms, the wrist cameras, the head camera. Each
+  other model gets its own policy, processors and inference engine on the
+  same arms and cameras, through the same hooks: the state clamp, no
+  non-finite action, and for ACT the asynchronous 20-action chunks with
+  aligned overlap blending (`commands/act_async.py`). Each is warmed up with
+  one prediction from a real observation (nothing is sent to the arms), so
+  even the first run of each model starts with a usual inference time.
+  A checkpoint that does not take the same cameras, joints and state, or is
+  not ACT, is left out (the station's log says why) and refused with
+  `NO_POLICY`.
+* **Which one runs.** A task's goal and `START <operation or model>` pick
+  the model; LOAD and PREPARE of a loaded model only wake the station.
+  Switching needs the arms back at the stow pose (`ARM_BUSY` while a run or
+  the way back is on).
+* **Between runs.** The arms hold the stow pose with torque on (the base
+  may drive: they count as stowed). SLEEP and the end of a task only stop
+  the head pictures; while no policy runs the head relay repeats the last
+  picture once a second, because LeRobot's ZMQ camera closes after about a
+  minute without one. The checks before and during a run count real
+  pictures only.
+* **Letting go.** UNLOAD by hand unloads every model and turns the torque
+  off; nothing loads again until a LOAD, PREPARE or task. The hard stop
+  kills the worker as before (arms hold where they are); after it is
+  released and the arms are back at the stow pose, the models load again.
+* **Memory.** About 220 MB of GPU memory per ACT model.
+
+`preload_models: false` (the default in `arm_station/config/arm_station.yaml`)
+keeps one model loaded at a time, as above.
+
 ## 7. Quiet while the arm works
 
 Only with `arm:=local` (the default `quiet_during_arm` there): with the

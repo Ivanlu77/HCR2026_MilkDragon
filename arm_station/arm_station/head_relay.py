@@ -9,6 +9,13 @@ socket, and decodes the JPEG with ``cv2.imdecode`` without converting the
 colours. So the picture is re-encoded with its channels in RGB order, as
 the OAK-D stream used during data collection did:
 the policy then gets RGB, as in training.
+
+LeRobot's ZMQ camera gives up after about a minute without a picture (its
+read thread ends after 11 timeouts of 5 s), and a loaded policy would then
+have no head camera. While no policy runs, :meth:`HeadRelay.repeat` sends
+the last picture again so that a policy kept loaded between runs keeps
+its camera; ``received`` counts only real arrivals, so the checks before
+and during a run never see a repeated picture as a new one.
 """
 
 import base64
@@ -80,6 +87,14 @@ class HeadRelay:
         self.socket.setsockopt(zmq.SNDHWM, 2)
         self.socket.bind(f'tcp://127.0.0.1:{int(port)}')
         self.received = Rate()
+        self.send_lock = threading.Lock()   # a ZMQ socket is not thread-safe
+        self.last = None                    # the last converted picture
+        self.sent_at = None
+
+    def _send(self, converted):
+        with self.send_lock:
+            self.socket.send_json(message(converted, self.name))
+            self.sent_at = time.monotonic()
 
     def publish(self, jpeg):
         """Send one picture (a normal JPEG). Returns whether it was sent."""
@@ -87,10 +102,21 @@ class HeadRelay:
         converted = to_lerobot_jpeg(bytes(jpeg))
         if converted is None:
             return False
-        self.socket.send_json(message(converted, self.name))
+        self.last = converted
+        self._send(converted)
+        return True
+
+    def repeat(self, gap_s=1.0):
+        """Send the last picture again if nothing was sent for ``gap_s``."""
+        last, sent_at = self.last, self.sent_at
+        if last is None or (sent_at is not None
+                            and time.monotonic() - sent_at < gap_s):
+            return False
+        self._send(last)
         return True
 
     def close(self):
         """Close the socket."""
-        self.socket.close(0)
+        with self.send_lock:
+            self.socket.close(0)
         self.context.term()

@@ -2,7 +2,7 @@
 The station's handle on the policy worker (commands/policy_worker.py).
 
 No ROS imports. The worker is a LeRobot process that keeps one policy
-loaded and owns both arms while it runs. This class starts it, sends it
+loaded (or several: ``preload_models``) and owns both arms while it runs. This class starts it, sends it
 commands (one JSON line each on its stdin), and follows its events (the
 ``@@ {...}`` lines of its stdout) into a state:
 
@@ -27,7 +27,11 @@ class PolicyWorker:
 
     def __init__(self, command, cwd, log_path, model, env=None,
                  popen=subprocess.Popen, clock=time.monotonic):
-        self.model = model          # its name in the settings' models
+        self.model = model          # its name in the settings' models: the
+                                    # one that runs (or ran last)
+        self.models = [model]       # all it holds (one unless preloaded)
+        self.skipped = {}           # name -> why it was left out
+        self.warm_up_s = {}
         self.clock = clock
         self.cond = threading.Condition()
         self.state = 'LOADING'
@@ -87,6 +91,9 @@ class PolicyWorker:
             if name == 'loaded':
                 self.load_s = event.get('load_s')
                 self.policy_type = event.get('policy_type', '')
+                self.models = list(event.get('models') or [self.model])
+                self.skipped = dict(event.get('skipped') or {})
+                self.warm_up_s = dict(event.get('warm_up_s') or {})
             elif name == 'ready':
                 self.state = 'READY'
                 self.at_start_pose = bool(event.get('at_start_pose'))
@@ -95,6 +102,7 @@ class PolicyWorker:
                 self.state = 'RUNNING'
                 self.at_start_pose = False
                 self.running_since = self.clock()
+                self.model = event.get('model') or self.model
                 self.duration_s = float(event.get('duration_s') or 0.0)
                 self.instruction = event.get('task', '')
             elif name in ('run_done', 'returning'):
@@ -125,10 +133,20 @@ class PolicyWorker:
         except (OSError, ValueError):
             return False
 
-    def start(self, instruction, duration_s):
-        """Run the policy; the reply is the state changing to RUNNING."""
-        return self._send(cmd='start', task=instruction,
-                          duration_s=float(duration_s))
+    def start(self, instruction, duration_s, model=None):
+        """Run a policy; the reply is the state changing to RUNNING.
+
+        ``model``: one of :attr:`models` (default: the last one run).
+        """
+        command = {'cmd': 'start', 'task': instruction,
+                   'duration_s': float(duration_s)}
+        if model:
+            command['model'] = model
+        return self._send(**command)
+
+    def has(self, model):
+        """Return whether it holds ``model`` (by its name)."""
+        return model in self.models
 
     def stop(self):
         """End the run: the arms go back to the pose of the load."""

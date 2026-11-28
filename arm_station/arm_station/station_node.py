@@ -40,6 +40,17 @@ they are not known to be there, and loads the policy, all while the base
 drives; the goal on arrival then starts at once. SLEEP (after the task's
 last arm operation) unloads the policy and puts the station back to sleep.
 An UNLOAD by hand does too.
+
+Preloaded models (``preload_models``): one worker holds every ACT model of
+the settings on the GPU, loaded as soon as the arms are known to be stowed
+and head pictures come (at start, and again after a hard stop once the
+arms are back in the stow pose). LOAD, PREPARE and a task's goal find
+their model there, and START / the goal pick it: a run starts at once.
+SLEEP and the end of a task only put the station to sleep (no head
+pictures); the models stay loaded, and the head relay repeats the last
+picture while no policy runs, so LeRobot's head camera stays open. UNLOAD
+by hand unloads them and lets go of the arms; LOAD, PREPARE or a goal
+load them again.
 """
 
 from dataclasses import replace
@@ -81,6 +92,7 @@ STATION_STATE = {
 }
 BUSY_WORKER = ('LOADING', 'RUNNING', 'RETURNING', 'UNLOADING')
 MOVE_WAIT_S = 120.0  # a move to the stow pose, at most
+PRELOAD_EVERY_S = 5.0  # how often to try to preload when not loaded
 OVERRUN_S = 10.0     # a run this far past its duration is stopped here
 
 
@@ -129,6 +141,10 @@ class ArmStation(Node):
         self.move_done.set()
         self.prep_thread = None
         self.prep_gen = 0           # a PREPARE or SLEEP after it cancels it
+        # preload_models: keep every model loaded (False after an UNLOAD
+        # by hand, until a LOAD, PREPARE or goal).
+        self.want_loaded = self.config.preload_models
+        self.preload_note = ''
         self.create_subscription(
             RobotState, '/robot/state', self._on_robot_state, 10,
             callback_group=group)
@@ -143,6 +159,7 @@ class ArmStation(Node):
         self.create_timer(0.5, self._publish_status, callback_group=group)
         self.create_timer(1.0, self._idle_check, callback_group=group)
         self.create_timer(0.1, self._watch, callback_group=group)
+        self.create_timer(0.5, self._keep_head_open, callback_group=group)
         self.create_service(Trigger, '/arm_station/check', self._on_check,
                             callback_group=group)
         self.create_service(Trigger, '/arm_station/release',
@@ -170,13 +187,18 @@ class ArmStation(Node):
                 for name, kind in ready.items()) or 'none')
             + f'; stow pose {"set" if self._stow() else "NOT set"}'
             + ('; asleep until a task needs the arms'
-               if self.config.sleep_when_idle else ''))
+               if self.config.sleep_when_idle else '')
+            + ('; preloading: ' + ', '.join(settings.preload_order(
+                self.config, settings.preload_first(self.config)))
+               if self.config.preload_models else ''))
         if self.config.sleep_when_idle:
             self.head_enable_pub.publish(Bool(data=False))
         else:
             self._wake()
         # Once, so that whether the arms are stowed is known while asleep.
         threading.Thread(target=self._check, daemon=True).start()
+        if self.config.preload_models:
+            threading.Thread(target=self._keep_loaded, daemon=True).start()
 
     # ---- asleep and awake ------------------------------------------------
 
@@ -209,8 +231,11 @@ class ArmStation(Node):
             self._check()
         prep = self.prep_thread
         with self.wake_lock:
+            loaded = self._loaded()
             if (not self.awake or self.goal_active or self.holding
-                    or self._loaded() is not None
+                    or (loaded is not None and not (
+                        self.config.preload_models
+                        and loaded.state == 'READY'))
                     or (prep is not None and prep.is_alive()
                         and prep is not threading.current_thread())):
                 return
@@ -250,6 +275,64 @@ class ArmStation(Node):
             if self._loaded() is None:
                 self._sleep()
 
+    def _keep_loaded(self):
+        """preload_models: load every model whenever they are not loaded."""
+        while rclpy.ok():
+            time.sleep(PRELOAD_EVERY_S)
+            if (not self.want_loaded or self._loaded() is not None
+                    or self.goal_active or self.holding or self._moving()
+                    or self.estop_latched):
+                continue
+            prep = self.prep_thread
+            if prep is not None and prep.is_alive():
+                continue
+            if self.is_stowed is None and (
+                    self.reading_at is None or time.monotonic()
+                    - self.reading_at >= max(self.config.idle_check_s, 10.0)):
+                self._check()
+            if self.is_stowed is not True:
+                # Not moved by itself: PREPARE, Go to stow or a task does.
+                self._preload_note(
+                    'waiting for the arms in the stow pose to preload'
+                    if self.is_stowed is False else
+                    'waiting to read the arms to preload')
+                continue
+            first = settings.preload_first(self.config)
+            if not first:
+                self._preload_note('no ACT model to preload')
+                continue
+            problem = self._load(first)
+            if problem:
+                self._preload_note(f'preloading waits: {problem}')
+                self._sleep()
+                continue
+            problem = self._wait_loaded(self.config.startup_s)
+            worker = self._loaded()
+            if problem or worker is None:
+                self._preload_note(f'preloading failed: {problem}')
+            else:
+                self._preload_note('')
+                self.get_logger().info(
+                    f'Preloaded: {", ".join(worker.models)} in '
+                    f'{worker.load_s} s'
+                    + ''.join(f'; {name} left out: {why}'
+                              for name, why in worker.skipped.items()))
+            self._sleep()
+
+    def _preload_note(self, note):
+        if note != self.preload_note:
+            self.preload_note = note
+            if note:
+                self.get_logger().warn(note[0].upper() + note[1:])
+
+    def _keep_head_open(self):
+        """While a loaded policy does not run, repeat the last head picture."""
+        worker = self._loaded()
+        if worker is not None and worker.state not in ('RUNNING', 'LOADING'):
+            age = self.relay.received.age()
+            if age is None or age > 1.0:
+                self.relay.repeat(1.0)
+
     def _go_to_sleep(self, gen):
         """SLEEP: end a preparation, unload, sleep. In its own thread."""
         prep = self.prep_thread
@@ -257,7 +340,7 @@ class ArmStation(Node):
         self.move_done.wait(MOVE_WAIT_S)
         if gen != self.prep_gen:
             return      # a PREPARE came meanwhile
-        if self._loaded() is not None:
+        if self._loaded() is not None and not self.config.preload_models:
             self._unload()
         if prep is not None:
             prep.join(self.config.startup_s + 60.0)
@@ -409,9 +492,17 @@ class ArmStation(Node):
         """Start loading a model (by its name); return an error or ''."""
         with self.control:
             worker = self._loaded()
-            if worker is not None and worker.model == model:
+            if worker is not None and (
+                    worker.model == model or (
+                        self.config.preload_models and worker.has(model))):
                 return '' if worker.state in ('READY', 'LOADING') else (
                     'ARM_BUSY')
+            if worker is not None and self.config.preload_models and (
+                    worker.state == 'LOADING'):
+                return 'ARM_BUSY'   # its list is known once it has loaded
+            if (worker is not None and self.config.preload_models
+                    and model in worker.skipped):
+                return 'NO_POLICY'
             if worker is not None and worker.state != 'READY':
                 return 'ARM_BUSY'
             # LeRobot reads a head picture as it connects.
@@ -433,16 +524,21 @@ class ArmStation(Node):
                 return 'CANCELED'
             stamp = f'{datetime.now():%Y%m%d_%H%M%S}_{model}'
             policy = settings.model_table(self.config)[model]
+            env = {'ACTION_TRACE_PATH': str(
+                self.log_dir / f'{stamp}_action_trace.jsonl')}
+            names = [model]
+            if self.config.preload_models:
+                env.update(settings.preload_env(self.config, model))
+                names = settings.preload_order(self.config, model)
             self.worker = PolicyWorker(
                 settings.worker_command(self.config, model,
                                         policy.instruction),
-                self.cwd, self.log_dir / f'{stamp}.log', model,
-                env={'ACTION_TRACE_PATH': str(
-                    self.log_dir / f'{stamp}_action_trace.jsonl')})
+                self.cwd, self.log_dir / f'{stamp}.log', model, env=env)
             self.detail = ''
             self.get_logger().info(
-                f'Loading the {model} model ({policy.path}); '
-                f'log {self.log_dir / stamp}.log')
+                f'Loading {", ".join(names)} ({policy.path}'
+                + (f' and {len(names) - 1} more' if len(names) > 1 else '')
+                + f'); log {self.log_dir / stamp}.log')
             return ''
 
     def _wait_loaded(self, timeout_s):
@@ -495,22 +591,28 @@ class ArmStation(Node):
         self._unload()
         self._sleep()
 
-    def _start(self, instruction, seconds):
-        """Start a run of the loaded policy; return an error or ''."""
+    def _start(self, instruction, seconds, model=''):
+        """Start a run of a loaded policy; return an error or ''.
+
+        ``model``: which of the worker's models (default: the last one).
+        """
         worker = self._loaded()
         if worker is None:
             return 'NOT_LOADED'
         if worker.state != 'READY':
             return 'ARM_BUSY'
+        model = model or worker.model
+        if not worker.has(model):
+            return 'OTHER_POLICY_LOADED'
         inputs = self._inputs()
         problem = run_problem(inputs, self.config)
         if problem:
             return problem
-        policy = settings.model_table(self.config)[worker.model]
+        policy = settings.model_table(self.config)[model]
         if seconds <= 0:
             seconds = float(policy.duration_s)
         self.run_reason = ''
-        worker.start(instruction or policy.instruction, seconds)
+        worker.start(instruction or policy.instruction, seconds, model)
         if not worker.wait_for(lambda w: w.state != 'READY', 10.0):
             return 'START_FAILED'
         if worker.state != 'RUNNING':
@@ -693,6 +795,7 @@ class ArmStation(Node):
             elif model not in settings.ready_models(self.config):
                 error = 'NO_POLICY'
             else:
+                self.want_loaded = self.config.preload_models
                 self.prep_gen += 1
                 self.prep_thread = threading.Thread(
                     target=self._prepare, args=(model, self.prep_gen),
@@ -710,18 +813,21 @@ class ArmStation(Node):
             elif not model:
                 error = 'UNKNOWN_MODEL'
             else:
+                self.want_loaded = self.config.preload_models
                 error = self._load(model)
                 message = '' if error else f'loading {model}'
         elif command == 'START':
             worker = self._loaded()
-            if operation and worker is not None and (
-                    worker.model != model):
+            if operation and not model:
+                error = 'UNKNOWN_MODEL'
+            elif operation and worker is not None and not worker.has(model):
                 error = 'OTHER_POLICY_LOADED'
             else:
                 error = self._start(request.instruction.strip(),
-                                    float(request.duration_s))
+                                    float(request.duration_s), model)
                 message = '' if error else 'running'
         elif command == 'UNLOAD':
+            self.want_loaded = False    # until a LOAD, PREPARE or goal
             if self._loaded() is None:
                 message = 'nothing was loaded'
             else:
@@ -762,6 +868,7 @@ class ArmStation(Node):
             return self._finish(handle, operation, 'UNKNOWN_OPERATION')
         model = settings.model_of(self.config, operation)
         started = time.monotonic()
+        self.want_loaded = self.config.preload_models
         prep = self.prep_thread
         if prep is not None and prep.is_alive():
             # Stowing and loading since the base set off: let it finish.
@@ -794,7 +901,7 @@ class ArmStation(Node):
             if goal.timeout_s > 0 else 0.0)
         if seconds <= 0:
             return self._finish(handle, operation, 'TIMEOUT')
-        problem = self._start(goal.instruction, seconds)
+        problem = self._start(goal.instruction, seconds, model)
         if problem:
             return self._finish(handle, operation, problem)
         handle.publish_feedback(ArmTask.Feedback(stage='ACTING'))
@@ -816,7 +923,7 @@ class ArmStation(Node):
         if worker.state == 'READY':
             with self.lock:
                 self.is_stowed = bool(worker.at_start_pose)
-            if not self.config.keep_loaded:
+            if not (self.config.keep_loaded or self.config.preload_models):
                 self._unload()
             return self._finish(handle, operation, reason)
         if reason == 'ESTOP_HOLD':
@@ -877,6 +984,8 @@ class ArmStation(Node):
             message.state = 'IDLE'
         if state == 'FAILED' and not detail:
             detail = worker.error
+        if not detail and loaded is None and self.preload_note:
+            detail = self.preload_note
         elif loaded is not None and state == 'RUNNING' and self.run_reason:
             detail = f'stopping: {self.run_reason}'
         message.detail = detail
@@ -956,7 +1065,8 @@ class ArmStation(Node):
         self._stop_move(hard=False)
         if self._loaded() is not None:
             self._unload()
-        self.head_enable_pub.publish(Bool(data=False))
+        if rclpy.ok():      # after Ctrl+C the context is already gone
+            self.head_enable_pub.publish(Bool(data=False))
         self.relay.close()
 
 

@@ -34,6 +34,7 @@ main_timeout_s: 1.0              # /robot/state silent this long: stop
 head_timeout_s: 2.0              # head pictures silent this long: stop (arms go back)
 idle_check_s: 30.0               # read the arms this often when idle (0: never)
 sleep_when_idle: true             # no head pictures or arm reads until a task needs the arms
+preload_models: true             # every ACT model on the GPU from the start: any run starts at once
 log_dir: ~/.ros/arm_station_logs
 
 # The models (checkpoints) by name: each one's pretrained_model folder, with

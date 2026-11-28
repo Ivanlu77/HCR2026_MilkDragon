@@ -1,4 +1,4 @@
-"""Keep one policy loaded and run it on both arms on request.
+"""Keep the policies loaded and run one of them on both arms on request.
 
 Run with the LeRobot Python, from the folder that holds ``commands/``,
 with the same options as ``mixed_rollout`` (arm_station builds them)::
@@ -8,11 +8,20 @@ with the same options as ``mixed_rollout`` (arm_station builds them)::
 
 At start it loads the policy onto the GPU, connects both arms (torque
 on: they hold where they are) and remembers that pose: every run ends
-there. Then it waits for commands, one JSON object per line on stdin:
+there. ``ARM_STATION_MODELS`` (JSON ``[{"name": ..., "path": ...}]``)
+names more checkpoints of the same kind (ACT, the same cameras, joints
+and state) to load next to it; ``ARM_STATION_MODEL`` is the name of the
+one of ``--policy.path``. Each gets its own policy, processors and
+inference engine on the same arms and cameras, all on the GPU from the
+start, so a run of any of them starts at once. A checkpoint that does
+not match is left out (``skipped`` in the ``loaded`` event).
 
-``{"cmd": "start", "task": "...", "duration_s": 60}``
-    Run the policy (one *segment*) for ``duration_s`` seconds (0: until
-    stopped). ``task`` is the sentence a language policy is given.
+Then it waits for commands, one JSON object per line on stdin:
+
+``{"cmd": "start", "model": "table", "task": "...", "duration_s": 60}``
+    Run a policy (one *segment*) for ``duration_s`` seconds (0: until
+    stopped). ``model`` picks one of the loaded ones (default: the one
+    that ran last). ``task`` is the sentence a language policy is given.
 ``{"cmd": "stop"}``
     End the run: the arms go back to the pose of the load and hold
     there. The policy stays loaded.
@@ -58,6 +67,7 @@ from commands.mixed_rollout import (
 
 logger = logging.getLogger(__name__)
 _emit_lock = threading.Lock()
+temp_dirs: list[str] = []      # sanitized checkpoint copies, removed at exit
 
 
 def emit(event: str, **fields) -> None:
@@ -199,7 +209,9 @@ def install_hooks(rollout_context, meter):
             if not isinstance(engine, RTCInferenceEngine) or robot is None:
                 raise ValueError('ACT requires local asynchronous chunk inference')
             configure_chunk_blending(engine, robot)
-        if robot is not None:
+        if robot is not None and not getattr(robot, '_mlkdrg_checked', False):
+            # One robot for every engine: check and meter its actions once.
+            robot._mlkdrg_checked = True
             send = robot.send_action
 
             def checked_send(action):
@@ -218,6 +230,113 @@ def install_hooks(rollout_context, meter):
     rollout_context.create_inference_engine = create
 
 
+def sanitized_checkpoint(path: str) -> tuple[str, str | None]:
+    """Return a checkpoint folder LeRobot can read, and a temp dir or None."""
+    argv, copy = sanitized_policy_path([f'--policy.path={path}'])
+    return argv[0].split('=', 1)[1], copy
+
+
+def same_features(a, b) -> bool:
+    """Whether two policy configs take and give the same features."""
+    def table(features):
+        return {name: (str(getattr(f, 'type', '')), tuple(getattr(f, 'shape', ())))
+                for name, f in (features or {}).items()}
+    return (table(a.input_features) == table(b.input_features)
+            and table(a.output_features) == table(b.output_features)
+            and list(getattr(a, 'action_feature_names', None) or [])
+            == list(getattr(b, 'action_feature_names', None) or []))
+
+
+def load_extra_model(cfg, ctx, path, meter):
+    """
+    Load one more checkpoint on the arms of ``ctx``; return its PolicyContext.
+
+    The same steps as LeRobot's ``build_rollout_context`` for the policy
+    part, with the hardware, features and inference settings of the first
+    model. Raises ValueError when the checkpoint does not fit them.
+    """
+    from lerobot.configs.policies import PreTrainedConfig
+    from lerobot.inference import validate_local_chunk_policy
+    from lerobot.policies import make_pre_post_processors
+    from lerobot.processor import bind_relative_anchor
+    import lerobot.rollout.context as rollout_context
+
+    first = cfg.policy
+    config = PreTrainedConfig.from_pretrained(path)
+    if config.type != first.type:
+        raise ValueError(f'a {config.type} policy next to a {first.type} one')
+    if not same_features(config, first):
+        raise ValueError('other cameras, joints or state than the first model')
+    config.pretrained_path = path
+    config.device = cfg.device
+    for name in ('n_action_steps',):        # the worker's settings for ACT
+        if hasattr(first, name) and hasattr(config, name):
+            setattr(config, name, getattr(first, name))
+    if hasattr(config, 'compile_model'):
+        config.compile_model = False
+    policy = rollout_context._load_pretrained_policy(config)
+    validate_local_chunk_policy(policy)
+    policy = policy.to(cfg.device)
+    policy.eval()
+    preprocessor, postprocessor = make_pre_post_processors(
+        policy_cfg=config,
+        pretrained_path=config.pretrained_path,
+        pretrained_revision=config.pretrained_revision,
+        dataset_stats=None,
+        preprocessor_overrides={
+            'device_processor': {'device': cfg.device},
+            'rename_observations_processor': {'rename_map': cfg.rename_map},
+        },
+    )
+    bind_relative_anchor(policy, preprocessor)
+    # Through the hooked factory: state clamp, ACT chunk blending.
+    engine = rollout_context.create_inference_engine(
+        cfg.inference,
+        policy=policy,
+        preprocessor=preprocessor,
+        postprocessor=postprocessor,
+        robot_wrapper=ctx.hardware.robot_wrapper,
+        dataset_features=ctx.data.dataset_features,
+        ordered_action_keys=ctx.data.ordered_action_keys,
+        task=cfg.task,
+        fps=cfg.fps,
+        device=cfg.device,
+        use_torch_compile=False,
+        compile_warmup_inferences=cfg.compile_warmup_inferences,
+        shutdown_event=ctx.runtime.shutdown_event,
+    )
+    time_policy_calls(policy, meter)
+    return rollout_context.PolicyContext(
+        policy=policy, preprocessor=preprocessor,
+        postprocessor=postprocessor, inference=engine)
+
+
+def warm_up(ctx, engine, meter, timeout_s=10.0):
+    """
+    Let ``engine`` predict one chunk from a real observation, then forget it.
+
+    The first CUDA call of a model is slow (about 1 s); after this a run
+    starts with a usual one. Nothing is sent to the arms: only the control
+    loop of a run sends actions. Returns the time it took, or None.
+    """
+    calls = len(meter.calls)
+    started = time.monotonic()
+    try:
+        engine.reset()
+        engine.resume()
+        obs = ctx.hardware.robot_wrapper.get_observation()
+        engine.notify_observation(ctx.processors.robot_observation_processor(obs))
+        while len(meter.calls) == calls and time.monotonic() - started < timeout_s:
+            time.sleep(0.02)
+    except Exception:   # noqa: BLE001 - a warm-up is only an optimisation
+        logger.exception('Warm-up failed')
+    finally:
+        engine.pause()
+        engine.reset()
+    return (round(time.monotonic() - started, 2)
+            if len(meter.calls) > calls else None)
+
+
 def serve_commands(controller, ctx, state):
     """Read JSON commands from stdin until it closes."""
     for line in sys.stdin:
@@ -231,6 +350,16 @@ def serve_commands(controller, ctx, state):
             emit('ack', cmd='?', ok=False, error='BAD_COMMAND', line=line)
             continue
         if name == 'start':
+            model = str(command.get('model') or state['model'])
+            if model not in state['models']:
+                emit('ack', cmd=name, ok=False, error='UNKNOWN_MODEL',
+                     model=model)
+                continue
+            if model != state['model']:
+                if controller.running or state['returning']:
+                    emit('ack', cmd=name, ok=False, error='ALREADY_RUNNING')
+                    continue
+                state['select'](model)
             duration = max(float(command.get('duration_s') or 0.0), 0.0)
             task = str(command.get('task') or '')
             ctx.runtime.cfg.duration = duration
@@ -240,7 +369,7 @@ def serve_commands(controller, ctx, state):
             if ok:
                 state['duration_s'] = duration
                 state['task'] = controller.task
-            emit('ack', cmd=name, ok=ok,
+            emit('ack', cmd=name, ok=ok, model=state['model'],
                  error='' if ok else ('ALREADY_RUNNING' if controller.running
                                       else 'NOT_STARTABLE'))
         elif name == 'stop':
@@ -274,9 +403,29 @@ def run(cfg) -> int:
     install_hooks(rollout_context, meter)
     ctx = build_rollout_context(cfg, LinkedEvent(signals.shutdown_event))
     time_policy_calls(ctx.policy.policy, meter)
+    first = os.environ.get('ARM_STATION_MODEL') or 'model'
+    contexts = {first: ctx.policy}
+    skipped = {}
+    for entry in json.loads(os.environ.get('ARM_STATION_MODELS') or '[]'):
+        name, path = str(entry['name']), os.path.expanduser(str(entry['path']))
+        if name in contexts:
+            continue
+        local, copy = sanitized_checkpoint(path)
+        if copy:
+            temp_dirs.append(copy)
+        try:
+            contexts[name] = load_extra_model(cfg, ctx, local, meter)
+            logger.info('Loaded the %s model too (%s)', name, path)
+        except Exception as exc:    # noqa: BLE001 - reported, the rest run
+            logger.exception('The %s model is left out', name)
+            skipped[name] = f'{type(exc).__name__}: {exc}'
     strategy = create_strategy(cfg.strategy)
-    strategy.setup(ctx)
-    state = {'running_since': None, 'duration_s': 0.0, 'task': cfg.task}
+    strategy.setup(ctx)             # starts the first model's engine
+    for policy_context in contexts.values():
+        if policy_context is not ctx.policy:
+            policy_context.inference.start()
+    state = {'running_since': None, 'duration_s': 0.0, 'task': cfg.task,
+             'model': first, 'models': list(contexts), 'returning': False}
 
     def gpu_mb():
         return (torch.cuda.memory_allocated() / 2**20
@@ -285,7 +434,7 @@ def run(cfg) -> int:
     def on_event(event, payload=None):
         if event is RolloutEvent.SEGMENT_STARTED:
             state['running_since'] = time.monotonic()
-            emit('running', task=state['task'],
+            emit('running', task=state['task'], model=state['model'],
                  duration_s=state['duration_s'])
         elif event is RolloutEvent.SEGMENT_ENDED:
             state['running_since'] = None
@@ -293,9 +442,11 @@ def run(cfg) -> int:
             controller.reset()          # back to the pose of the load
         elif event is RolloutEvent.RESET_STARTED:
             state['running_since'] = None
+            state['returning'] = True
             emit('returning')
         elif event in (RolloutEvent.RESET_DONE, RolloutEvent.RESET_SKIPPED,
                        RolloutEvent.RESET_FAILED):
+            state['returning'] = False
             emit('ready', at_start_pose=event is RolloutEvent.RESET_DONE)
         elif event in (RolloutEvent.ENGINE_FAILED,
                        RolloutEvent.STRATEGY_FAILED):
@@ -304,9 +455,28 @@ def run(cfg) -> int:
                  traceback=controller.failure_traceback or '')
 
     controller = RolloutController(strategy, ctx, on_event=on_event)
+
+    def select(name):
+        """Make ``name`` the model the next run uses (none is running)."""
+        chosen = contexts[name]
+        ctx.policy = chosen
+        strategy._engine = chosen.inference
+        controller._initial_task = chosen.inference.task
+        chosen.inference.set_answer_observer(controller._on_query_answer)
+        state['model'] = name
+        logger.info('Model %s selected', name)
+
+    state['select'] = select
+    warm = {name: warm_up(ctx, policy_context.inference, meter)
+            for name, policy_context in contexts.items()}
     position = ctx.hardware.initial_position or {}
     emit('loaded', load_s=round(time.monotonic() - started, 2),
          policy_type=cfg.policy.type, gpu_mb=round(gpu_mb(), 1),
+         models=list(contexts), model=first, skipped=skipped, warm_up_s=warm,
+         chunk_merge={name: getattr(getattr(policy_context.inference,
+                                            '_runtime', None),
+                                    'chunk_merge', None)
+                      for name, policy_context in contexts.items()},
          start_pose={k: round(float(v), 2) for k, v in position.items()})
     emit('ready', at_start_pose=True)
 
@@ -325,7 +495,7 @@ def run(cfg) -> int:
                  inference_ms=None if last_ms is None else round(last_ms, 1),
                  inference_hz=round(calls_hz, 2),
                  control_hz=round(sends_hz, 1),
-                 running=controller.running,
+                 running=controller.running, model=state['model'],
                  elapsed_s=None if since is None
                  else round(time.monotonic() - since, 1))
 
@@ -337,6 +507,9 @@ def run(cfg) -> int:
     finally:
         quit_stats.set()
         emit('unloading')
+        for policy_context in contexts.values():
+            if policy_context.inference is not strategy._engine:
+                policy_context.inference.stop()
         strategy.teardown(ctx)     # back to the pose of the load, torque off
     failed = controller.failed
     emit('unloaded', failed=failed,
@@ -373,8 +546,9 @@ def main() -> None:
         emit('unloaded', failed=True)
         code = 1
     finally:
-        if copy:
-            shutil.rmtree(copy, ignore_errors=True)
+        for path in [copy, *temp_dirs]:
+            if path:
+                shutil.rmtree(path, ignore_errors=True)
     sys.exit(code)
 
 

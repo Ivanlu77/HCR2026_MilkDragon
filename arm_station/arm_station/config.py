@@ -73,6 +73,11 @@ class Config:
     # the arms: a PREPARE, a LOAD, a task's goal. SLEEP (or an unload)
     # puts it back to sleep. False: always awake, as before.
     sleep_when_idle: bool = True
+    # Load every ACT model (models:) at start, in one worker on the GPU,
+    # and keep them loaded: a run of any of them starts at once. The arms
+    # hold the stow pose with torque on meanwhile. UNLOAD by hand lets go;
+    # LOAD, PREPARE or a task loads them all again.
+    preload_models: bool = False
     unload_s: float = 20.0          # going back + letting go, at most
     log_dir: str = '~/.ros/arm_station_logs'
     models: dict = field(default_factory=dict)      # name -> Policy
@@ -300,6 +305,42 @@ def worker_command(config, model, instruction=''):
             '--policy.n_action_steps=20',
         ))
     return command
+
+
+def preload_order(config, first):
+    """
+    Return the names of the models one preloading worker holds.
+
+    ``first`` (the one of the worker's command) and then the other ready
+    ACT models, in the settings' order. Models of another type keep their
+    own worker and are not preloaded.
+    """
+    ready = ready_models(config)
+    names = [first] + [name for name, kind in ready.items()
+                       if name != first and kind == 'act'
+                       and ready.get(first) == 'act']
+    return [name for name in names if name in ready]
+
+
+def preload_first(config):
+    """Return the model a preloading worker starts with, or ''."""
+    ready = ready_models(config)
+    for operation in OPERATIONS:
+        model = model_of(config, operation)
+        if ready.get(model) == 'act':
+            return model
+    return next((name for name, kind in ready.items() if kind == 'act'), '')
+
+
+def preload_env(config, first):
+    """Return the worker's environment for :func:`preload_order`."""
+    table = model_table(config)
+    return {
+        'ARM_STATION_MODEL': first,
+        'ARM_STATION_MODELS': json.dumps([
+            {'name': name, 'path': table[name].path}
+            for name in preload_order(config, first)[1:]]),
+    }
 
 
 def tool_command(config, action):

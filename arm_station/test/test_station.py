@@ -514,3 +514,100 @@ def test_act_chunk_blending_uses_capture_cursor():
     assert (runtime.chunk_merge, runtime.blend_steps,
             runtime.blend_weight, runtime.blend_indices) == (
                 'aligned', 6, 0.5, (0, 1))
+
+
+# ---- preloaded models ----------------------------------------------------
+
+def preload_config(tmp_path):
+    config = settings.Config(preload_models=True)
+    for name, kind in (('table', 'act'), ('light', 'act'),
+                       ('vla', 'smolvla'), ('bin', 'act')):
+        config.models[name] = settings.Policy(
+            path=str(checkpoint(tmp_path / name, kind)))
+    config.models['box'] = settings.Policy(path=str(tmp_path / 'missing'))
+    config.operation_models = {'PICK_TO_TRAY': 'table', 'DROP_TRASH': 'bin'}
+    config.policies = {op: config.models[m]
+                       for op, m in config.operation_models.items()}
+    return config
+
+
+def test_preloading_takes_every_ready_act_model(tmp_path):
+    config = preload_config(tmp_path)
+    assert settings.preload_first(config) == 'table'
+    # The worker's own model first; SmolVLA and missing checkpoints out.
+    assert settings.preload_order(config, 'table') == ['table', 'light', 'bin']
+    assert settings.preload_order(config, 'bin') == ['bin', 'table', 'light']
+    env = settings.preload_env(config, 'table')
+    assert env['ARM_STATION_MODEL'] == 'table'
+    assert [m['name'] for m in json.loads(env['ARM_STATION_MODELS'])] == [
+        'light', 'bin']
+    assert json.loads(env['ARM_STATION_MODELS'])[0]['path'] == str(
+        tmp_path / 'light')
+
+
+def test_both_packaged_settings_know_preload_models():
+    for path in (PACKAGED, PACKAGED.parents[2] / 'config' / 'arm_local.yaml'):
+        assert isinstance(settings.load(path).preload_models, bool)
+
+
+MULTI_WORKER = textwrap.dedent("""
+    import json, sys
+    def emit(event, **f):
+        print('@@ ' + json.dumps({'event': event, **f}), flush=True)
+    emit('loading')
+    emit('loaded', load_s=3.0, policy_type='act', gpu_mb=800.0,
+         models=['table', 'light'], model='table', skipped={'bad': 'joints'},
+         warm_up_s={'table': 0.9, 'light': 0.1})
+    emit('ready', at_start_pose=True)
+    for line in sys.stdin:
+        cmd = json.loads(line)
+        if cmd['cmd'] == 'start':
+            emit('running', task=cmd['task'], model=cmd.get('model', 'table'),
+                 duration_s=cmd['duration_s'])
+        elif cmd['cmd'] == 'stop':
+            emit('returning'); emit('ready', at_start_pose=True)
+        elif cmd['cmd'] == 'unload':
+            emit('unloaded', failed=False); break
+""")
+
+
+def test_the_worker_handle_runs_any_preloaded_model(tmp_path):
+    worker = PolicyWorker([sys.executable, '-c', MULTI_WORKER],
+                          str(tmp_path), tmp_path / 'm.log', 'table')
+    assert worker.wait_for(lambda w: w.state == 'READY', 5)
+    assert worker.models == ['table', 'light']
+    assert worker.has('light') and not worker.has('bad')
+    assert worker.skipped == {'bad': 'joints'}
+    worker.start('Press it.', 5, 'light')
+    assert worker.wait_for(lambda w: w.state == 'RUNNING', 5)
+    assert worker.model == 'light' and worker.instruction == 'Press it.'
+    worker.stop()
+    assert worker.wait_for(lambda w: w.state == 'READY', 5)
+    assert worker.model == 'light'      # the last one run
+    worker.unload()
+    assert worker.wait_for(lambda w: not w.alive(), 5)
+
+
+def test_the_relay_repeats_the_last_picture_but_does_not_count_it():
+    class Socket:
+        def __init__(self):
+            self.sent = []
+
+        def send_json(self, data):
+            self.sent.append(data)
+
+    relay = head_relay.HeadRelay.__new__(head_relay.HeadRelay)
+    relay.name, relay.socket = 'head', Socket()
+    relay.received = head_relay.Rate()
+    relay.send_lock = RLock()
+    relay.last = relay.sent_at = None
+    assert not relay.repeat(0.0)                 # nothing to repeat yet
+    import cv2
+    import numpy as np
+    jpeg = cv2.imencode('.jpg', np.zeros((8, 8, 3), np.uint8))[1].tobytes()
+    assert relay.publish(jpeg)
+    assert not relay.repeat(10.0)                # just sent
+    assert relay.repeat(0.0)
+    assert len(relay.socket.sent) == 2
+    assert relay.socket.sent[0]['images'] == relay.socket.sent[1]['images']
+    assert len(relay.received.times) == 1        # only the real arrival
