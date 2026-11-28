@@ -106,6 +106,14 @@ class ArmStation(Node):
             'config_file', str(share / 'config' / 'arm_station.yaml'))
         path = str(self.get_parameter('config_file').value)
         self.config = settings.load(path)
+        # Every LeRobot process started from here (the policy worker,
+        # arm_tool) inherits this: one calibration, the repository's.
+        calibration = settings.calibration_env(self.config)
+        os.environ.update(calibration)
+        self.get_logger().info(
+            'Calibration: ' + (', '.join(
+                str(f) for f in settings.calibration_files(self.config))
+                if calibration else "LeRobot's default folder"))
         # commands/ is installed in the share folder; LeRobot runs from it.
         self.cwd = str(share)
         self.log_dir = Path(self.config.log_dir)

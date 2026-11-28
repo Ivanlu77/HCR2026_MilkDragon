@@ -6,6 +6,7 @@
 # the USB port: keep each camera in its port.
 
 robot_id: follower_arm1          # calibration: <robot_id>_left / _right
+calibration_dir: ../../extra_dependnecies/calibration   # the repository's, always
 left_port: /dev/serial/by-id/usb-1a86_USB_Single_Serial_5AE6085963-if00
 right_port: /dev/serial/by-id/usb-1a86_USB_Single_Serial_58CD176748-if00
 left_wrist_camera: /dev/v4l/by-path/CHANGE-ME-left-wrist-video-index0

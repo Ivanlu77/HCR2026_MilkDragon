@@ -51,6 +51,11 @@ class Config:
     left_wrist_camera: str = ''
     right_wrist_camera: str = ''
     lerobot_python: str = 'python3'
+    # The calibration root LeRobot reads (HF_LEROBOT_CALIBRATION): it holds
+    # robots/so_follower/<robot_id>_left.json and _right.json. Relative to
+    # this settings file; '' = LeRobot's own, ~/.cache/huggingface/lerobot/
+    # calibration. Set, every process of the station uses these files only.
+    calibration_dir: str = ''
     device: str = 'cuda'
     fps: int = 30
     camera_width: int = 640
@@ -127,6 +132,12 @@ def load(path):
     config = Config(**data)
     for name in ('lerobot_python', 'stow_file', 'log_dir'):
         setattr(config, name, expand(getattr(config, name)))
+    if config.calibration_dir:
+        # The file may be an installed symlink: relative to the real one.
+        where = Path(expand(config.calibration_dir))
+        if not where.is_absolute():
+            where = Path(path).resolve().parent / where
+        config.calibration_dir = str(where.resolve())
     for name, entry in models.items():
         name = str(name)
         if not MODEL_NAME.match(name) or name in OPERATIONS:
@@ -330,6 +341,28 @@ def preload_first(config):
         if ready.get(model) == 'act':
             return model
     return next((name for name, kind in ready.items() if kind == 'act'), '')
+
+
+def calibration_files(config):
+    """Return the two arms' calibration files under ``calibration_dir``."""
+    root = Path(config.calibration_dir) / 'robots' / 'so_follower'
+    return [root / f'{config.robot_id}_{side}.json'
+            for side in ('left', 'right')]
+
+
+def calibration_env(config):
+    """
+    Return the environment that points LeRobot at ``calibration_dir``.
+
+    {} without one. Raises ValueError when a calibration file is missing,
+    so the station never falls back to another copy.
+    """
+    if not config.calibration_dir:
+        return {}
+    missing = [str(f) for f in calibration_files(config) if not f.is_file()]
+    if missing:
+        raise ValueError('calibration missing: ' + ', '.join(missing))
+    return {'HF_LEROBOT_CALIBRATION': config.calibration_dir}
 
 
 def preload_env(config, first):

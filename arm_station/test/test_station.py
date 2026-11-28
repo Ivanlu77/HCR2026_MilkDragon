@@ -611,3 +611,26 @@ def test_the_relay_repeats_the_last_picture_but_does_not_count_it():
     assert len(relay.socket.sent) == 2
     assert relay.socket.sent[0]['images'] == relay.socket.sent[1]['images']
     assert len(relay.received.times) == 1        # only the real arrival
+
+
+def test_calibration_comes_from_the_repository(tmp_path):
+    """Both settings files point LeRobot at the repository's calibration."""
+    repo = Path(__file__).resolve().parents[2]
+    expected = repo / 'extra_dependnecies' / 'calibration'
+    for path in (repo / 'config' / 'arm_local.yaml',
+                 repo / 'arm_station' / 'config' / 'arm_station.yaml'):
+        config = settings.load(path)
+        assert Path(config.calibration_dir) == expected, path
+        assert settings.calibration_env(config) == {
+            'HF_LEROBOT_CALIBRATION': str(expected)}
+    # Relative to the real file behind a symlink, as installed.
+    real = tmp_path / 'src' / 'arm.yaml'
+    real.parent.mkdir()
+    real.write_text('calibration_dir: ../calib\nrobot_id: arm9\n')
+    (tmp_path / 'link.yaml').symlink_to(real)
+    config = settings.load(tmp_path / 'link.yaml')
+    assert config.calibration_dir == str(tmp_path / 'calib')
+    # A missing file stops the station rather than using another copy.
+    with pytest.raises(ValueError, match='arm9_left.json'):
+        settings.calibration_env(config)
+    assert settings.calibration_env(settings.Config()) == {}

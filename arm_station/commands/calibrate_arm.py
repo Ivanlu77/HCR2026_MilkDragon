@@ -1,13 +1,25 @@
-"""Calibrate one arm of the dual SO101 rig at a time."""
+"""
+Calibrate one arm of the dual SO101 rig at a time.
+
+Writes into this repository's extra_dependnecies/calibration, the files
+arm_station reads (calibration_dir); commit them afterwards. Set
+HF_LEROBOT_CALIBRATION to write somewhere else.
+"""
 
 import argparse
 import logging
 import os
+from pathlib import Path
 
-from lerobot.robots.so_follower import SOFollowerRobotConfig
-from lerobot.teleoperators.so_leader import SOLeaderTeleopConfig
+# Before LeRobot is imported: it reads the folder at import.
+REPO_CALIBRATION = (Path(__file__).resolve().parents[2]
+                    / 'extra_dependnecies' / 'calibration')
+os.environ.setdefault('HF_LEROBOT_CALIBRATION', str(REPO_CALIBRATION))
 
-from commands.mixed_so import (
+from lerobot.robots.so_follower import SOFollowerRobotConfig  # noqa: E402
+from lerobot.teleoperators.so_leader import SOLeaderTeleopConfig  # noqa: E402
+
+from commands.mixed_so import (  # noqa: E402
     _SixMotorSOFollower,
     _SixMotorSOLeader,
     _close_arm_parts,
@@ -66,7 +78,7 @@ def main() -> None:
 
     arm = build_arm(
         args.arm,
-        follower_id=os.environ.get("FOLLOWER_ID", "follower_arm"),
+        follower_id=os.environ.get("FOLLOWER_ID", "follower_arm1"),
         leader_id=os.environ.get("LEADER_ID", "leader_arm"),
     )
     print(f"Calibrating {args.arm} on {arm.bus.port}; calibration ID: {arm.id}", flush=True)

@@ -396,8 +396,13 @@ board; never give it as an arm port.
    (`ls -l /dev/serial/by-id/ /dev/v4l/by-path/`). Plug the wrist cameras
    in one at a time to tell left from right.
 4. Calibration: `follower_arm1_left.json` and `follower_arm1_right.json`
-   in `~/.cache/huggingface/lerobot/calibration/robots/so_follower/`
-   (`robot_id: follower_arm1`).
+   in this repository, `extra_dependnecies/calibration/robots/so_follower/`
+   (`robot_id: follower_arm1`, `calibration_dir:`). arm_station points
+   LeRobot there at every start (`HF_LEROBOT_CALIBRATION`), whatever is in
+   `~/.cache/huggingface/lerobot/calibration`, and does not start when one
+   is missing. To recalibrate an arm, `python -m commands.calibrate_arm
+   follower-left` (from `arm_station/`) writes the new file there; commit
+   it.
 5. Checkpoints: each model's `pretrained_model` folder by name under
    `models:` (`table`, `light`, `bin`, `box`); `policies:` says which
    model each task operation uses (`PICK_TO_TRAY: table`). The console's

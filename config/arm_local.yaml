@@ -9,6 +9,7 @@
 # 58CD176774 is the wheels' board (start.sh WHEEL_PORT): never an arm.
 
 robot_id: follower_arm1          # calibration: <robot_id>_left / _right
+calibration_dir: ../extra_dependnecies/calibration   # the repository's, always (commands/calibrate_arm.py writes there)
 left_port: /dev/serial/by-id/usb-1a86_USB_Single_Serial_5AE6085963-if00
 right_port: /dev/serial/by-id/usb-1a86_USB_Single_Serial_58CD176748-if00
 # The two eMeet C950 webcams, by USB port (checked 2026-11-24, one unplugged
