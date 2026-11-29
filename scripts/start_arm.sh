@@ -96,6 +96,14 @@ elif ! ping -c 1 -W 1 "$LAPTOP" >/dev/null 2>&1; then
 else
     say "laptop $LAPTOP answers on the cable ($MLKDRG_LINK_ADDRESS)"
 fi
+# The models were trained with the fork's threshold gripper; upstream
+# LeRobot (pip install lerobot) leaves the gripper nearly shut.
+lerobot_python="$(sed -nE 's/^lerobot_python:[[:space:]]*([^[:space:]#]+).*/\1/p' "$REPO/config/arm_local.yaml")"
+lerobot_python="${lerobot_python/#\~/$HOME}"
+if [[ -x "$lerobot_python" ]] && ! "$lerobot_python" -c \
+        'import lerobot.robots.so_follower.gripper_trigger' >/dev/null 2>&1; then
+    warn "LeRobot in $lerobot_python has no threshold gripper: install the fork (git clone https://github.com/Shad0wSAMA/lerobot.git ~/lerobot; pip install --no-deps -e ~/lerobot), docs/ARM_JETSON.md"
+fi
 if ! $dry_run && pgrep -f 'lib/arm_station/arm_station' >/dev/null; then
     die "arm_station is already running (pkill -INT -f 'ros2 launch arm_station')"
 fi

@@ -21,7 +21,7 @@ left_wrist_camera: /dev/v4l/by-path/platform-3610000.usb-usbv2-0:2.1:1.0-video-i
 right_wrist_camera: /dev/v4l/by-path/platform-3610000.usb-usbv2-0:2.3:1.0-video-index0
 
 # The Python that has LeRobot (and its PyTorch with CUDA).
-lerobot_python: ~/venvs/lerobot/bin/python   # torch cu130 here; LeRobot: pip install -e ~/lerobot
+lerobot_python: ~/venvs/lerobot/bin/python   # torch cu130 here; LeRobot: the fork Shad0wSAMA/lerobot, pip install -e ~/lerobot
 device: cuda
 fps: 30                          # the policy's control rate
 camera_width: 640                # all three cameras, as in training

@@ -374,21 +374,28 @@ board; never give it as an arm port.
 1. `sudo apt install python3-zmq` (the node's head relay; `python3-opencv`,
    `python3-yaml` and `python3-numpy` are there already).
 2. LeRobot in its own venv, `~/venvs/lerobot` (`lerobot_python`). Not the
-   workspace venv: LeRobot pins its own versions. JetPack 7.2 has CUDA 13,
-   so PyTorch comes from the official CUDA 13 index, installed first:
+   workspace venv: LeRobot pins its own versions. It is the team's fork,
+   <https://github.com/Shad0wSAMA/lerobot>: upstream plus the threshold
+   gripper (opens fully at an action of 25 or more, stops and holds at
+   contact while closing). The models were trained with it. Upstream
+   LeRobot, or `pip install lerobot`, leaves the gripper nearly shut.
+   JetPack 7.2 has CUDA 13, so PyTorch comes from the official CUDA 13
+   index, installed first:
 
    ```bash
    python3 -m venv ~/venvs/lerobot
    ~/venvs/lerobot/bin/pip install torch torchvision \
        --index-url https://download.pytorch.org/whl/cu130
-   git clone https://github.com/huggingface/lerobot.git ~/lerobot
-   cd ~/lerobot && git checkout <the training revision>
-   ~/venvs/lerobot/bin/pip install -e ".[feetech,smolvla]"
+   git clone https://github.com/Shad0wSAMA/lerobot.git ~/lerobot
+   cd ~/lerobot     # main; tested at 8d1745b8
+   ~/venvs/lerobot/bin/pip install -e ".[feetech,smolvla]" \
+       -c <(~/venvs/lerobot/bin/pip freeze | grep -E '^torch')
    ```
 
-   Check that pip kept the CUDA torch (`torch.cuda.is_available()`); to
-   stop it replacing torch, add `-c <(~/venvs/lerobot/bin/pip freeze | grep -E '^torch')`
-   to the LeRobot install. This wheel has no Orin (sm_87) build of its
+   The `-c` keeps the CUDA torch; check it with `torch.cuda.is_available()`.
+   On a venv that already has every dependency, `pip install --no-deps -e
+   ~/lerobot` is enough. Update with `git -C ~/lerobot pull`: it is an
+   editable install. This wheel has no Orin (sm_87) build of its
    own and warns so at start; it runs Orin with its sm_80 code, checked
    against the CPU on ResNet-18 and a transformer (about 25 ms per ACT-sized
    step).
