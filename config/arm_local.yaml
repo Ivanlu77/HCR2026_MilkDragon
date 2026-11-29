@@ -12,11 +12,13 @@ robot_id: follower_arm          # calibration: <robot_id>_left / _right
 calibration_dir: ../extra_dependnecies/calibration   # the repository's, always (commands/calibrate_arm.py writes there)
 left_port: /dev/serial/by-id/usb-1a86_USB_Single_Serial_5AE6085963-if00
 right_port: /dev/serial/by-id/usb-1a86_USB_Single_Serial_58CD176748-if00
-# The two eMeet C950 webcams, by USB port (checked 2026-11-24, one unplugged
+# The two eMeet C950 webcams, by USB port (checked 2026-11-29, one unplugged
 # at a time). Both report the same serial (SN0001), so /dev/v4l/by-id cannot
 # tell them apart: keep each in its USB port, or update these two lines.
-left_wrist_camera: /dev/v4l/by-path/platform-3610000.usb-usbv2-0:2.3:1.0-video-index0
-right_wrist_camera: /dev/v4l/by-path/platform-3610000.usb-usbv2-0:2.1.2:1.0-video-index0
+# The Jetson's 4-port hub (1-2): 2.1 left wrist camera, 2.2 and 2.4 the
+# servo boards (found by serial, any port), 2.3 right wrist camera.
+left_wrist_camera: /dev/v4l/by-path/platform-3610000.usb-usbv2-0:2.1:1.0-video-index0
+right_wrist_camera: /dev/v4l/by-path/platform-3610000.usb-usbv2-0:2.3:1.0-video-index0
 
 # The Python that has LeRobot (and its PyTorch with CUDA).
 lerobot_python: ~/venvs/lerobot/bin/python   # torch cu130 here; LeRobot: pip install -e ~/lerobot
