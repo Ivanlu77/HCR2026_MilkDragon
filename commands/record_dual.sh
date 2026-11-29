@@ -4,11 +4,15 @@ set -euo pipefail
 # Usage: ./commands/record_dual.sh [owner/dataset] ["Task description"]
 # Both SO101 arms have five joints and one gripper (12 actions total).
 PROJECT_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+export HF_LEROBOT_CALIBRATION="$PROJECT_ROOT/extra_dependnecies/calibration"  # the repository's, always
 cd "$PROJECT_ROOT"
 source "$PROJECT_ROOT/lerobot/.venv/bin/activate"
 
-REPO_ID="${1:-jay/recording_dual_so101_box}"
-TASK="${2:-Open the box and move the vial to the platform.}"
+REPO_ID="${1:-jay/recording_dual_so101_light}"
+# TASK="${1:-Pick and place the vial from the table to the platform.}"
+TASK="${2:-Reach and switch off the light.}"
+# TASK="${3:-Throw the trash from the platform to the bin.}"
+# TASK="${4:-Open the box and move the vial from box to platform.}"
 DATASET_ROOT="$PROJECT_ROOT/data/$REPO_ID"
 RESUME=false
 [[ -f "$DATASET_ROOT/meta/info.json" ]] && RESUME=true
@@ -57,7 +61,7 @@ cmd=(
   --dataset.reset_time_s="${RESET_TIME_S:-30}"
   --dataset.push_to_hub=false
   --resume="$RESUME"
-  --display_data=true
+  --display_data=false
   --display_compressed_images=true
 )
 

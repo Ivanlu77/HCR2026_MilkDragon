@@ -1,4 +1,6 @@
-source ~/HCR2026_MilkDragon/lerobot/.venv/bin/activate
+PROJECT_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+export HF_LEROBOT_CALIBRATION="$PROJECT_ROOT/extra_dependnecies/calibration"  # the repository's, always
+source "$PROJECT_ROOT/lerobot/.venv/bin/activate"
 
 lerobot-teleoperate \
   --robot.type=so101_follower \

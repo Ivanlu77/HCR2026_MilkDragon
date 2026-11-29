@@ -4,6 +4,7 @@ set -euo pipefail
 # Usage: ./commands/teleop_vision_dual.sh [additional LeRobot options]
 # Both SO101 arms have five joints and one gripper (12 actions total).
 PROJECT_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+export HF_LEROBOT_CALIBRATION="$PROJECT_ROOT/extra_dependnecies/calibration"  # the repository's, always
 cd "$PROJECT_ROOT"
 source "$PROJECT_ROOT/lerobot/.venv/bin/activate"
 
@@ -44,7 +45,7 @@ cmd=(
   --robot.right_arm_config.cameras="{wrist: {type: opencv, index_or_path: $RIGHT_WRIST_SOURCE, width: 640, height: 480, fps: 30, fourcc: 'MJPG', backend: 200}}"
   --robot.cameras="{head: {type: zmq, server_address: '127.0.0.1', port: $OAK_PORT, camera_name: head, width: 640, height: 480, fps: 30}}"
   --fps=30
-  --display_data=true
+  --display_data=false
   --display_compressed_images=true
   --display_mode=rerun
   "$@"

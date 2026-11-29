@@ -8,8 +8,13 @@ from pathlib import Path
 import tkinter as tk
 from tkinter import messagebox, ttk
 
-from lerobot.motors import Motor, MotorCalibration, MotorNormMode, SerialMotorsBus
-from lerobot.utils.constants import HF_LEROBOT_CALIBRATION, ROBOTS
+# Before LeRobot is imported: it reads the folder at import.
+os.environ.setdefault(
+    "HF_LEROBOT_CALIBRATION", str(Path(__file__).resolve().parent / "extra_dependnecies" / "calibration")
+)
+
+from lerobot.motors import Motor, MotorCalibration, MotorNormMode, SerialMotorsBus  # noqa: E402
+from lerobot.utils.constants import HF_LEROBOT_CALIBRATION, ROBOTS  # noqa: E402
 
 
 MAX_STEP = 500

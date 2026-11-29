@@ -4,6 +4,7 @@ set -euo pipefail
 # Run the local ACT checkpoint on the SO101 follower. Type /start to move,
 # /stop to stop a run, and Ctrl-C to disconnect. No dataset is recorded.
 PROJECT_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+export HF_LEROBOT_CALIBRATION="$PROJECT_ROOT/extra_dependnecies/calibration"  # the repository's, always
 MODEL_PATH="${MODEL_PATH:-$PROJECT_ROOT/models/Act_1103}"
 ROBOT_PORT="${ROBOT_PORT:-/dev/serial/by-id/usb-1a86_USB_Single_Serial_58CD176748-if00}"
 WRIST_CAMERA="${WRIST_CAMERA:-/dev/video2}"

@@ -6,6 +6,7 @@ set -euo pipefail
 # Override WRIST_CAMERA (OpenCV index/path) or OAK_PORT if needed.
 # Dependencies in lerobot/.venv: depthai>=3,<4 and pyzmq.
 PROJECT_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+export HF_LEROBOT_CALIBRATION="$PROJECT_ROOT/extra_dependnecies/calibration"  # the repository's, always
 source "$PROJECT_ROOT/lerobot/.venv/bin/activate"
 
 REPO_ID="${1:-jay/recording}"

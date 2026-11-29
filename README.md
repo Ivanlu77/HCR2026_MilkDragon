@@ -95,6 +95,13 @@ lerobot/.venv/bin/python -m commands.calibrate_arm leader-left
 lerobot/.venv/bin/python -m commands.calibrate_arm leader-right
 ```
 
+All four calibration files live in the repository at
+`extra_dependnecies/calibration/` (the same files as the inference branch).
+Every record, teleop, inference and GUI script sets `HF_LEROBOT_CALIBRATION`
+to that folder, so `~/.cache/huggingface/lerobot/calibration` is no longer
+used. `calibrate_arm` writes there too: commit the changed files afterwards,
+and copy them to the inference branch so both use the same calibration.
+
 If an arm already has a calibration file and you want to recalibrate it, type
 `c` at LeRobot's prompt. The helper closes the selected motor bus when the
 calibration ends or is interrupted. Calibration asks you to sweep every motor:
