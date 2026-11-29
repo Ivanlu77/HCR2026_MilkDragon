@@ -155,6 +155,20 @@ def test_console_head_camera_is_off_while_the_arm_sleeps():
     assert statuses(rows)['arm_station'] == 'ok'
 
 
+def test_console_head_camera_paused_while_preloaded_and_idle():
+    """READY with every model loaded asks for no head pictures: not red."""
+    summary = console_arm.station_summary(
+        station(state='READY', model_state='READY', head_image_hz=0.0),
+        0.2, 0.0)
+    rows = console_arm.checks(summary, '192.168.50.2', True, 0.0,
+                              head_wanted=False)
+    assert statuses(rows)['arm_head'] == 'off'
+    # Wanted but not sent: the OAK-D side is broken.
+    rows = console_arm.checks(summary, '192.168.50.2', True, 0.0,
+                              head_wanted=True)
+    assert statuses(rows)['arm_head'] == 'error'
+
+
 def test_robot_state_base_moving_stale_and_stopped():
     clock = Clock()
     tracker = RobotStateTracker(clock=clock)

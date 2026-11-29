@@ -189,7 +189,8 @@ def prerequisites(summary):
     }
 
 
-def checks(summary, host, ping_ok, head_sent_hz, local=False):
+def checks(summary, host, ping_ok, head_sent_hz, local=False,
+           head_wanted=None):
     """
     Return the console's checks of the arm Jetson, in the order they fail.
 
@@ -198,7 +199,8 @@ def checks(summary, host, ping_ok, head_sent_hz, local=False):
     ``ping_ok`` is True / False, or None before the first ping;
     ``head_sent_hz`` the rate this Jetson publishes the head camera at.
     ``local``: arm_station runs on this Jetson (arm:=local), so there is
-    no network to ping and no second clock.
+    no network to ping and no second clock. ``head_wanted``: the arm
+    station's /arm/head/enable (None before it is heard).
     """
     rows = []
     name = 'Arm Jetson network'
@@ -278,6 +280,12 @@ def checks(summary, host, ping_ok, head_sent_hz, local=False):
     if state == 'ASLEEP':
         rows.append(('arm_head', 'Head camera to the arm Jetson', 'off',
                      "off while the arm sleeps (on for a task's arm step)",
+                     ''))
+    elif head_wanted is False:
+        # preload_models: READY with the models loaded, the pictures
+        # paused until a task's arm step wakes the station.
+        rows.append(('arm_head', 'Head camera to the arm Jetson', 'off',
+                     "paused while the arm is idle (on for a task's arm step)",
                      ''))
     elif head_sent_hz <= 0:
         rows.append(('arm_head', 'Head camera to the arm Jetson', 'error',

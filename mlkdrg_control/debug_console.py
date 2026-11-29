@@ -532,6 +532,14 @@ class DebugConsole(Node):
         # (arm_station's jetson_monitor): (arrival, reading).
         self.jetson = None
         self._watch('/arm_jetson/system', String, self._on_jetson)
+        # Whether the arm station wants the head pictures (latched): with
+        # every model preloaded it is READY yet asks for none while idle.
+        self.head_wanted = None
+        self.create_subscription(
+            Bool, '/arm/head/enable',
+            lambda message: setattr(self, 'head_wanted', bool(message.data)),
+            QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE,
+                       durability=DurabilityPolicy.TRANSIENT_LOCAL))
         self.arm_mode = str(self.get_parameter('arm_mode').value)
         self.pinger = console_arm.Pinger(
             str(self.get_parameter('arm_host').value))
@@ -890,7 +898,8 @@ class DebugConsole(Node):
                     self.station_summary(now),
                     str(self.get_parameter('arm_host').value),
                     self.pinger.ok, head.rate(now),
-                    local=self.arm_mode == 'local'):
+                    local=self.arm_mode == 'local',
+                    head_wanted=self.head_wanted):
                 add(hardware, *row)
 
         def running(ready, detail='running'):

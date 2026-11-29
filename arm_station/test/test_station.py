@@ -145,14 +145,19 @@ def test_an_older_file_names_each_model_after_its_operation(tmp_path):
     assert settings.ready_operations(config) == {'PICK_TO_TRAY': 'act'}
 
 
-def test_both_packaged_settings_have_the_four_models():
+def test_both_packaged_settings_have_their_models():
+    """The package has all four; the Jetson's file leaves table out."""
+    config = settings.load(PACKAGED)
+    assert list(config.models) == ['table', 'light', 'bin', 'box']
+    assert config.operation_models == {
+        'PICK_TO_TRAY': 'table', 'TURN_OFF_LIGHT': 'light',
+        'DROP_TRASH': 'bin'}
     local = Path(__file__).resolve().parents[2] / 'config' / 'arm_local.yaml'
-    for path in (PACKAGED, local):
-        config = settings.load(path)
-        assert list(config.models) == ['table', 'light', 'bin', 'box']
-        assert config.operation_models == {
-            'PICK_TO_TRAY': 'table', 'TURN_OFF_LIGHT': 'light',
-            'DROP_TRASH': 'bin'}
+    config = settings.load(local)
+    # table (256x256 pictures) cannot share the preloading worker.
+    assert list(config.models) == ['light', 'bin', 'box']
+    assert config.operation_models == {
+        'TURN_OFF_LIGHT': 'light', 'DROP_TRASH': 'bin'}
 
 
 def test_devices_are_there_when_their_nodes_exist(tmp_path):
