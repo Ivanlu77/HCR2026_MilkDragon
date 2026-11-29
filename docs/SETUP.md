@@ -45,7 +45,7 @@ real path, and a `git pull` updates it.
 
 ## 1. System packages
 
-Install ROS 2 Jazzy with the
+Step by step for both computers: [README.md](../README.md#install-step-by-step). Install ROS 2 Jazzy with the
 [official guide](https://docs.ros.org/en/jazzy/Installation/Ubuntu-Install-Debs.html),
 then:
 
