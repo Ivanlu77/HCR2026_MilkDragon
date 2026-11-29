@@ -191,6 +191,12 @@ rate while the robot stands still. Stop with Ctrl+C, then survey:
 ros2 launch mlkdrg_control mapping.launch.py map:=2      # omit map:= for the active set
 ```
 
+Or `~/HCR_ws/start_mapping.sh 2` (`scripts/start_mapping.sh`): it builds
+when needed, checks for the floor mouse, the BNO08x board and the wheel
+port, and runs the line above with `odom:=mouse_bno` (mouse position,
+BNO08x heading). `--extend`, `--dry`, `--console`, `--no-viz`; `-h` for
+the rest.
+
 1. Every survey starts an empty map, whose origin is where the robot
    stands at that moment: that becomes the `home` waypoint. A map the set
    already had is moved to `~/HCR_ws/map_sets/.old/<name>_<date>_<time>/`

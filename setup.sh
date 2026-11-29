@@ -4,7 +4,8 @@
 #   ~/HCR_ws/src/HCR2026_MilkDragon/setup.sh [main|arm] [options]
 #
 # The repository must sit in <workspace>/src/. Then, in <workspace>:
-#   start.sh, start_arm.sh, set_ros_domain_10.bash   links into the repository
+#   start.sh, start_mapping.sh, start_arm.sh,
+#   set_ros_domain_10.bash                           links into the repository
 #   map_sets/, models/                               created if missing
 # and a report of what is still missing. Options add the slower steps.
 # docs/SETUP.md (the laptop) and docs/ARM_JETSON.md (the arm Jetson).
@@ -91,6 +92,7 @@ link_in_ws() {
     say "$name -> $target"
 }
 link_in_ws start.sh scripts/start.sh
+link_in_ws start_mapping.sh scripts/start_mapping.sh
 link_in_ws start_arm.sh scripts/start_arm.sh
 link_in_ws set_ros_domain_10.bash set_ros_domain_10.bash
 mkdir -p "$WS/map_sets" "$WS/models"
