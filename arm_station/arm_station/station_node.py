@@ -294,7 +294,9 @@ class ArmStation(Node):
             prep = self.prep_thread
             if prep is not None and prep.is_alive():
                 continue
-            if self.is_stowed is None and (
+            # Read again while not stowed too: the arms may have been put
+            # in the stow pose by hand. Reading moves nothing.
+            if self.is_stowed is not True and (
                     self.reading_at is None or time.monotonic()
                     - self.reading_at >= max(self.config.idle_check_s, 10.0)):
                 self._check()

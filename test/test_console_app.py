@@ -52,3 +52,20 @@ def test_only_page_files_are_served():
     for name in ('/app/../debug_console.py', '/app/__init__.py',
                  '/app/index.html', '/app/missing.js', '/other'):
         assert console_app.asset(name) is None
+
+
+def test_every_script_parses_as_a_module(tmp_path):
+    """One syntax error (a name declared twice) blanks the whole page."""
+    import shutil
+    import subprocess
+
+    import pytest
+    node = shutil.which('node')
+    if node is None:
+        pytest.skip('node is not installed')
+    for script in sorted((FOLDER / 'js').glob('*.js')):
+        copy = tmp_path / (script.stem + '.mjs')    # checked as a module
+        copy.write_text(script.read_text(encoding='utf-8'), encoding='utf-8')
+        done = subprocess.run([node, '--check', str(copy)],
+                              capture_output=True, text=True)
+        assert done.returncode == 0, f'{script.name}: {done.stderr}'

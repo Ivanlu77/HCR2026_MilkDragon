@@ -167,8 +167,8 @@ export function update() {
   const worker = Boolean(m.state);               // a station with the policy worker
   const state = m.state || 'UNLOADED';
   // Every model on the GPU (preload_models), else the one loaded.
-  const held = ['READY', 'RUNNING', 'RETURNING', 'UNLOADING'].includes(state);
-  const onGpu = !held ? [] : m.loaded_models && m.loaded_models.length ? m.loaded_models : m.model ? [m.model] : [];
+  const gpuHeld = ['READY', 'RUNNING', 'RETURNING', 'UNLOADING'].includes(state);
+  const onGpu = !gpuHeld ? [] : m.loaded_models && m.loaded_models.length ? m.loaded_models : m.model ? [m.model] : [];
 
   // ---- the model picker: the loaded one, else the first with a checkpoint
   const ops = models(s), names = Object.keys(ops);
