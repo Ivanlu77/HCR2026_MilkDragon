@@ -16,6 +16,33 @@ Workspace layout when done:
 
 The venv must be `~/HCR_ws/venv`: the launch files look for it there.
 
+## In one go: `setup.sh`
+
+After installing ROS 2 Jazzy (step 1) and cloning (step 2), `setup.sh` at
+the root of this repository does the rest of this page:
+
+```bash
+~/HCR_ws/src/HCR2026_MilkDragon/setup.sh           # links, folders, report
+~/HCR_ws/src/HCR2026_MilkDragon/setup.sh --all     # everything below
+```
+
+| Option | Does | Steps here |
+|---|---|---|
+| (none) | checks that the repository is in `<workspace>/src/`; links `start.sh`, `start_arm.sh` and `set_ros_domain_10.bash` into the workspace; creates `map_sets/` and `models/`; reports what is missing | 2 |
+| `--deps` | apt packages and rosdep (sudo) | 1, 4 |
+| `--python` | the venv, the wheel servo SDK, voice, gaze, PyTorch, YOLO and their models | 3 |
+| `--link` | `scripts/setup_link.sh`: the Ethernet cable to the arm Jetson, the clock, the udev rules, the groups (sudo) | 5 |
+| `--build` | `start.sh --build-only` | 4 |
+
+It is safe to run again: it only does what is missing. On the arm Jetson,
+`setup.sh arm` sets up `~/venvs/lerobot` with the team's LeRobot fork
+instead ([ARM_JETSON.md](ARM_JETSON.md)); a Jetson is `arm` by default.
+Not in git, so copied by hand: the maps (`~/HCR_ws/map_sets/<name>/`), the
+arm models (`checkpoints/`, on the arm Jetson) and `.env`.
+
+The links are links, not copies: `start.sh` finds the repository from its
+real path, and a `git pull` updates it.
+
 ## 1. System packages
 
 Install ROS 2 Jazzy with the
@@ -40,12 +67,13 @@ Jazzy uses `depthai_ros_driver_v3`; do not substitute the v2 driver.
 
 ```bash
 mkdir -p ~/HCR_ws/src
-git clone git@github.com:Ivanlu77/HCR2026_MilkDragon.git ~/HCR_ws/src/HCR2026_MilkDragon
-ln -s src/HCR2026_MilkDragon/scripts/start.sh ~/HCR_ws/start.sh
+git clone -b feature/arm-jetson-split git@github.com:Ivanlu77/HCR2026_MilkDragon.git \
+    ~/HCR_ws/src/HCR2026_MilkDragon
+~/HCR_ws/src/HCR2026_MilkDragon/setup.sh       # links start.sh, start_arm.sh into ~/HCR_ws
 ```
 
-Check out the branch your team is working on (`integration` at the time of
-writing).
+Use the branch your team is working on (`feature/arm-jetson-split` at the
+time of writing).
 
 ## 3. Python environment
 

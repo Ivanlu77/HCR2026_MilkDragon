@@ -34,6 +34,7 @@ Options:
                 the network can then drive the robot.
   --build       Force a rebuild
   --no-build    Skip the build check
+  --build-only  Build what needs it, then exit without starting
   --no-browser  Do not open the debug console page
   -n            Print the commands without running them
   -h, --help    Show this help
@@ -71,7 +72,7 @@ ROS_SETUP=/opt/ros/jazzy/setup.bash
 WHEEL_PORT=/dev/serial/by-id/usb-1a86_USB_Single_Serial_58CD176774-if00
 WHEEL_IDS='[7,8,9]'
 
-mode=full hw="" voice="" build=auto browser=true dry_run=false lan=false
+mode=full hw="" voice="" build=auto build_only=false browser=true dry_run=false lan=false
 gaze=auto      # auto: with the voice node, camera on "Hey Nailong" only
 viz=false
 extra=()
@@ -88,6 +89,7 @@ for arg in "$@"; do
         --viz) viz=true ;;
         --build) build=force ;;
         --no-build) build=skip ;;
+        --build-only) build_only=true ;;
         --no-browser) browser=false ;;
         -n) dry_run=true ;;
         -h|--help) usage; exit 0 ;;
@@ -163,6 +165,9 @@ if [[ "$build" == force ]] || { [[ "$build" == auto ]] && needs_build; }; then
     fi
 elif [[ "$build" == auto ]]; then
     say "build is up to date"
+fi
+if $build_only; then
+    exit 0
 fi
 
 if [[ -f "$WS/install/setup.bash" ]]; then

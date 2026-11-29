@@ -15,6 +15,7 @@ models on this Jetson).
 Options:
   --build       Force a rebuild
   --no-build    Skip the build check
+  --build-only  Build what needs it, then exit without starting
   -n            Print the command without running it
   -h, --help    Show this help
 
@@ -33,11 +34,12 @@ WS="$(cd "$REPO/../.." && pwd)"
 ROS_SETUP=/opt/ros/jazzy/setup.bash
 LAPTOP=192.168.50.1
 
-build=auto dry_run=false extra=()
+build=auto build_only=false dry_run=false extra=()
 for arg in "$@"; do
     case "$arg" in
         --build) build=force ;;
         --no-build) build=skip ;;
+        --build-only) build_only=true ;;
         -n) dry_run=true ;;
         -h|--help) usage; exit 0 ;;
         *:=*) extra+=("$arg") ;;
@@ -79,6 +81,9 @@ if [[ "$build" == force ]] || { [[ "$build" == auto ]] && needs_build; }; then
     fi
 elif [[ "$build" == auto ]]; then
     say "build is up to date"
+fi
+if $build_only; then
+    exit 0
 fi
 
 if [[ -f "$WS/install/setup.bash" ]]; then

@@ -52,6 +52,10 @@ base does not drive.
 
 ### Once, on each
 
+Clone the repository into `~/HCR_ws/src/` on both and run `setup.sh`
+(`setup.sh --all` on the laptop, `setup.sh arm --all` on the Jetson; see
+[SETUP.md](SETUP.md)). Its `--link` step is the cable setup:
+
 ```bash
 scripts/setup_link.sh main --ifname enx50f8ade25dd8   # on the laptop
 scripts/setup_link.sh arm --service                   # on the Jetson, over Wi-Fi SSH

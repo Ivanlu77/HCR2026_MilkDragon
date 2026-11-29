@@ -32,7 +32,19 @@ Start (console)  ->  wake word  ->  turn to the voice  ->  listen
 
 ## Quick start
 
-After the one-time [setup](docs/SETUP.md):
+On a new computer, clone into `<workspace>/src/` and run `setup.sh`: it
+links `start.sh` and `start_arm.sh` into the workspace and reports what is
+still missing (`./setup.sh --all` installs everything; see
+[SETUP.md](docs/SETUP.md)):
+
+```bash
+mkdir -p ~/HCR_ws/src
+git clone -b feature/arm-jetson-split git@github.com:Ivanlu77/HCR2026_MilkDragon.git \
+    ~/HCR_ws/src/HCR2026_MilkDragon
+~/HCR_ws/src/HCR2026_MilkDragon/setup.sh --all     # laptop; on the arm Jetson: setup.sh arm --all
+```
+
+Then:
 
 ```bash
 ~/HCR_ws/start.sh sim                 # rehearse the task flow: nothing moves
