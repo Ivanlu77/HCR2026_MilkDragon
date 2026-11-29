@@ -614,9 +614,13 @@ class ArmStation(Node):
         model = model or worker.model
         if not worker.has(model):
             return 'OTHER_POLICY_LOADED'
+        # Preloaded and idle, the station sleeps with the head pictures
+        # off: ask for them and wait (a task's goal has done so already).
+        self._wake(max(5.0, 3.0 * self.config.head_timeout_s))
         inputs = self._inputs()
         problem = run_problem(inputs, self.config)
         if problem:
+            self._sleep()
             return problem
         policy = settings.model_table(self.config)[model]
         if seconds <= 0:
@@ -1072,7 +1076,10 @@ class ArmStation(Node):
             message.start_blocker = ('NOT_LOADED' if loaded is None
                                      else 'ARM_BUSY')
         else:
-            message.start_blocker = run_problem(inputs, self.config)
+            # The same: a start wakes it for the head pictures.
+            message.start_blocker = run_problem(
+                inputs if self.awake else replace(inputs, head_age_s=0.0),
+                self.config)
         self.status_pub.publish(message)
 
     def shutdown(self):
