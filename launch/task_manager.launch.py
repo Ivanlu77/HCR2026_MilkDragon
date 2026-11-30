@@ -83,6 +83,7 @@ Options:
 Motor writes are off unless ``enable_hardware:=true``.
 """
 
+import os
 from pathlib import Path
 from typing import List
 
@@ -397,7 +398,10 @@ def generate_launch_description():
         DeclareLaunchArgument('realign_min_deg', default_value='20.0'),
         DeclareLaunchArgument('voice', default_value='false'),
         DeclareLaunchArgument('speaker', default_value=''),
-        DeclareLaunchArgument('llm', default_value='gemini'),
+        # The provider whose API key is set (.env): DeepSeek, else Gemini.
+        DeclareLaunchArgument(
+            'llm', default_value='deepseek' if os.environ.get(
+                'DEEPSEEK_API_KEY') else 'gemini'),
         DeclareLaunchArgument('mic_service', default_value='inprocess'),
         # The gaze node runs with the voice node: "Hey Nailong" needs it.
         DeclareLaunchArgument('gaze', default_value=LaunchConfiguration('voice')),

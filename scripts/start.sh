@@ -238,7 +238,11 @@ else
 fi
 
 if [[ "$(arg_value voice "$voice")" == true ]]; then
-    llm="$(arg_value llm gemini)"
+    # Default: the provider whose key is set (DeepSeek, else Gemini), as
+    # task_manager.launch.py chooses.
+    default_llm=gemini
+    [[ -n "${DEEPSEEK_API_KEY:-}" ]] && default_llm=deepseek
+    llm="$(arg_value llm "$default_llm")"
     key_name="${llm^^}_API_KEY"
     [[ -n "${!key_name:-}" ]] || warn "$key_name is not set; voice commands use keyword rules only"
     if ! lsusb 2>/dev/null | grep -qiE 'respeaker|xvf|2886:'; then

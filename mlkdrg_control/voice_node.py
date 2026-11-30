@@ -210,6 +210,7 @@ class VoiceNode(Node):
         self.commands_path = log_dir / 'commands.log'
         self.turn_wait = float(self.get_parameter('turn_wait_s').value)
         self.interaction = 0
+        self.ask = None             # the LLM (task_parser.make_asker), or None
         self.state = ''
         self.turning = False
         self.turn_over = threading.Event()
@@ -853,8 +854,8 @@ class VoiceNode(Node):
                 self.get_parameter('manual_task').value,
                 self.get_parameter('manual_object').value,
             )
-        parsed = task_parser.parse(text, waiting=waiting, trace=trace,
-                                   preset=preset)
+        parsed = task_parser.parse(text, ask=self.ask, waiting=waiting,
+                                   trace=trace, preset=preset)
         # Before the gaze line: the console starts a new command at "Heard".
         self.report(f'Heard: "{text}"{where}' if text
                     else 'Heard: no words')
@@ -963,7 +964,14 @@ class VoiceNode(Node):
             return
 
         llm = str(param('llm').value)
-        self.get_logger().info('Spoken task routing: keyword rules')
+        # use_llm: the LLM (llm:=deepseek / gemini, its key from .env)
+        # understands the command, with keyword rules when it fails or has
+        # no key; false: keyword rules only. "Stop" never goes to it.
+        if bool(param('use_llm').value) and llm in command_parser.PROVIDERS:
+            self.ask = task_parser.make_asker(command_parser.PROVIDERS[llm])
+        self.get_logger().info(
+            f'Spoken task routing: LLM ({llm}), keyword rules as fallback'
+            if self.ask is not None else 'Spoken task routing: keyword rules')
 
         mode = str(param('mic_service').value)
         url = str(param('xvf_url').value)
