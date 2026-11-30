@@ -593,12 +593,32 @@ def test_tray_emptying_on_the_way_is_a_failure():
     io.set_state(tray='LOADED')
     finish(fsm, io)
     assert io.goals[-1][3] == 'user_delivery'
+    fsm.tick()   # the tray reads LOADED on the way
     io.set_state(tray='EMPTY')
     fsm.tick()
     assert io.cancels == 1
     finish(fsm, io, success=False, error='CANCELED')
     assert fsm.state == 'FAILED'
     assert fsm.error == 'TRAY_EMPTIED_IN_TRANSIT'
+
+
+def test_a_stale_empty_tray_after_loading_is_not_a_failure():
+    """Just after CONFIRM /robot/state may still say EMPTY: drive on."""
+    io, clock = FakeIo(), FakeClock()
+    fsm = checked(io, clock)
+    io.set_state(tray='EMPTY')
+    fsm.submit('THROW_TRASH')
+    finish(fsm, io)
+    assert fsm.state == 'WAIT_LOAD'
+    fsm.control('', 'CONFIRM')
+    fsm.tick()   # robot_state has not seen the load yet
+    assert io.goals[-1][3] == 'rubbish_bin' and io.cancels == 0
+    io.set_state(tray='LOADED')
+    fsm.tick()
+    assert io.cancels == 0 and fsm.state == 'NAVIGATING'
+    io.set_state(tray='EMPTY')
+    fsm.tick()   # now it was emptied on the way
+    assert io.cancels == 1
 
 
 def paused_setup(*steps, start_at=''):

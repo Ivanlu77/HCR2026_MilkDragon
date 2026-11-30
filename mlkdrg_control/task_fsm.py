@@ -753,7 +753,13 @@ class TaskFsm:
                     and self.config.require_robot_state)
         if carrying:
             state, _ = self._fresh_state()
-            if state is not None and state['tray_state'] == 'EMPTY':
+            # /robot/state learns of a load from the task status, so just
+            # after CONFIRM it may still say EMPTY: only LOADED then EMPTY
+            # within this step counts as emptied.
+            if state is not None and state['tray_state'] == 'LOADED':
+                active['tray_seen_loaded'] = True
+            elif (state is not None and state['tray_state'] == 'EMPTY'
+                    and active.get('tray_seen_loaded')):
                 self._abort_active('TRAY_EMPTIED_IN_TRANSIT', now)
 
     # ---- control -----------------------------------------------------
