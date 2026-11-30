@@ -11,10 +11,12 @@ are the ``tables`` of ``gaze/field.json``: ``left`` (light switch),
 
 * Words win: a spoken ``FETCH_TABLE`` or ``FETCH_BOX`` stays as said,
   whatever the eyes did.
-* A fetch that does not say where ("bring me that cup") becomes
-  ``FETCH_TABLE`` while looking at ``table`` and ``FETCH_BOX`` while
-  looking at ``box``. Without such a look it stays not understood, and
-  the robot asks.
+* A request that does not say where ("bring me that cup", "I want that
+  one") becomes ``FETCH_TABLE`` while looking at ``table`` and
+  ``FETCH_BOX`` while looking at ``box``. Without such a look it stays
+  not understood, and the robot asks.
+* The LLM is told the look too (:func:`hinted_ask`), so it can read
+  freer wording ("the red one over there") with it.
 * A look at ``left`` or ``right`` never changes a spoken command.
 
 Each sample is a dict with ``time`` (unix seconds), ``table`` (the gaze
@@ -25,6 +27,7 @@ robot and at the region behind it look the same).
 
 from collections import Counter
 from dataclasses import replace
+import json
 import re
 
 # The regions a fetch is picked from, the task each one stands for, and
@@ -34,6 +37,35 @@ FETCH_REPLIES = {'table': 'Fetching it from the table.',
                  'box': 'Fetching it from the box.'}
 FETCH_VERBS = re.compile(
     r'\b(bring|get|fetch|grab|pass|hand|give|pick up|take)\b', re.IGNORECASE)
+# Asking for something without a fetch verb: "I want that one", "can I
+# have that", "the red one". Only used with a look at table or box.
+WANT_WORDS = re.compile(
+    r"\b((want|need|(can|could|may) i (have|get)|i'd like|i would like)"
+    r' (that|this|it|those|these)|(that|this) one|the( \w+){1,3} one)\b',
+    re.IGNORECASE)
+# Not a request after all: a refusal, or another task named.
+REFUSAL = r"not|no|don'?t|do not|never|nothing|never mind"
+NOT_A_FETCH = re.compile(
+    rf'\b({REFUSAL}|light|lamp|trash|rubbish|garbage|bin)\b', re.IGNORECASE)
+REFUSES = re.compile(rf'\b({REFUSAL})\b', re.IGNORECASE)
+# Words that name where a fetch is from: then the words chose the task.
+PLACE_WORDS = re.compile(
+    r'\b(tables?|desks?|box(es)?|crates?)\b', re.IGNORECASE)
+# Object names that name nothing: the spoken words describe it instead.
+VAGUE_OBJECTS = ('', 'object', 'item', 'thing', 'something', 'it', 'that',
+                 'this', 'one', 'that_one', 'this_one')
+
+
+def asks_for_something(text):
+    """Return whether the words ask for an object, with or without a verb.
+
+    Not when they refuse, name another task or name a place: the keyword
+    rules did not understand those, so the look must not decide them.
+    """
+    if not text or NOT_A_FETCH.search(text) or PLACE_WORDS.search(text):
+        return False
+    return bool(FETCH_VERBS.search(text) or WANT_WORDS.search(text))
+
 
 # Below this share of the frames, the eyes went between regions too much
 # to say which one was meant.
@@ -137,21 +169,68 @@ def llm_hint(gaze):
     looked = gaze['table'] if gaze and gaze.get('found') else ''
     if looked not in FETCH_REGIONS:
         return ''
-    place = 'pick-from table' if looked == 'table' else 'box'
     return (
         "\n\n[Not spoken; from the robot's camera: while speaking, the "
-        f'user was looking at the {place}. If the command asks for '
-        'something without saying where it is ("that", "this one", "over '
-        f'there"), use {FETCH_REGIONS[looked]}.]'
+        f'user was looking at the {looked}. That settles where: if the '
+        'command asks for something without saying the box or the table '
+        '("that", "this one", "over there", or only its features such as '
+        f'"the red one"), use {FETCH_REGIONS[looked]} and do not ask '
+        'where it is. If no object is named, leave object_name "". A '
+        'command that refuses or asks for nothing is still not a fetch.]'
     )
 
 
-def fuse(parsed, text, gaze):
+def hinted_ask(ask, gaze, text):
+    """
+    Return ``ask`` with :func:`llm_hint` added, or ``ask`` unchanged.
+
+    Unchanged without an LLM, a look at table or box, or when the words
+    refuse.
+
+    When the LLM answers with the hinted fetch but no real object ('' or
+    a stand-in such as "object"), the object is left '' and the spoken
+    text becomes the description if it has none, as task_fsm needs one.
+    With no description and no request in the words either, the answer
+    becomes not understood.
+    """
+    hint = llm_hint(gaze)
+    # A refusal ("I don't need that") gets no hint to lean on.
+    if ask is None or not hint or REFUSES.search(text or ''):
+        return ask
+    task_type = FETCH_REGIONS[gaze['table']]
+
+    def ask_with_hint(command):
+        answer = ask(command + hint)
+        try:
+            data = json.loads(answer)
+        except (TypeError, ValueError):
+            return answer
+        if (isinstance(data, dict) and data.get('understood')
+                and data.get('task_type') == task_type
+                and str(data.get('object_name') or '').lower()
+                in VAGUE_OBJECTS):
+            data['object_name'] = ''
+            if not data.get('description'):
+                if not asks_for_something(text):
+                    # Nothing named, described or asked for ("I need a
+                    # minute"): the hint was taken too far.
+                    data = {'understood': False, 'task_type': 'NONE',
+                            'reply': 'What should I fetch?'}
+                    return json.dumps(data)
+                data['description'] = text
+            return json.dumps(data)
+        return answer
+
+    return ask_with_hint
+
+
+def fuse(parsed, text, gaze, hinted=False):
     """
     Join what was understood with the region the user looked at.
 
     ``parsed`` is a ``task_parser.Parsed``; ``gaze`` the dict from
-    :func:`decide`, or None without gaze. Returns ``(parsed, by_gaze,
+    :func:`decide`, or None without gaze; ``hinted`` whether the LLM was
+    told the look (:func:`hinted_ask`). Returns ``(parsed, by_gaze,
     note)``: the possibly changed command, whether the look chose its
     task, and a short note for the log ('' if gaze added nothing).
     """
@@ -160,9 +239,15 @@ def fuse(parsed, text, gaze):
         said = region_of(parsed.task_type)
         if looked in FETCH_REGIONS and looked != said:
             return parsed, False, f'words chose {said}, eyes on {looked}'
+        if (hinted and looked == said and parsed.source == 'llm'
+                and not PLACE_WORDS.search(text or '')):
+            # No place in the words: the LLM took it from the look.
+            return parsed, True, f'the LLM used the look at {looked}'
         return parsed, False, ''
-    if (parsed.kind == 'unknown' and looked in FETCH_REGIONS and text
-            and FETCH_VERBS.search(text)):
+    # Not understood (also by an LLM that knew the look): a plain request
+    # in the words takes the look; refusals and other tasks never do.
+    if (parsed.kind == 'unknown' and looked in FETCH_REGIONS
+            and asks_for_something(text)):
         changed = replace(
             parsed, kind='task', task_type=FETCH_REGIONS[looked],
             description=parsed.description or text,

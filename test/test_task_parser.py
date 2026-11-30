@@ -90,6 +90,14 @@ def test_llm_fetch_without_an_object_is_not_a_task():
     assert parsed.kind == 'unknown'
 
 
+def test_llm_fetch_with_only_a_description_is_a_task():
+    """A description alone ('the red one') is enough for the Task Manager."""
+    parsed = task_parser.from_llm_json(
+        answer(task_type='FETCH_TABLE', description='red'))
+    assert (parsed.kind, parsed.object_name, parsed.description) == (
+        'task', '', 'red')
+
+
 @pytest.mark.parametrize('content', [
     'not json', '[]', answer(task_type='DANCE'),
 ])

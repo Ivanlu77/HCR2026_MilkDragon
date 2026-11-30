@@ -132,15 +132,28 @@ Gaze chooses the task, never a place, and the words win:
 |---|---|---|
 | "the cup from the **table**" | anything | `FETCH_TABLE`, as said (eyes on `box` are noted in the log) |
 | "the cup from the **box**" | anything | `FETCH_BOX`, as said (eyes on `table` are noted in the log) |
-| "bring me **that**" (a fetch verb, not understood) | `table` | `FETCH_TABLE`, described by the words: "Fetching it from the table." |
-| "bring me **that**" | `box` | `FETCH_BOX`: "Fetching it from the box." |
-| "bring me **that**" | `left`, `right` or nothing | not understood: the robot asks |
+| "give **that** to me", "I want **that one**", "can I have that" | `table` | `FETCH_TABLE`, described by the words |
+| the same | `box` | `FETCH_BOX` |
+| "**the red one** over there", "the bottle next to the cup" (LLM on) | `table` / `box` | that fetch, with the object or features the LLM heard |
+| a request like the above | `left`, `right` or nothing | not understood: the robot asks |
+| "not that one", "I don't need that", "never mind", "I need a minute" | anything | not a fetch |
 | "turn off the light", "throw this away", ... | anything | unchanged |
 
-A look at `left` or `right` never changes a spoken command. The fetch verbs
-are `FETCH_VERBS` in `gaze_fusion.py` (bring, get, fetch, grab, ...).
-`gaze_fusion.llm_hint` can describe the look for the LLM, but it is not wired
-into the LLM prompt yet: only the rule above uses the gaze.
+A look at `left` or `right` never changes a spoken command. Two ways use the
+look:
+
+- **The LLM** (when on) gets a line after the words saying which of `table` and
+  `box` the user looked at (`gaze_fusion.hinted_ask`). It then picks that fetch
+  for a request that does not say where. With no real object named (or a
+  stand-in such as "object"), the spoken words become the description. If the
+  words name no place, the console shows *by gaze*.
+- **Keyword rules** (no LLM, or it failed or did not understand): a request with
+  a fetch verb (`FETCH_VERBS`: bring, get, fetch, grab, ...) or asking words
+  (`WANT_WORDS`: want that, can I have it, I'd like this, that one, the red
+  one, ...) takes the look. This also backs up an LLM that did not understand.
+  Refusals (not, don't, never mind, ...), other tasks (light, bin, ...) and
+  named places never take the look, and a refusal is sent to the LLM without
+  the hint.
 
 The answer is the region looked at in most frames while the user spoke
 (`share` at least 40 %, at least 3 frames; `gaze_wait_s` more for a clear one).

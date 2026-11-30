@@ -1,7 +1,10 @@
 """Tests for joining gaze with the spoken command."""
 
+import json
+
 from mlkdrg_control.gaze_fusion import (
-    decide, dwell, fuse, llm_hint, look_expired, region_of, trusted_facing,
+    decide, dwell, fuse, hinted_ask, llm_hint, look_expired, region_of,
+    trusted_facing,
 )
 from mlkdrg_control.task_parser import Parsed
 
@@ -116,6 +119,94 @@ def test_llm_hint_only_for_a_fetch_region():
     assert llm_hint(looking_at('right')) == ''
     assert 'use FETCH_TABLE' in llm_hint(looking_at('table'))
     assert 'use FETCH_BOX' in llm_hint(looking_at('box'))
+
+
+def test_asking_without_a_fetch_verb_takes_the_look():
+    """'I want that one' or 'can I have that' asks for the looked-at item."""
+    parsed = Parsed('unknown', source='llm')
+    for text in ('I want that one', 'can I have that', 'I need it',
+                 "I'd like that please", 'that one', 'the red one over there',
+                 'the small green one'):
+        task, by_gaze, _ = fuse(parsed, text, looking_at('box'))
+        assert task.task_type == 'FETCH_BOX' and by_gaze, text
+    # Not asking for anything, refusing, another task or a place said:
+    # still not understood.
+    for text in ('hello there', 'not that one', "I don't need that",
+                 'I need a minute', 'I want to go home', 'not the red one',
+                 'I want you to turn on the light',
+                 'get the cup from the crate', 'a pen from the boxes'):
+        task, by_gaze, _ = fuse(parsed, text, looking_at('table'))
+        assert task.kind == 'unknown' and not by_gaze, text
+
+
+def test_a_hinted_llm_that_declined_a_refusal_stays_declined():
+    """A refusal the LLM did not take as a fetch stays not understood."""
+    parsed = Parsed('unknown', reply='Okay, nothing then.', source='llm')
+    for text in ("I don't need that anymore", 'not that one', 'never mind'):
+        task, by_gaze, _ = fuse(parsed, text, looking_at('table'),
+                                hinted=True)
+        assert task.kind == 'unknown' and not by_gaze, text
+    # A plain request the LLM missed still takes the look.
+    task, by_gaze, _ = fuse(parsed, 'that one please', looking_at('box'),
+                            hinted=True)
+    assert task.task_type == 'FETCH_BOX' and by_gaze
+
+
+def test_hinted_ask_without_an_llm_or_a_fetch_look():
+    """No LLM stays None; the hint is only added for table or box."""
+    assert hinted_ask(None, looking_at('table'), 'that') is None
+    sent = []
+
+    def ask(command):
+        sent.append(command)
+        return '{}'
+
+    for gaze in (None, decide([]), looking_at('left'), looking_at('right')):
+        assert hinted_ask(ask, gaze, 'that') is ask
+    assert hinted_ask(ask, looking_at('table'), "I don't need that") is ask
+    for region in ('table', 'box'):
+        hinted_ask(ask, looking_at(region), 'that')('give that to me')
+        assert sent[-1].startswith('give that to me')
+        assert llm_hint(looking_at(region)) in sent[-1]
+
+
+def test_hinted_ask_fills_the_description_of_a_bare_fetch():
+    """A hinted fetch with no object or description gets the words."""
+    answer = {'understood': True, 'task_type': 'FETCH_TABLE',
+              'object_name': '', 'description': '', 'reply': 'Okay.'}
+    ask = hinted_ask(lambda c: json.dumps(answer), looking_at('table'),
+                     'give that to me')
+    assert json.loads(ask('give that to me'))['description'] == (
+        'give that to me')
+    # A stand-in object name is no object: the words describe it.
+    vague = dict(answer, object_name='object')
+    ask = hinted_ask(lambda c: json.dumps(vague), looking_at('table'),
+                     'I want that one')
+    got = json.loads(ask('I want that one'))
+    assert (got['object_name'], got['description']) == ('', 'I want that one')
+    # Nothing named, described or asked for: not a fetch after all.
+    ask = hinted_ask(lambda c: json.dumps(answer), looking_at('table'),
+                     'I need a minute')
+    assert json.loads(ask('I need a minute'))['understood'] is False
+    # A named object, another task or no JSON comes back as it was.
+    named = dict(answer, object_name='cup')
+    ask = hinted_ask(lambda c: json.dumps(named), looking_at('table'), 'x')
+    assert json.loads(ask('x')) == named
+    ask = hinted_ask(lambda c: 'oops', looking_at('table'), 'x')
+    assert ask('x') == 'oops'
+
+
+def test_an_llm_fetch_from_the_look_counts_as_gaze():
+    """The hinted LLM chose the look's fetch: by gaze, unless words said."""
+    parsed = Parsed('task', 'FETCH_TABLE', '', 'red', 'Okay.', 'llm')
+    _, by_gaze, note = fuse(parsed, 'the red one', looking_at('table'),
+                            hinted=True)
+    assert by_gaze and 'LLM' in note
+    _, by_gaze, _ = fuse(parsed, 'the red one on the table',
+                         looking_at('table'), hinted=True)
+    assert not by_gaze
+    _, by_gaze, _ = fuse(parsed, 'the red one', looking_at('table'))
+    assert not by_gaze
 
 
 def test_facing_turns_clockwise_for_a_right_turn():

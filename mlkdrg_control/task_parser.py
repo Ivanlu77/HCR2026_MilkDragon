@@ -143,7 +143,8 @@ def from_llm_json(content):
         raise ValueError(f'LLM gave an unknown task type: {task_type!r}')
     object_name = str(data.get('object_name') or '')
     description = str(data.get('description') or '')
-    if task_type.startswith('FETCH') and not object_name:
+    # task_fsm needs an object or a description ("the red one").
+    if task_type.startswith('FETCH') and not object_name and not description:
         return Parsed('unknown', reply=reply or 'What should I fetch?',
                       source='llm')
     if not task_type.startswith('FETCH'):

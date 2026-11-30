@@ -867,14 +867,20 @@ class VoiceNode(Node):
                 self.get_parameter('manual_task').value,
                 self.get_parameter('manual_object').value,
             )
-        parsed = task_parser.parse(text, ask=self.ask, waiting=waiting,
-                                   trace=trace, preset=preset)
         # Before the gaze line: the console starts a new command at "Heard".
         self.report(f'Heard: "{text}"{where}' if text
                     else 'Heard: no words')
-        # The region looked at while speaking may choose the task.
+        # The region looked at while speaking may choose the task; the
+        # LLM is told it too.
         gaze = None if waiting else self._gaze(spoken_at)
-        parsed, by_gaze, gaze_note = gaze_fusion.fuse(parsed, text, gaze)
+        ask = gaze_fusion.hinted_ask(self.ask, gaze, text)
+        hinted = ask is not self.ask
+        parsed = task_parser.parse(text, ask=ask, waiting=waiting,
+                                   trace=trace, preset=preset)
+        if hinted and 'llm_raw' in trace:
+            trace['llm_hint'] = gaze['table']
+        parsed, by_gaze, gaze_note = gaze_fusion.fuse(
+            parsed, text, gaze, hinted=hinted)
         self.log('command', text=text, parsed=vars(parsed), llm=trace,
                  state=self.state, user_after_turn_deg=after_deg,
                  gaze=gaze, by_gaze=by_gaze, gaze_note=gaze_note)
