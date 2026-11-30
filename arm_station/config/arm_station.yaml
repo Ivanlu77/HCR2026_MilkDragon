@@ -23,6 +23,7 @@ head_zmq_port: 5555              # local feed of the head camera for LeRobot
 
 stow_file: ~/.ros/arm_station_stow.yaml   # ros2 run arm_station teach_stow
 stow_tolerance_deg: 8.0          # every joint this close counts as stowed
+auto_stow: true                  # not in the stow pose when the arms are needed: move there first
 startup_s: 45.0                  # LeRobot loading the policy
 return_s: 10.0                   # the arms going back after the policy
 main_timeout_s: 1.0              # /robot/state silent this long: stop

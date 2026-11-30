@@ -639,3 +639,27 @@ def test_calibration_comes_from_the_repository(tmp_path):
     with pytest.raises(ValueError, match='arm9_left.json'):
         settings.calibration_env(config)
     assert settings.calibration_env(settings.Config()) == {}
+
+
+def test_a_goal_at_a_target_uses_that_targets_model(tmp_path):
+    for name in ('box', 'light'):
+        checkpoint(tmp_path / name, 'act')
+    path = tmp_path / 'arm.yaml'
+    path.write_text(textwrap.dedent(f"""
+        models:
+          box: {{path: {tmp_path / 'box'}}}
+          light: {{path: {tmp_path / 'light'}}}
+        policies:
+          PICK_TO_TRAY: ""
+          TURN_OFF_LIGHT: light
+        target_models:
+          box: box
+    """))
+    config = settings.load(path)
+    assert settings.model_for_goal(config, 'PICK_TO_TRAY', 'box') == 'box'
+    assert settings.model_for_goal(config, 'PICK_TO_TRAY', 'table') == ''
+    assert settings.model_for_goal(config, 'TURN_OFF_LIGHT', '') == 'light'
+    assert settings.duration(config, 'box', 0) == 60.0
+    path.write_text(path.read_text().replace('box: box', 'box: nope'))
+    with pytest.raises(ValueError):
+        settings.load(path)

@@ -25,6 +25,7 @@ class FakeIo:
         self.goals = []
         self.cancels = 0
         self.arm_calls = []
+        self.prepare_targets = []
         self.statuses = []
         self.events = []
         self.state = None
@@ -56,11 +57,15 @@ class FakeIo:
             ('arm', command_id, operation, target_id, object_name)
         )
 
-    def prepare_arm(self, operation):
+    def prepare_arm(self, operation, target=''):
         self.arm_calls.append(('prepare', operation))
+        self.prepare_targets.append(target)
 
     def sleep_arm(self):
         self.arm_calls.append(('sleep',))
+
+    def stow_arm(self):
+        self.arm_calls.append(('stow',))
 
     def cancel_active(self):
         self.cancels += 1
@@ -458,9 +463,42 @@ def test_missing_server_fails_after_a_short_wait(setup):
     assert fsm.error == 'ARM_SERVER_UNAVAILABLE'
 
 
-def checked(io, clock):
+def checked(io, clock, **settings):
     """Return a state machine that checks /robot/state."""
-    return TaskFsm(io, FsmConfig(require_robot_state=True, back_off_m=0.0), clock)
+    settings.setdefault('auto_stow_arm', False)
+    return TaskFsm(io, FsmConfig(require_robot_state=True, back_off_m=0.0,
+                                 **settings), clock)
+
+
+def test_arms_out_are_stowed_before_the_base_moves():
+    """auto_stow_arm: ask the station to stow once, then drive."""
+    io, clock = FakeIo(), FakeClock()
+    fsm = checked(io, clock, auto_stow_arm=True)
+    io.set_state(arms_stowed=False)
+    fsm.submit('TURN_OFF_LIGHT')
+    assert io.goals == []
+    assert io.arm_calls[-1] == ('stow',)
+    clock.now += fsm.config.precondition_timeout_s + 1
+    fsm.tick()
+    fsm.tick()
+    assert fsm.state == 'NAVIGATING'        # still waiting, not failed
+    assert io.arm_calls.count(('stow',)) == 1
+    io.set_state()
+    fsm.tick()
+    assert io.goals[-1][0] == 'nav'
+
+
+def test_arms_that_never_stow_fail_after_the_stow_wait():
+    """auto_stow_arm: still ARMS_NOT_STOWED if they never get there."""
+    io, clock = FakeIo(), FakeClock()
+    fsm = checked(io, clock, auto_stow_arm=True)
+    io.set_state(arms_stowed=False)
+    fsm.submit('TURN_OFF_LIGHT')
+    clock.now += fsm.config.stow_wait_s + 1
+    fsm.tick()
+    assert fsm.state == 'FAILED'
+    assert fsm.error == 'ARMS_NOT_STOWED'
+    assert io.goals == []
 
 
 def test_base_does_not_move_with_the_arms_out():
@@ -975,6 +1013,7 @@ def test_only_the_drive_to_the_arm_prepares_it(setup):
     fsm.control('', 'CONFIRM')
     assert io.goals[-1][2:4] == ('WAYPOINT', 'rubbish_bin')
     assert io.arm_calls == [('prepare', 'DROP_TRASH')]
+    assert io.prepare_targets == ['rubbish_bin']
 
 
 def test_a_task_that_woke_the_arm_puts_it_to_sleep_however_it_ends(setup):

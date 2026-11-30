@@ -5,6 +5,7 @@ Dataset keys use left_ and right_; stock motor IDs are 1-6 on each bus.
 
 from dataclasses import dataclass
 import logging
+import sys
 import time
 
 from lerobot.robots.bi_so_follower import BiSOFollower, BiSOFollowerConfig
@@ -117,6 +118,21 @@ class _SixMotorSOFollower(SOFollower):
 
     def calibrate(self) -> None:
         _calibrate_all_motors(self)
+
+    def _keep_calibration_file(self, bus) -> bool:
+        # The motors hold another calibration than the file. LeRobot asks
+        # on stdin whether to keep the file's; in the arm station's policy
+        # worker stdin is its command pipe, so the load hung there until a
+        # command line came (LOAD_TIMEOUT, then ARM_BUSY). With no one to
+        # ask, do what ENTER does: the repository's file is the one.
+        if self.calibration and not sys.stdin.isatty():
+            logger.warning(
+                "%s: the motors' calibration differs from the calibration "
+                "file: writing the file's to the motors", self.id)
+            bus.disable_torque()
+            bus.write_calibration(self.calibration)
+            return True
+        return super()._keep_calibration_file(bus)
 
 
 class _SixMotorSOLeader(SOLeader):

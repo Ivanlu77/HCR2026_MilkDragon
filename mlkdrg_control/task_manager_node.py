@@ -44,6 +44,7 @@ from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.parameter import Parameter
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
+from std_srvs.srv import Trigger
 from xlerobot_interfaces.action import ApproachObject, ArmTask, MoveTo
 from xlerobot_interfaces.msg import RobotState, TaskStatus
 from xlerobot_interfaces.srv import ArmCommand, SubmitTask, TaskControl, Wake
@@ -114,6 +115,7 @@ class TaskManager(Node):
         )
         self.arm_command = self.create_client(
             ArmCommand, '/arm_station/command')
+        self.arm_go_stow = self.create_client(Trigger, '/arm_station/go_stow')
         self.create_subscription(
             RobotState, '/robot/state', self._on_robot_state, 10
         )
@@ -260,15 +262,40 @@ class TaskManager(Node):
         self.quiet.pause(f'arm step {operation}')
         self._send(self.arm_client, goal, command_id)
 
-    def prepare_arm(self, operation):
-        """Ask the arm station to stow and load while the base drives."""
-        self._arm_command('PREPARE', operation)
+    def prepare_arm(self, operation, target=''):
+        """Ask the arm station to stow and load while the base drives.
+
+        ``target`` (the waypoint) goes in the request's ``instruction``,
+        unused by PREPARE otherwise: the station picks its model there.
+        """
+        self._arm_command('PREPARE', operation, target)
 
     def sleep_arm(self):
         """Ask the arm station to unload and sleep."""
         self._arm_command('SLEEP')
 
-    def _arm_command(self, command, operation=''):
+    def stow_arm(self):
+        """Ask the arm station to move the arms to the stow pose."""
+        if not self.arm_go_stow.service_is_ready():
+            self.get_logger().warn(
+                'Arm stow: /arm_station/go_stow is not there')
+            return
+        self.get_logger().warn(
+            'The arms are not in the stow pose: asking the arm station to '
+            'stow them before the base moves')
+        future = self.arm_go_stow.call_async(Trigger.Request())
+
+        def done(future):
+            reply = future.result()
+            if reply is None or not reply.success:
+                self.get_logger().warn(
+                    'Arm stow: refused, '
+                    f'{reply.message if reply else "no answer"}')
+            else:
+                self.get_logger().info(f'Arm stow: {reply.message}')
+        future.add_done_callback(done)
+
+    def _arm_command(self, command, operation='', instruction=''):
         if not self.arm_command.service_is_ready():
             self.get_logger().warn(
                 f'Arm {command}: /arm_station/command is not there')
@@ -276,6 +303,7 @@ class TaskManager(Node):
         request = ArmCommand.Request()
         request.command = command
         request.operation = operation
+        request.instruction = instruction
         future = self.arm_command.call_async(request)
 
         def done(future):
@@ -372,8 +400,14 @@ class TaskManager(Node):
             info['arms_stowed'] = result.arms_stowed
             if result.success and not result.arms_stowed:
                 # The arm must be stowed before the base may move again.
-                self._report(command_id, False, 'ARMS_NOT_STOWED', info)
-                return
+                if self.fsm.config.auto_stow_arm:
+                    # The next base step has it stowed (and waits for it).
+                    self.get_logger().warn(
+                        'The arm step ended with the arms out: they are '
+                        'stowed before the base moves')
+                else:
+                    self._report(command_id, False, 'ARMS_NOT_STOWED', info)
+                    return
         self._report(command_id, result.success, error, info)
 
     def _report(self, command_id, success, error, info=None):

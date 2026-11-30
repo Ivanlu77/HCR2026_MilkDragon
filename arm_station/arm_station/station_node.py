@@ -10,7 +10,8 @@ a policy. See README.md for the checks and the reasons to stop.
 * ``/arm_station/command`` (``ArmCommand.srv``): LOAD / START / STOP /
   UNLOAD by hand (the console's Arm workspace), of any model by its name
   (``models:`` in the settings: table, light, ...); PREPARE / SLEEP from
-  the Task Manager (below).
+  the Task Manager (below). PREPARE's ``instruction`` is the waypoint
+  the base drives to, for ``target_models``.
 * ``/manipulation/execute`` (``ArmTask.action``): a task's arm operation:
   load its model (``policies:`` in the settings) if needed, run it, wait
   for the arms to come back.
@@ -260,12 +261,7 @@ class ArmStation(Node):
         try:
             self._wake()
             if self.is_stowed is not True:
-                if not self._moving():      # else one is on its way there
-                    problem = self._stow_problem() or self._start_stow()
-                if not problem:
-                    self.move_done.wait(MOVE_WAIT_S)
-                    if not canceled() and self.is_stowed is not True:
-                        problem = 'NOT_STOWED_AFTER_MOVE'
+                problem = self._bring_to_stow(canceled)
             if not problem and not canceled():
                 problem = self._load(model, canceled)
                 if not problem:
@@ -517,6 +513,7 @@ class ArmStation(Node):
                 return 'ARM_BUSY'
             # LeRobot reads a head picture as it connects.
             self._wake(max(5.0, 3.0 * self.config.head_timeout_s))
+            self._wait_move()
             problem = load_problem(self._inputs(), model,
                                    self.config.head_timeout_s)
             if problem:
@@ -525,6 +522,17 @@ class ArmStation(Node):
                 self._unload_locked()
             # Where the arms are now is where every run comes back to.
             reading = self._check()
+            if (self.config.auto_stow and self.is_stowed is not True
+                    and not check_problem(reading, True)):
+                # They answer but are out of the stow pose: take them
+                # there first instead of refusing (NOT_STOWED_AT_START).
+                self.get_logger().warn(
+                    f'Loading {model}: the arms are not in the stow pose, '
+                    'moving them there first')
+                problem = self._bring_to_stow(canceled)
+                if problem:
+                    return problem
+                reading = self._check()
             problem = check_problem(reading, self.is_stowed)
             if problem:
                 return problem
@@ -651,6 +659,22 @@ class ArmStation(Node):
     # ---- moving to the stow pose (no policy loaded) ---------------------
 
     def _on_go_stow(self, _request, response):
+        worker = self._loaded()
+        if (self.config.auto_stow and worker is not None
+                and worker.state == 'READY' and not self.goal_active
+                and not self._moving() and self.is_stowed is not True):
+            # A policy holds the arms out of the stow pose (a run that did
+            # not come back): let it go first, then move them.
+            threading.Thread(target=self._stow_after_run, args=('Go to stow',),
+                             daemon=True).start()
+            response.success = True
+            response.message = 'unloading the policy, then moving to the stow pose'
+            return response
+        if (self.is_stowed is True and worker is not None
+                and not self._moving()):
+            response.success = True
+            response.message = 'already in the stow pose'
+            return response
         if self._refuse_if_loaded(response):
             return response
         problem = self._stow_problem() or self._start_stow()
@@ -658,15 +682,46 @@ class ArmStation(Node):
         response.message = problem or 'moving to the stow pose'
         return response
 
-    def _stow_problem(self):
-        """Return why the arms cannot go to the stow pose now, or ''."""
+    def _wait_move(self):
+        """If a move to the stow pose is on its way, wait for its end."""
+        if self._moving():
+            self.move_done.wait(MOVE_WAIT_S)
+
+    def _bring_to_stow(self, canceled=lambda: False):
+        """
+        Move the arms to the stow pose unless there; return an error or ''.
+
+        Waits for the move. For whoever needs the arms now (PREPARE, a
+        load, the end of a task's goal): a task's goal may be active, a
+        policy may not be loaded.
+        """
+        self._wait_move()   # one on its way (Go to stow, a PREPARE)
+        if self.is_stowed is True:
+            return ''
+        problem = (self._stow_problem(for_goal=True)
+                   or self._start_stow())
+        if problem:
+            return problem
+        self.move_done.wait(MOVE_WAIT_S)
+        if canceled():
+            return 'CANCELED'
+        return '' if self.is_stowed is True else 'NOT_STOWED_AFTER_MOVE'
+
+    def _stow_problem(self, for_goal=False):
+        """
+        Return why the arms cannot go to the stow pose now, or ''.
+
+        ``for_goal``: asked by the station itself on the way to a goal or
+        a load, so an active goal does not refuse it.
+        """
         if self.estop_latched:
             return 'ESTOP_LATCHED'
         if self.stop_active:
             return 'SAFETY_STOP'
         if self.holding or self._moving():
             return 'ARM_BUSY'
-        if self._loaded() is not None or self.goal_active:
+        if self._loaded() is not None or (
+                self.goal_active and not for_goal):
             return 'POLICY_LOADED'
         if self._stow() is None:
             return 'NO_STOW_POSE'
@@ -804,6 +859,9 @@ class ArmStation(Node):
             error = 'ARM_BUSY'
             message = "a task's arm operation is running"
         elif command == 'PREPARE':
+            # instruction: where the base drives to (target_models).
+            model = settings.model_for_goal(
+                self.config, operation, request.instruction.strip())
             if operation not in settings.OPERATIONS:
                 error = 'UNKNOWN_OPERATION'
             elif model not in settings.ready_models(self.config):
@@ -880,7 +938,8 @@ class ArmStation(Node):
         operation = goal.operation
         if operation not in settings.OPERATIONS:
             return self._finish(handle, operation, 'UNKNOWN_OPERATION')
-        model = settings.model_of(self.config, operation)
+        model = settings.model_for_goal(self.config, operation,
+                                        goal.target_id)
         started = time.monotonic()
         self.want_loaded = self.config.preload_models
         prep = self.prep_thread
@@ -888,7 +947,15 @@ class ArmStation(Node):
             # Stowing and loading since the base set off: let it finish.
             self.get_logger().info(f'{operation}: waiting for the preparation')
             prep.join(self.config.startup_s + MOVE_WAIT_S)
+        loading = self.worker
+        if loading is not None and loading.state == 'LOADING':
+            # A load (the preload, started once the arms were stowed) is on
+            # its way: wait for it instead of refusing with ARM_BUSY.
+            self.get_logger().info(f'{operation}: waiting for the load')
+            loading.wait_for(lambda w: w.state != 'LOADING',
+                             self.config.startup_s)
         self._wake(max(5.0, 3.0 * self.config.head_timeout_s))
+        self._wait_move()   # a Go to stow on its way would say ARM_BUSY
         # A run needs the base still and the main Jetson talking: say so
         # before spending the load.
         inputs = self._inputs()
@@ -910,12 +977,17 @@ class ArmStation(Node):
         # load is over and what it took is in `spent`.
         spent = time.monotonic() - started
         seconds = settings.duration(
-            self.config, operation,
+            self.config, model,
             goal.timeout_s - spent + self.config.startup_s
             if goal.timeout_s > 0 else 0.0)
         if seconds <= 0:
             return self._finish(handle, operation, 'TIMEOUT')
-        problem = self._start(goal.instruction, seconds, model)
+        # A model chosen by the target (target_models) runs with its own
+        # instruction: the Task Manager's is the operation's.
+        instruction = (goal.instruction
+                       if model == settings.model_of(self.config, operation)
+                       else '')
+        problem = self._start(instruction, seconds, model)
         if problem:
             return self._finish(handle, operation, problem)
         handle.publish_feedback(ArmTask.Feedback(stage='ACTING'))
@@ -939,6 +1011,8 @@ class ArmStation(Node):
                 self.is_stowed = bool(worker.at_start_pose)
             if not (self.config.keep_loaded or self.config.preload_models):
                 self._unload()
+            if self.is_stowed is not True and self.config.auto_stow:
+                self._stow_after_run(operation)
             return self._finish(handle, operation, reason)
         if reason == 'ESTOP_HOLD':
             return self._finish(handle, operation, reason)
@@ -946,6 +1020,26 @@ class ArmStation(Node):
             f'{operation}: the policy failed: {worker.error} | '
             + ' | '.join(worker.tail()))
         return self._finish(handle, operation, reason or 'POLICY_FAILED')
+
+    def _stow_after_run(self, operation):
+        """
+        Unload the policy and move the arms to the stow pose after a run.
+
+        For a run that ended away from it: the worker owns the servo
+        boards, so it goes first; then the base may move again.
+        preload_models loads the models again later.
+        """
+        self.get_logger().warn(
+            f'{operation}: the arms did not come back to the stow pose: '
+            'unloading and moving them there')
+        self._unload()
+        if self.is_stowed is not True:
+            self._check()
+        problem = self._bring_to_stow()
+        if problem:
+            self.get_logger().error(
+                f'{operation}: moving the arms to the stow pose after the '
+                f'run failed: {problem}')
 
     def _finish(self, handle, operation, error):
         result = ArmTask.Result()

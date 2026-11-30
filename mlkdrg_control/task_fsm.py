@@ -15,9 +15,12 @@ changes state on their results.
   object_name, description, timeout_s)``: send one goal.
 * ``start_align(command_id, waypoint, timeout_s)``: send one fine
   positioning goal (see below).
-* ``prepare_arm(operation)`` / ``sleep_arm()``: wake the arm station and
-  have it stow and load ``operation``'s policy while the base drives; put
+* ``prepare_arm(operation, target='')`` / ``sleep_arm()``: wake the arm
+  station and have it stow and load ``operation``'s policy (at
+  ``target``, the waypoint the base drives to) while the base drives; put
   it back to sleep (see below).
+* ``stow_arm()``: ask the arm station to move the arms to the stow pose
+  (a base step found them out of it: ``auto_stow_arm``).
 * ``cancel_active()``: cancel the goal that is running.
 * ``robot_state()``: the latest ``/robot/state`` as a dict with an
   ``age_s`` entry, or None if none has arrived.
@@ -171,6 +174,13 @@ class FsmConfig:
     use_arm: bool = True
     # Wake the arm and load its policy while driving to where it works.
     prepare_arm: bool = True
+    # A step that moves the base finds the arms out of the stow pose: ask
+    # the arm station to stow them and wait up to stow_wait_s, instead of
+    # failing with ARMS_NOT_STOWED after precondition_timeout_s. An arm
+    # step that ends with the arms out is not a failure either: the next
+    # base step stows them.
+    auto_stow_arm: bool = True
+    stow_wait_s: float = 60.0
     max_state_age_s: float = 0.5
     # Breakpoints: step names after which to stop in PAUSED until
     # CONTINUE. 'all' pauses after every step. Empty: never pause.
@@ -489,8 +499,11 @@ class TaskFsm:
         if kind != 'MANIPULATE':
             return
         self.task['arm_awake'] = True
-        self.io.log('arm_prepare', operation=operation)
-        self.io.prepare_arm(operation)
+        # Where the base is driving: the arm station may use another model
+        # there (its target_models, e.g. box for FETCH_BOX).
+        _kind, target = self._step()
+        self.io.log('arm_prepare', operation=operation, target=target)
+        self.io.prepare_arm(operation, target=target)
 
     def _sleep_arm(self, task):
         """Put the arm back to sleep if this task woke it."""
@@ -545,7 +558,18 @@ class TaskFsm:
         problem = self._start_problem(kind, target)
         if problem:
             waited = self.clock() - self.pending['since']
-            if waited >= self.config.precondition_timeout_s:
+            limit = self.config.precondition_timeout_s
+            if (problem == 'ARMS_NOT_STOWED' and self.config.use_arm
+                    and self.config.auto_stow_arm):
+                if not self.pending.get('stow_asked'):
+                    # Once per step: the station moves them, /robot/state
+                    # then says stowed and the step starts.
+                    self.pending['stow_asked'] = True
+                    self.task['arm_awake'] = True
+                    self.io.log('arm_stow', step=self.step)
+                    self.io.stow_arm()
+                limit = max(limit, self.config.stow_wait_s)
+            if waited >= limit:
                 self.pending = None
                 self._fail(problem)
             return

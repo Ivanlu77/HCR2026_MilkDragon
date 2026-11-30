@@ -66,6 +66,11 @@ class Config:
     stow_tolerance_deg: float = 8.0
     stow_speed_deg_s: float = 20.0  # Go to stow: average joint speed
     stow_min_s: float = 4.0         # Go to stow: the shortest move
+    # Whenever the arms are needed (a task's goal, LOAD, PREPARE) and they
+    # are not in the stow pose, move them there first instead of refusing
+    # with NOT_STOWED_AT_START; and after a run that did not bring them
+    # back, move them there too. Never after a hard stop (they hold).
+    auto_stow: bool = True
     startup_s: float = 45.0         # loading the policy, before it acts
     return_s: float = 10.0          # the arms going back after it acts
     main_timeout_s: float = 1.0     # /robot/state silent this long: stop
@@ -88,6 +93,10 @@ class Config:
     models: dict = field(default_factory=dict)      # name -> Policy
     policies: dict = field(default_factory=dict)    # operation -> Policy
     operation_models: dict = field(default_factory=dict)  # operation -> name
+    # A task goal's target (the waypoint it was sent to: box, table, ...)
+    # -> the model to use there, before policies: (FETCH_BOX and
+    # FETCH_TABLE are both PICK_TO_TRAY, at different places).
+    target_models: dict = field(default_factory=dict)
 
 
 def expand(path):
@@ -159,6 +168,12 @@ def load(path):
             config.models[operation] = policy
             config.policies[operation] = policy
             config.operation_models[operation] = operation
+    for target, name in dict(config.target_models or {}).items():
+        if str(name) not in model_table(config):
+            raise ValueError(
+                f'{path}: target_models: {target}: no model named {name!r}')
+    config.target_models = {str(target): str(name) for target, name
+                            in dict(config.target_models or {}).items()}
     return config
 
 
@@ -181,6 +196,12 @@ def model_of(config, name):
     if not config.models and name in config.policies:
         return name
     return ''
+
+
+def model_for_goal(config, operation, target=''):
+    """Return the model a task's goal uses: by its target, else its operation."""
+    return config.target_models.get(str(target or '')) or model_of(
+        config, operation)
 
 
 def operations_of(config, model):

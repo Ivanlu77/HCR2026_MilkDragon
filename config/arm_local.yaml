@@ -31,6 +31,7 @@ head_zmq_port: 5555              # local feed of the head camera for LeRobot
 
 stow_file: ~/.ros/arm_station_stow.yaml   # ros2 run arm_station teach_stow
 stow_tolerance_deg: 8.0
+auto_stow: true                  # not in the stow pose when the arms are needed: move there first
 startup_s: 120.0                 # LeRobot loading the policy: 50-70 s here under load (imports alone ~40 s)
 return_s: 10.0                   # the arms going back after the policy
 main_timeout_s: 1.0              # /robot/state silent this long: stop
@@ -73,3 +74,8 @@ policies:
   PICK_TO_TRAY: ""                # table is left out for now (models: above)
   TURN_OFF_LIGHT: light
   DROP_TRASH: bin
+
+# A task goal's place (its waypoint) -> the model used there, before
+# policies: FETCH_BOX and FETCH_TABLE are both PICK_TO_TRAY.
+target_models:
+  box: box                        # FETCH_BOX: take it from the box

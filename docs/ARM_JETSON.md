@@ -211,8 +211,11 @@ Jetson) the GPU, power and EMC figures are empty.
    (`ARM_NOT_CONNECTED`, `WRIST_CAMERA_MISSING`), no head picture came in the
    last second (`NO_HEAD_IMAGES`), there is no stow pose (`NO_STOW_POSE`).
    Then it reads both arms' joints without touching the torque: servos that
-   do not answer give `ARM_NOT_RESPONDING`, arms out of the stow pose
-   `NOT_STOWED_AT_START`.
+   do not answer give `ARM_NOT_RESPONDING`. Arms out of the stow pose are
+   first moved there (`auto_stow`, on by default; Go to stow's slow joint
+   move); only if that fails, or with `auto_stow: false`, is it refused
+   (`NOT_STOWED_AT_START`, `NOT_STOWED_AFTER_MOVE`). Never while the arms
+   hold after a hard stop.
 2. **Acting.** It runs the operation's policy with LeRobot for its
    `duration_s` (at most `timeout_s` minus the time to come back), with the
    head picture, both wrist cameras and both arms, and the instruction as the
@@ -247,9 +250,9 @@ between runs, so a run starts at once instead of after LeRobot's start-up.
 
 * **Load** (`LOAD`): refused unless the arms and wrist cameras are
   connected, head pictures arrive (LeRobot reads one as it connects:
-  `NO_HEAD_IMAGES`), the stow pose is set and the arms are in it
-  (`NOT_STOWED_AT_START`): where they are at loading is where every run
-  ends. Loading another operation's model unloads the first. The base may
+  `NO_HEAD_IMAGES`), the stow pose is set and the arms are in it: where
+  they are at loading is where every run ends. Out of it, they are moved
+  there first (`auto_stow`), else `NOT_STOWED_AT_START`. Loading another operation's model unloads the first. The base may
   move while a model is only loaded, not while it runs.
 * **Start** (`START`, needs `Ready`): the run checks of section 5 (base
   still, `/robot/state`, head pictures, no stop). `duration_s` 0 means the
@@ -291,8 +294,11 @@ RUNNING with a test robot, instead of a load of ~12 s first). A model's
 
 * **When.** As soon as the arms are known to be in the stow pose and head
   pictures come: at start, and again after a hard stop or an UNLOAD once
-  something brings them back (Go to stow, PREPARE, a task). The station
-  never moves the arms by itself to load. `start.sh` on the laptop must be
+  something brings them back (Go to stow, PREPARE, a task, a LOAD). The
+  station never moves the arms by itself just to preload; with
+  `auto_stow` it does when something needs them, and after a task's run
+  that did not bring them back (it unloads, moves them, then preloads
+  again). `start.sh` on the laptop must be
   running, since loading needs a head picture.
 * **How.** The first model (the one of the first operation) is loaded by
   LeRobot as before: the arms, the wrist cameras, the head camera. Each
