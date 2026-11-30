@@ -39,14 +39,18 @@ hooks to the Task Manager:
   running.
 * The wake word says what the robot waits for (``gaze_wake_words``):
 
-  - "Milk Dragon": a spoken command, joined with where the user
-    looked (``/gaze/decide``, ``gaze_fusion``).
+  - "Milk Dragon": a spoken command, joined with the region the user
+    looked at (``/gaze/decide``, ``gaze_fusion.fuse``): a fetch that
+    does not say where becomes ``FETCH_TABLE`` or ``FETCH_BOX`` by the
+    look; words always win.
   - "Hey Nailong" (with ``use_gaze``, ``gaze_node`` running): a look.
     The gaze camera opens (``/gaze/open``); nothing is transcribed.
-    Looking at the left table for 2 s is ``TURN_OFF_LIGHT``, at the
-    right table ``THROW_TRASH`` (``gaze_tasks``; gaze_node's
-    ``/gaze/dwell``). No look within ``gaze_hold_s`` of the camera
-    opening (``gaze_max_s`` of the beep) ends the listening.
+    Looking at a region for 2 s submits its task (``gaze_tasks``;
+    gaze_node's ``/gaze/dwell``): ``left`` (light switch)
+    ``TURN_OFF_LIGHT``, ``right`` (rubbish bin) ``THROW_TRASH``,
+    ``table`` ``FETCH_TABLE`` and ``box`` ``FETCH_BOX``. No look within
+    ``gaze_hold_s`` of the camera opening (``gaze_max_s`` of the beep)
+    ends the listening.
 
   Before a task is submitted the gaze camera is closed (``/gaze/release``).
   With ``look_only`` false, a gaze wake word also listens for words.
@@ -108,20 +112,21 @@ WAKE_HISTORY = 20
 VOICE_NICE = 10
 
 
-def table_line(text, location, gaze):
+def table_line(task_type, by_gaze=False, source='rules'):
     """
-    Return which table a FETCH_TABLE goes to and why, for the console.
+    Return where a fetch picks from and why, for the console.
 
-    ``<location> | <how>``: location is a table id of gaze/field.json
-    ('' for the usual table); how is ``words``, ``gaze`` or ``default``.
+    ``<region> | <how>``: region is ``table`` (FETCH_TABLE) or ``box``
+    (FETCH_BOX); how is ``gaze`` (the look chose the task), ``default``
+    (chosen in the console) or ``words``.
     """
-    if not location:
-        how = 'default'
-    elif gaze_fusion.words_location(text) == location:
-        how = 'words'
-    else:
+    if by_gaze:
         how = 'gaze'
-    return f'{location or "middle"} | {how}'
+    elif source == 'manual':
+        how = 'default'
+    else:
+        how = 'words'
+    return f'{gaze_fusion.region_of(task_type)} | {how}'
 
 
 class VoiceNode(Node):
@@ -188,8 +193,9 @@ class VoiceNode(Node):
         declare('gaze_before_s', 0.5)
         declare('gaze_after_s', 1.0)
         declare('gaze_wait_s', 1.5)
-        # A look alone as a command ('<table id>:<task type>', /gaze/dwell).
-        declare('gaze_tasks', ['left:TURN_OFF_LIGHT', 'right:THROW_TRASH'])
+        # A look alone as a command ('<region id>:<task type>', /gaze/dwell).
+        declare('gaze_tasks', ['left:TURN_OFF_LIGHT', 'right:THROW_TRASH',
+                               'table:FETCH_TABLE', 'box:FETCH_BOX'])
         # Wait for a look this long once the gaze camera is watching (it
         # needs 3-9 s to open), and at most gaze_max_s after the beep (the
         # Task Manager listens 30 s).
@@ -506,8 +512,9 @@ class VoiceNode(Node):
         tasks = {}
         for entry in self.get_parameter('gaze_tasks').value:
             table, _, task_type = str(entry).partition(':')
+            table, task_type = table.strip(), task_type.strip()
             if table and task_type in task_parser.TASK_TYPES:
-                tasks[table.strip()] = task_type.strip()
+                tasks[table] = task_type
         return tasks
 
     def _on_gaze_state(self, message):
@@ -545,7 +552,7 @@ class VoiceNode(Node):
                 self.listening_since = None
         if late:
             self.report(
-                'No look at a table in time: waiting for the wake word again'
+                'No look at a region in time: waiting for the wake word again'
                 if watching is not None else
                 'The gaze camera did not open in time: waiting for the wake '
                 'word again')
@@ -594,22 +601,28 @@ class VoiceNode(Node):
     def _gaze_command(self, dwell, task_type):
         """Submit the task a look chose, like a spoken one."""
         table, held = dwell.get('table'), float(dwell.get('held_s') or 0.0)
-        self.report(f'Heard: no words; looked at the {table} table')
+        self.report(f'Heard: no words; looked at {table}')
         self.report(f'Gaze: {table} (held {held:.1f} s)')
+        region = gaze_fusion.region_of(task_type)
+        # A fetch needs an object or a description: the look is the latter.
+        description = 'chosen by gaze' if region else ''
         parsed = task_parser.Parsed(
             'task', task_type, reply={
                 'TURN_OFF_LIGHT': 'Turning off the light.',
                 'THROW_TRASH': 'Taking out the rubbish.',
-            }.get(task_type, ''), source='gaze')
+            }.get(task_type, gaze_fusion.FETCH_REPLIES.get(region, '')),
+            source='gaze')
+        if region:
+            self.report('Table: ' + table_line(task_type, by_gaze=True))
         self.report(f'Understood as: task {task_type} [by gaze: {table} '
-                    f'table for {held:.1f} s]')
-        self.log_command(f'(looked at the {table} table {held:.1f} s)',
+                    f'for {held:.1f} s]')
+        self.log_command(f'(looked at {table} {held:.1f} s)',
                          f'task {task_type}', 'gaze', {})
         try:
             # The decision is made: close the gaze camera before driving.
             self._release_camera()
             response = self._call(self.submit_client, SubmitTask.Request(
-                task_type=task_type, object_name='', description='',
+                task_type=task_type, object_name='', description=description,
                 location=''))
             outcome = (f'accepted as {response.task_id}' if response.accepted
                        else f'rejected: {response.error}')
@@ -699,7 +712,7 @@ class VoiceNode(Node):
                 self.report(
                     f'Wake word "{word}": {where}. {action}, '
                     f'robot is {response.state}; waiting for '
-                    + ('a look at a table' if self.expect == 'look'
+                    + ('a look at a region' if self.expect == 'look'
                        else 'a spoken command')
                 )
                 if self.expect == 'look':
@@ -859,22 +872,24 @@ class VoiceNode(Node):
         # Before the gaze line: the console starts a new command at "Heard".
         self.report(f'Heard: "{text}"{where}' if text
                     else 'Heard: no words')
-        # Where the user looked while speaking joins the words.
+        # The region looked at while speaking may choose the task.
         gaze = None if waiting else self._gaze(spoken_at)
-        parsed, location, gaze_note = gaze_fusion.fuse(parsed, text, gaze)
+        parsed, by_gaze, gaze_note = gaze_fusion.fuse(parsed, text, gaze)
         self.log('command', text=text, parsed=vars(parsed), llm=trace,
                  state=self.state, user_after_turn_deg=after_deg,
-                 gaze=gaze, location=location, gaze_note=gaze_note)
-        if parsed.kind == 'task' and parsed.task_type == 'FETCH_TABLE':
-            self.report('Table: ' + table_line(text, location, gaze))
+                 gaze=gaze, by_gaze=by_gaze, gaze_note=gaze_note)
+        if (parsed.kind == 'task'
+                and gaze_fusion.region_of(parsed.task_type)):
+            self.report('Table: ' + table_line(
+                parsed.task_type, by_gaze, parsed.source))
         if parsed.kind == 'task':
             meaning = f'task {parsed.task_type}'
             if parsed.object_name:
                 meaning += f', object "{parsed.object_name}"'
             if parsed.description:
                 meaning += f', description "{parsed.description}"'
-            if location:
-                meaning += f', {location} table ({gaze_note})'
+            if gaze_note:
+                meaning += f' ({gaze_note})'
         elif parsed.kind == 'stop':
             meaning = 'STOP (cancel the task)'
         elif parsed.kind == 'confirm':
@@ -914,7 +929,7 @@ class VoiceNode(Node):
                     task_type=parsed.task_type,
                     object_name=parsed.object_name,
                     description=parsed.description,
-                    location=location,
+                    location='',
                 )
                 response = self._call(self.submit_client, request)
                 outcome = (f'accepted as {response.task_id}'

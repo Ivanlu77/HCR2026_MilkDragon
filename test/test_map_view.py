@@ -44,12 +44,11 @@ def test_waypoint_table_lists_every_place_the_tasks_drive_to():
     """The page offers every pose, each with the tasks using it."""
     table = {entry['id']: entry for entry in map_view.waypoint_table()}
     assert list(table) == [
-        'home', 'user_delivery', 'box', 'table', 'table_left',
-        'table_right', 'light_switch', 'rubbish_bin',
+        'home', 'user_delivery', 'box', 'table', 'light_switch',
+        'rubbish_bin',
     ]
-    # The tables a FETCH_TABLE goes to when the user looks at them.
-    assert table['table_left']['used_by'] == ['FETCH_TABLE']
-    assert table['table_right']['used_by'] == ['FETCH_TABLE']
+    # The waypoint names arm_station keys on stay as they are.
+    assert table['table']['used_by'] == ['FETCH_TABLE']
     assert table['box']['used_by'] == ['FETCH_BOX']
     assert len(table['home']['used_by']) == 4
     assert 'TURN_OFF_LIGHT' not in table['user_delivery']['used_by']
@@ -342,6 +341,6 @@ def test_go_fine_positions_where_the_object_and_distance_are_known(tmp_path):
 
 def test_location_waypoints_reads_location_waypoint_pairs():
     """'location:waypoint' pairs, the Task Manager's table_waypoints."""
-    assert map_view.location_waypoints() == {
-        'left': 'table_left', 'middle': 'table', 'right': 'table_right'}
+    # Gaze chooses the task, not a place: no locations by default.
+    assert map_view.location_waypoints() == {}
     assert map_view.location_waypoints(['a:b', 'bad', ':x']) == {'a': 'b'}

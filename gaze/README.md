@@ -105,8 +105,8 @@ once, and the camera is opened only between `POST /session {"active": true, "fac
 `running`, `error`) and `time` in unix seconds. See [docs/GAZE.md](../docs/GAZE.md).
 
 The page shows the camera image with the head axes and gaze ray, the full-resolution eye crop, the field from above
-with the table being looked at, where the head and eyes point as angles seen from the person's eyes (with each
-table's span), a top-down view, live jitter for head and eye gaze, and the numbers.
+with the region being looked at, where the head and eyes point as angles seen from the person's eyes (with each
+region's span), a top-down view, live jitter for head and eye gaze, and the numbers.
 
 ### Coordinate frames
 
@@ -119,7 +119,7 @@ table's span), a top-down view, live jitter for head and eye gaze, and the numbe
 ### JSON
 
 `GET /pose` returns the latest frame: per face, the head position (cm), distance, yaw/pitch/roll and head axes, and
-for the eye-tracked face a `gaze` object with direction, angles and per-eye angles. It also reports the table being
+for the eye-tracked face a `gaze` object with direction, angles and per-eye angles. It also reports the region being
 looked at (`target`), camera tilt, fps, jitter and calibration and recording state.
 
 ## Measuring accuracy and recording training data
@@ -140,13 +140,25 @@ looked at (`target`), camera tilt, fps, jitter and calibration and recording sta
    classifier tells the targets apart on recordings it wasn't trained on, using the head alone, head + eyes from
    the 640x480 image, and head + eyes from the full-resolution crop.
 
-## Which table is the person looking at
+## Which region is the person looking at
 
-`field.json` models the test field: three tables at 9 (left), 12 (middle) and 3 (right) o'clock around a free
-floor area, the robot in the middle with the camera facing the person, who stands at 6 o'clock. Every frame a ray
-is moved into the field frame. The tables lie in different directions around the person, so the answer is the
-table whose horizontal span, seen from the person's eyes, contains the ray's horizontal direction, or the nearest
-one within `max_angle_deg`. Up and down only rule out the floor right in front and the ceiling (`min_pitch_deg`,
+`field.json` models the test field: tables at 9, 12 and 3 o'clock around a free floor area, the robot in the
+middle with the camera facing the person, who stands at 6 o'clock. Its `tables` list holds four gaze regions; the
+ids are the contract with the robot, which maps each to a task:
+
+| id | where | task |
+|---|---|---|
+| `left` | 9 o'clock table (light switch), `"side": true` | `TURN_OFF_LIGHT` |
+| `table` | left half of the 12 o'clock table | `FETCH_TABLE` |
+| `box` | right half of the 12 o'clock table | `FETCH_BOX` |
+| `right` | 3 o'clock table (rubbish bin), `"side": true` | `THROW_TRASH` |
+
+Left and right are from the person's view. The split between `table` and `box` at x = 0 is assumed until
+measured on site.
+
+Every frame a ray is moved into the field frame. The regions lie in different directions around the person, so
+the answer is the region whose horizontal span, seen from the person's eyes, contains the ray's horizontal
+direction, or the nearest one within `max_angle_deg`. Up and down only rule out the floor right in front and the ceiling (`min_pitch_deg`,
 `max_pitch_deg`). The answer is in `/pose` as `target`, and the page shows it on a top-down view of the field and on
 an angle chart from the person's eyes.
 
@@ -158,7 +170,7 @@ an angle chart from the person's eyes.
 - **Steady answers.** With the camera below the face, the eyes' up/down reading barely changes between targets, so
   by default (`use_eye_pitch: false`) the eye ray takes its pitch from the head. The full-resolution iris is found in
   only some frames; frames without it use MediaPipe's iris corrected by the running difference between the two,
-  and a 5-frame median removes single misreads. The current table is kept until the ray is `hysteresis_deg` past
+  and a 5-frame median removes single misreads. The current region is kept until the ray is `hysteresis_deg` past
   its edge, and a new answer must hold for `dwell_frames` frames.
 - **Camera tilt and robot heading.** The OAK-D's IMU (fused gyro + accelerometer, no compass) gives the camera's
   tilt and how far the robot has turned. The robot turns in place about `robot.center`, carrying the camera, and
@@ -170,8 +182,8 @@ an angle chart from the person's eyes.
   if the page says counter-clockwise, set `camera.turn_sign` to -1.
 - **Exposure.** Metered on the face, so bright ceiling lights or windows behind the person don't leave the eyes too
   dark to read.
-- **The robot.** It stands between the person and the middle table. A ray that crosses the robot first still
-  reports the table behind it, flagged `via_robot`: looking at the robot and looking past it at the middle table
+- **The robot.** It stands between the person and the 12 o'clock table. A ray that crosses the robot first still
+  reports `table` or `box` behind it, flagged `via_robot`: looking at the robot and looking past it at the table
   can't be told apart. Set `robot_blocks` to report nothing instead.
 - **Where the person stands.** Measured by stereo depth, anywhere in `person.region_cm` (between the side tables,
   out past the open 6 o'clock edge); faces outside it, like an operator off to the side, are ignored. Once found,
@@ -179,7 +191,8 @@ an angle chart from the person's eyes.
   middle of the view. The page shows how far the person is from the robot, its camera and each table: check it
   against a tape measure once.
 - **Lost face.** Looking at a side table often means turning the head more than 60 degrees, where the face is lost.
-  A brief dropout keeps the current answer; a loss while turned toward a side keeps that side's table. Meanwhile
+  A brief dropout keeps the current answer; a loss while turned toward a side keeps that side's region (only
+  regions marked `"side": true`, so never `table` or `box`). Meanwhile
   depth around where the head was still finds a head turned away: when it shows nobody there any more, the
   answer is cleared. Where depth has no data (dark hair often gives stereo nothing to match), it is not taken as
   absence.
@@ -201,10 +214,10 @@ hard to read. Then check on site:
    camera, means `camera.facing_deg` should grow by about atan(x / d) (10 cm at 57 cm is 10 degrees).
 3. Wrong distance or head height: fix `camera.position` or `camera.pitch_deg`.
 
-To measure accuracy, calibrate the eyes, then record with the table ids as labels (`left`, `middle`,
-`right`) and run `analyze.py`. It scores the field model, which needs no training, next to the
-learned classifier, suggests a `head_yaw_gain` for this person, and replays the live decision frame by frame
-before and after the anti-jitter changes, counting how often the reported table jumped during each recording.
+To measure accuracy, calibrate the eyes, then record with the region ids as labels (`left`, `table`,
+`box`, `right`) and run `analyze.py` (old recordings labelled `middle` cannot be scored: it covered both `table`
+and `box`). It scores the field model, which needs no training, next to the learned classifier, suggests a
+`head_yaw_gain` for this person, and replays the live decision frame by frame before and after the anti-jitter changes, counting how often the reported region jumped during each recording.
 
 ## Tests
 
@@ -225,7 +238,7 @@ These check the geometry and iris refinement against synthetic data and need no 
 | `eyes.py` | eye model, full-resolution iris refinement, calibration |
 | `views.py` | drawing of the page's panels |
 | `page.html` | web page |
-| `field.py`, `field.json` | test field model and which-table classifier |
+| `field.py`, `field.json` | test field model and which-region classifier |
 | `analyze.py` | analysis of recorded sessions |
 | `download_models.py` | fetches the MediaPipe model files into `models/` |
 

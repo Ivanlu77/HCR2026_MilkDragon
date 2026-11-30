@@ -656,8 +656,8 @@ def run_session(args, hub, landmarker, recorder, facing, active, warm=False):
                 eyes_info = {"refined": refined, "crop": list(eye_tracker.crop or [])}
             else:
                 eye_tracker.lost()
-            # Which table: eye gaze, or where the head points when the eyes can't be trusted (RaySelector).
-            # Calibration removes a few degrees of bias but isn't required: the tables are tens of degrees apart.
+            # Which region: eye gaze, or where the head points when the eyes can't be trusted (RaySelector).
+            # Calibration removes a few degrees of bias but isn't required: region centres are 24+ degrees apart.
             head_face = eye_face if eye_face is not None else min(
                 (i for i, pose in enumerate(poses) if pose is not None and persons.accepts(at(pose), now)),
                 key=lambda i: persons.rank(at(poses[i]), now), default=None)

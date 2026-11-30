@@ -219,14 +219,14 @@ SWITCHES = {
         'executable': 'esp32_imu',
         'params_file': 'config/odometry_sensors.yaml',
     },
-    # Which table the user looks at while giving a command (gaze_node,
-    # see docs/GAZE.md). Switching it also sets the voice node's
+    # Where the user looks while giving a command (gaze_node, see
+    # docs/GAZE.md). Switching it also sets the voice node's
     # use_gaze, so the two never disagree: with one shared camera, a gaze
     # node without the voice asking it would take the camera while
     # listening and give it back only when the task has already started
     # driving.
     'gaze': {
-        'name': 'Gaze (which table the user looks at)',
+        'name': 'Gaze (where the user looks)',
         'node': 'gaze_node',
         'executable': 'gaze_node',
         'voice_flag': 'use_gaze',
@@ -363,8 +363,8 @@ def flows():
     ]
     return {
         'interaction': interaction,
-        # Tasks that can go to one of several places (FETCH_TABLE at the
-        # table the user looked at): step name -> {location: waypoint}.
+        # Tasks that can be sent to another place by location: step name
+        # -> {location: waypoint}. None by default: gaze picks the task.
         'locations': {
             task: {
                 'step': next(name for kind, target, name in TASK_FLOWS[task]
@@ -408,8 +408,8 @@ class Arrivals:
 VOICE_LINES = (
     ('Wake word', 'wake'), ('Heard', 'heard'),
     ('Understood as: ', 'understood'), ('Result: ', 'result'),
-    # With gaze: where the user looked, and the table a FETCH_TABLE
-    # goes to ('<location> | words/gaze/default').
+    # With gaze: where the user looked, and the region of a FETCH_TABLE
+    # or FETCH_BOX ('<table|box> | words/gaze/default').
     ('Gaze: ', 'gaze'), ('Gaze unavailable', 'gaze'), ('Table: ', 'table'),
 )
 
@@ -952,7 +952,7 @@ class DebugConsole(Node):
         add(software, 'voice', 'Voice node',
             *running('voice_node' in self.nodes))
         gaze = self.gaze_state(now)
-        add(software, 'gaze', 'Gaze (which table the user looks at)',
+        add(software, 'gaze', 'Gaze (where the user looks)',
             gaze['status'], gaze['detail'], hint=gaze['hint'])
         return {'hardware': hardware, 'software': software}
 
@@ -1279,10 +1279,10 @@ class DebugConsole(Node):
                 elif not gaze['running']:
                     entry['hint'] = (
                         'Gaze has its own OAK-D (plugged in directly) and '
-                        'sees which table the user looks at while giving a '
-                        'command; a FETCH_TABLE then goes to that table. '
-                        'Needs the voice node and the waypoints table_left '
-                        '/ table_right')
+                        'sees where the user looks while giving a command: '
+                        'the light switch, the pick-from table, the box or '
+                        'the rubbish bin. A look chooses the task when the '
+                        'words do not. Needs the voice node')
             if key == 'bno':
                 bno = self.bno_state(now)
                 entry['status'] = bno['status']
@@ -2036,8 +2036,8 @@ class DebugConsole(Node):
                 task: console_prereq.task_gaps(steps, arm, slots)
                 for task, steps in TASK_FLOWS.items()
             },
-            # The same for a task sent to another place (FETCH_TABLE at
-            # the table looked at): task -> {location: gaps}.
+            # The same for a task sent to another place by location
+            # (none by default): task -> {location: gaps}.
             'location_gaps': {
                 task: {
                     location: console_prereq.task_gaps(

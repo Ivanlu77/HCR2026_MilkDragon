@@ -456,12 +456,11 @@ def test_simulated_arm_needs_no_taught_motions():
     assert value['gaps'] == gaps    # the cached value is left alone
 
 
-def test_flows_tell_where_a_fetch_from_a_table_can_go():
-    """FETCH_TABLE's source step can drive to the table looked at."""
+def test_flows_offer_no_other_place_for_a_fetch_from_the_table():
+    """FETCH_TABLE's source step names no locations by default."""
     where = flows()['locations']['FETCH_TABLE']
     assert where['step'] == 'go_to_source'
-    assert where['waypoints']['left'] == 'table_left'
-    assert where['waypoints']['middle'] == 'table'
+    assert where['waypoints'] == {}
 
 
 def test_gaze_and_table_lines_belong_to_the_command_just_heard():
@@ -469,10 +468,10 @@ def test_gaze_and_table_lines_belong_to_the_command_just_heard():
     from mlkdrg_control.debug_console import note_voice
     latest = {}
     note_voice(latest, 'Heard: "bring me that"')
-    note_voice(latest, 'Gaze: left (70% of 20 frames)')
-    note_voice(latest, 'Table: left | gaze')
-    assert latest['gaze'] == 'left (70% of 20 frames)'
-    assert latest['table'] == 'left | gaze'
+    note_voice(latest, 'Gaze: box (70% of 20 frames)')
+    note_voice(latest, 'Table: box | gaze')
+    assert latest['gaze'] == 'box (70% of 20 frames)'
+    assert latest['table'] == 'box | gaze'
     note_voice(latest, 'Heard: "turn off the light"')
     assert 'gaze' not in latest and 'table' not in latest
     note_voice(latest, 'Gaze unavailable: /gaze/decide is not available')

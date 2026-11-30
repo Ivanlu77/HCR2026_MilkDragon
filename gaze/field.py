@@ -1,25 +1,27 @@
-"""Model of the test field (tables, robot, camera) and which table a person is looking at.
+"""Model of the test field (tables, robot, camera) and which gaze region a person is looking at.
 
     python field.py [field.json]     # where each table lies as seen from the person, and warnings about the layout
 
 Field frame (metres internally, cm in field.json): origin at the centre of the free floor area, +x toward 3 o'clock,
 +y toward 12 o'clock, +z up from the floor. The robot sits in the middle with the camera facing the person at
-6 o'clock; tables stand at 9 (left), 12 (middle) and 3 (right) o'clock.
+6 o'clock; tables stand at 9, 12 and 3 o'clock. The gaze regions ("tables" in field.json) are left (9 o'clock),
+right (3 o'clock), and table and box: the left and right halves of the 12 o'clock table.
 
 A ray (calibrated eye gaze, or the head's direction) is moved from the camera frame into the field frame. The
-tables lie in different directions around the person (9, 12 and 3 o'clock), so the answer is decided by the ray's
+regions lie in different directions around the person, so the answer is decided by the ray's
 horizontal direction alone: the table whose horizontal span, seen from where the person stands, contains it, or
 the nearest one within max_angle_deg. Up and down only rule out looking at the floor right in front or above the
 tables. That keeps the answer steady even though the eyes' vertical angle is poor: seen from a camera below the
 face it barely changes between targets. To change its answer the ray has to move hysteresis_deg past the edge of
-the current table. The robot stands between the person and the middle table, so a ray toward it still reports
-the middle table, flagged via_robot: the eyes alone can't tell "looking at the robot" from "looking past it".
+the current table. The robot stands between the person and the 12 o'clock table, so a ray toward it still reports
+table or box, flagged via_robot: the eyes alone can't tell "looking at the robot" from "looking past it".
 
 Angles "from the camera" follow the rest of the project: 0 is facing the camera, positive is the person's left
 (toward 9 o'clock), negative their right (toward 3 o'clock).
 
 A face turned more than ~60 degrees from the camera is not detected, and looking at a side table often takes that
-much. When the face is lost while turned toward a side, that side's table is kept until the face comes back.
+much. When the face is lost while turned toward a side, that side's region (one marked "side" in field.json) is
+kept until the face comes back.
 """
 import json
 import sys
@@ -41,6 +43,7 @@ class Box:
     lo: np.ndarray  # corner (x, y, 0), m
     hi: np.ndarray  # corner (x, y, height), m
     samples: np.ndarray = field(repr=False, default=None)  # points on the top and sides: what a person looks at
+    side: bool = False  # a 9 or 3 o'clock region, held when the face is lost turned that way
 
     @property
     def center(self):
@@ -100,7 +103,7 @@ class Field:
         for t in cfg["tables"]:
             (x0, x1), (y0, y1) = sorted(t["x"]), sorted(t["y"])
             lo, hi = cm([x0, y0, 0]), cm([x1, y1, t["height"]])
-            self.tables.append(Box(t["id"], t.get("name", t["id"]), lo, hi, _box_samples(lo, hi)))
+            self.tables.append(Box(t["id"], t.get("name", t["id"]), lo, hi, _box_samples(lo, hi), bool(t.get("side"))))
         r = cfg["robot"]
         self.robot_center, self.robot_size, self.robot_height = cm(r["center"]), cm(r["size"]), cm(r.get("height", 0))
         c = cfg["camera"]
@@ -123,7 +126,7 @@ class Field:
         self.person_pos = cm(p["position"])
         self.eye_height = cm(p.get("eye_height", 120))
         # Where a person can be: faces outside this region (the operator off to the side) are ignored. Default:
-        # between the side tables, from the middle table back to 1.5 m past the open 6 o'clock edge.
+        # between the side tables, from the 12 o'clock table back to 1.5 m past the open 6 o'clock edge.
         reg = p.get("region_cm", {"x": [-cfg["area"]["width"] / 2, cfg["area"]["width"] / 2],
                                    "y": [-cfg["area"]["depth"] / 2 - 150, cfg["area"]["depth"] / 2]})
         self.region = (cm(sorted(reg["x"])), cm(sorted(reg["y"])))
@@ -266,15 +269,16 @@ class Field:
         return float(np.hypot(*np.maximum(0, np.maximum(box.lo[:2] - o[:2], o[:2] - box.hi[:2]))))
 
     def side_of(self, yaw_from_camera, eye=None):
-        """The side table in the direction of a sideways angle from the camera (positive = person's left), seen
+        """The side region in the direction of a sideways angle from the camera (positive = person's left), seen
         from eye (field xy, m; default the nominal spot)."""
         return self._sides(eye).get("left" if yaw_from_camera > 0 else "right")
 
     def _sides(self, eye=None):
-        """The nearest table more than 30 degrees to the person's left / right of the camera, seen from eye."""
+        """The nearest side region more than 30 degrees to the person's left / right of the camera, seen from eye.
+        Only regions marked side count (all of them if none is marked), so table and box are never held."""
         eye = self.person_pos if eye is None else np.asarray(eye, float)[:2]
         out = {}
-        for t in self.tables:
+        for t in [t for t in self.tables if t.side] or self.tables:
             a = _ccw_angle(self.camera_pos[:2] - eye, t.top_center[:2] - eye)
             if abs(a) > 30:
                 key = "left" if a > 0 else "right"
@@ -458,7 +462,7 @@ class TargetTracker:
 
     A new answer must win dwell_frames frames in a row. When the face is lost the answer is kept for lost_grace_s
     (detection drops single frames); after that, if the head was turned at least lost_side_yaw_deg toward a side,
-    that side's table is kept until the face returns or hold_lost_side_s passes; otherwise the answer is cleared.
+    that side's region is kept until the face returns or hold_lost_side_s passes; otherwise the answer is cleared.
     When stereo depth shows the person has left their spot (present=False), the answer is cleared at once after
     lost_grace_s instead."""
 
@@ -510,7 +514,7 @@ class TargetTracker:
         lost = now - self.last_seen
         if lost > self.grace and present is False:
             # Depth shows nobody on the spot: the person left. Forget the turn, so later frames where depth can't
-            # tell (present None) don't bring the side table back.
+            # tell (present None) don't bring the side region back.
             self.current, self.candidate, self.count, self.last_seen = None, None, 0, None
             self.last = {"raw": None, "source": "lost", "present": False}
             return self._out()
@@ -551,7 +555,7 @@ def report(fld):
         pitch = np.degrees(np.arctan2(t.hi[2] - eye[2], np.linalg.norm(t.top_center[:2] - eye[:2])))
         spans[t.id] = (yaws.min(), yaws.max())
         warn = "  ⚠ beyond about 60°: the face is lost when the head turns this far" if max(abs(yaws.min()), abs(yaws.max())) > FACE_DETECT_LIMIT_DEG else ""
-        print(f"  {t.name:<12} centre {c:+6.1f}°, span {yaws.min():+6.1f}° … {yaws.max():+6.1f}°, pitch to table-top centre {pitch:+5.1f}°{warn}")
+        print(f"  {t.name:<15} centre {c:+6.1f}°, span {yaws.min():+6.1f}° … {yaws.max():+6.1f}°, pitch to table-top centre {pitch:+5.1f}°{warn}")
     ids = list(spans)
     print()
     for i in range(len(ids)):

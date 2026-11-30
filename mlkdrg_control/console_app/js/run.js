@@ -149,7 +149,7 @@ export function update() {
     + (task ? '' : `<div class="tick pending"><b>…</b><span>${esc(T('the task, once understood', '听懂指令后显示任务步骤'))}</span></div>`));
   const voice = snap.voice || {};
   const lines = [['wake', T('Wake word', '唤醒词')], ['heard', T('Heard', '听到')], ['gaze', T('Looked at', '看的方向')], ['understood', T('Understood as', '理解为')],
-    ['table', T('Goes to', '去哪张桌')], ['result', T('Result', '结果')]]
+    ['table', T('Fetch from', '从哪里取')], ['result', T('Result', '结果')]]
     .filter(([key]) => voice[key]).map(([key, label]) => `<dt>${label}</dt><dd>${esc(key === 'understood' ? understood(voice[key]) : key === 'table' ? tableChoice(voice[key]) : S(voice[key]))}</dd>`);
   draw('run-voice', lines.join(''));
 

@@ -282,33 +282,24 @@ def test_fetch_waits_for_the_user_at_the_delivery_point(setup):
     assert fsm.state == 'IDLE'
 
 
-def test_fetch_table_goes_to_the_table_the_user_looked_at(setup):
-    """A location from gaze picks the table's waypoint for the pick."""
-    fsm, io, _ = setup
-    assert fsm.submit('FETCH_TABLE', 'pen', '', location='left')[0]
-    assert io.goals[-1][3] == 'table_left'
-    assert fsm.step == 'go_to_source'
-    finish(fsm, io)
-    assert io.goals[-1] == (
-        'arm', 'arm_002', 'PICK_TO_TRAY', 'table_left', 'pen')
-    assert fsm.task['location'] == 'left'
-
-
-def test_middle_table_is_the_usual_table(setup):
-    """The default mapping keeps 'table' for the middle one."""
-    fsm, io, _ = setup
-    assert fsm.submit('FETCH_TABLE', 'pen', location='middle')[0]
-    assert io.goals[-1][3] == 'table'
-
-
-def test_unknown_or_misplaced_locations_are_rejected(setup):
-    """Only FETCH_TABLE takes a location, and only a known one."""
+def test_no_location_is_accepted_by_default(setup):
+    """Gaze picks the task, not a place: every location is refused."""
     fsm, _, _ = setup
-    assert fsm.submit('FETCH_TABLE', 'pen', location='kitchen') == (
-        False, '', 'INVALID_LOCATION')
-    assert fsm.submit('FETCH_BOX', 'pen', location='left') == (
+    assert fsm.location_waypoints() == {}
+    for location in ('left', 'middle', 'right', 'table', 'box'):
+        assert fsm.submit('FETCH_TABLE', 'pen', location=location) == (
+            False, '', 'INVALID_LOCATION')
+    assert fsm.submit('FETCH_BOX', 'pen', location='box') == (
         False, '', 'INVALID_LOCATION')
     assert fsm.state == 'IDLE'
+
+
+def test_an_empty_location_keeps_the_usual_waypoint(setup):
+    """An empty location (what the voice node sends) drives to 'table'."""
+    fsm, io, _ = setup
+    assert fsm.submit('FETCH_TABLE', 'pen', location='')[0]
+    assert io.goals[-1][3] == 'table'
+    assert fsm.task['location'] == ''
 
 
 def test_table_waypoints_can_be_changed():
@@ -319,17 +310,32 @@ def test_table_waypoints_can_be_changed():
     assert fsm.location_waypoints() == {'left': 'desk_a'}
     assert fsm.submit('FETCH_TABLE', 'pen', location='left')[0]
     assert io.goals[-1][3] == 'desk_a'
+    assert fsm.task['location'] == 'left'
+    finish(fsm, io)
+    assert io.goals[-1] == ('arm', 'arm_002', 'PICK_TO_TRAY', 'desk_a', 'pen')
+
+
+def test_a_location_only_suits_fetch_table():
+    """Only FETCH_TABLE takes a location, and only a known one."""
+    fsm = TaskFsm(FakeIo(), FsmConfig(table_waypoints=('left:desk_a',)),
+                  FakeClock())
+    assert fsm.submit('FETCH_TABLE', 'pen', location='kitchen') == (
+        False, '', 'INVALID_LOCATION')
+    assert fsm.submit('FETCH_BOX', 'pen', location='left') == (
+        False, '', 'INVALID_LOCATION')
+    assert fsm.state == 'IDLE'
 
 
 def test_location_waypoint_is_fine_positioned_when_listed():
     """A table waypoint in align_waypoints gets its fine positioning."""
     io = FakeIo()
-    fsm = TaskFsm(io, FsmConfig(align_waypoints=('table_right',)),
+    fsm = TaskFsm(io, FsmConfig(align_waypoints=('desk_a',),
+                                table_waypoints=('left:desk_a',)),
                   FakeClock())
-    fsm.submit('FETCH_TABLE', 'pen', location='right')
+    fsm.submit('FETCH_TABLE', 'pen', location='left')
     finish(fsm, io)
     assert io.goals[-1][0] == 'align'
-    assert io.goals[-1][2] == 'table_right'
+    assert io.goals[-1][2] == 'desk_a'
 
 
 def test_confirm_only_counts_during_a_hand_over(setup):

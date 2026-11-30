@@ -123,9 +123,10 @@ FETCH_TASKS = ('FETCH_BOX', 'FETCH_TABLE')
 # Tasks that may name which of several places to go to (``location``):
 # the waypoint each task's source step drives to without one.
 LOCATION_STEPS = {'FETCH_TABLE': 'table'}
-# Where a FETCH_TABLE with a location goes by default, as
-# 'location:waypoint' (the Task Manager's ``table_waypoints``).
-TABLE_WAYPOINTS = ('left:table_left', 'middle:table', 'right:table_right')
+# Where a FETCH_TABLE with a location goes, as 'location:waypoint' (the
+# Task Manager's ``table_waypoints``). Empty: gaze picks the task, not a
+# place, so the voice node sends no location and any location is refused.
+TABLE_WAYPOINTS = ()
 WAIT_STATES = ('WAIT_LOAD', 'WAIT_TAKE')
 
 
@@ -189,8 +190,7 @@ class FsmConfig:
     # first step. The robot must already be where that step expects.
     debug_start_at: str = ''
     # Where a FETCH_TABLE with a location goes, as 'location:waypoint'.
-    # The locations are the table ids of the gaze field model
-    # (gaze/field.json): which table the user looked at while asking.
+    # Empty by default: no location is accepted (INVALID_LOCATION).
     table_waypoints: tuple = TABLE_WAYPOINTS
 
 
@@ -257,7 +257,8 @@ class TaskFsm:
 
         Accepted while IDLE or WAIT_WAKE, and while LISTENING after a
         wake word. ``location`` (FETCH_TABLE only) picks the table, one of
-        ``table_waypoints``; '' keeps the task's usual waypoint.
+        ``table_waypoints`` (none by default); '' keeps the task's usual
+        waypoint.
         """
         if self.state == 'FAILED':
             return False, '', 'FAILED_NEEDS_RESET'

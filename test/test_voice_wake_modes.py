@@ -11,13 +11,14 @@ from std_msgs.msg import String
 PARAMS = {'use_gaze': True, 'gaze_wake_words': ['hey_nailong'],
           'look_only': True, 'gaze_hold_s': 15.0, 'gaze_max_s': 28.0,
           'wake_wiggle': False, 'min_doa_confidence': 0.5, 'wake_test': False,
-          'gaze_tasks': ['left:TURN_OFF_LIGHT', 'right:THROW_TRASH']}
+          'gaze_tasks': ['left:TURN_OFF_LIGHT', 'right:THROW_TRASH',
+                         'table:FETCH_TABLE', 'box:FETCH_BOX']}
 
 
 def _node(**params):
     """A VoiceNode stand-in: its methods, fake ROS calls, a call record."""
     values = dict(PARAMS, **params)
-    calls, reports = [], []
+    calls, reports, requests = [], [], []
     node = SimpleNamespace(
         expect='command', state='LISTENING', turning=False,
         turn_over=threading.Event(), decision_lock=threading.Lock(),
@@ -25,11 +26,14 @@ def _node(**params):
         interaction=0,
         wake_client='wake', open_client='open', release_client='release',
         submit_client='submit', calls=calls, reports=reports,
+        requests=requests,
         wake_pub=SimpleNamespace(publish=lambda message: None))
     node.get_parameter = lambda name: SimpleNamespace(value=values[name])
 
     def call(client, request, timeout=3.0):
         calls.append(client)
+        if client == 'submit':
+            requests.append(request)
         if client == 'wake':
             return SimpleNamespace(accepted=True, turning=False,
                                    state='WAIT_WAKE', error='')
@@ -94,6 +98,47 @@ def test_a_look_decides_only_after_nailong():
     assert gaze._listen_check() == 'stop'
 
 
+def _look_at(region, **params):
+    """Wake with "Hey Nailong", hold a look at region; return the node."""
+    node = _node(**params)
+    node._on_wake({'wake_word': 'hey_nailong'}, None)
+    node.listening_since = time.monotonic()
+    node._on_dwell(String(data=json.dumps({'table': region, 'held_s': 2.0})))
+    return node
+
+
+def test_each_region_looked_at_submits_its_task():
+    """Light, bin, table and box: a 2 s look submits the region's task."""
+    for region, task_type in (('left', 'TURN_OFF_LIGHT'),
+                              ('right', 'THROW_TRASH'),
+                              ('table', 'FETCH_TABLE'),
+                              ('box', 'FETCH_BOX')):
+        node = _look_at(region)
+        assert _wait_for(lambda: node.requests)
+        request = node.requests[0]
+        assert request.task_type == task_type and request.location == ''
+
+
+def test_a_fetch_by_gaze_is_described_and_shown_on_the_console():
+    """A fetch needs an object or a description: the look gives one."""
+    node = _look_at('box')
+    assert _wait_for(lambda: node.requests)
+    request = node.requests[0]
+    assert request.object_name == ''
+    assert request.description == 'chosen by gaze'
+    assert 'Table: box | gaze' in node.reports
+    light = _look_at('left')
+    assert _wait_for(lambda: light.requests)
+    assert light.requests[0].description == ''
+    assert not any(line.startswith('Table:') for line in light.reports)
+
+
+def test_gaze_tasks_entries_may_have_spaces():
+    """' table : FETCH_TABLE ' is read as table -> FETCH_TABLE."""
+    node = _node(gaze_tasks=[' table : FETCH_TABLE ', 'box:NOT_A_TASK'])
+    assert node._gaze_tasks() == {'table': 'FETCH_TABLE'}
+
+
 def test_no_look_in_time_ends_the_listening_and_closes_the_camera():
     node = _node(gaze_hold_s=0.0)
     node._on_wake({'wake_word': 'hey_nailong'}, None)
@@ -104,7 +149,7 @@ def test_no_look_in_time_ends_the_listening_and_closes_the_camera():
     assert node._listen_check() == 'stop'
     assert _wait_for(lambda: 'LISTEN_END' in node.calls)
     assert 'release' in node.calls
-    assert any('No look at a table' in line for line in node.reports)
+    assert any('No look at a region' in line for line in node.reports)
 
 
 def test_camera_that_never_opens_ends_the_listening_at_the_limit():

@@ -33,8 +33,6 @@ WAYPOINT_LABELS = {
     'user_delivery': 'In front of the user',
     'box': 'Box',
     'table': 'Table',
-    'table_left': 'Left table (gaze)',
-    'table_right': 'Right table (gaze)',
     'light_switch': 'Light switch',
     'rubbish_bin': 'Rubbish bin',
 }
@@ -66,7 +64,7 @@ def waypoint_table():
                 used.setdefault(target, [])
                 if task not in used[target]:
                     used[target].append(task)
-    # A FETCH_TABLE at the table the user looked at drives to these.
+    # Places a task can be sent to by location (none by default).
     for task, source in LOCATION_STEPS.items():
         for waypoint in location_waypoints().values():
             if waypoint != source:

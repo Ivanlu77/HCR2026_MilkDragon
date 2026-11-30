@@ -4,12 +4,15 @@ head + eyes (640x480 iris vs full-resolution iris).
 
     python analyze.py data/<session>.jsonl [more.jsonl ...]
 
-When labels are table ids or names from field.json (left/middle/right), it also scores the
+When labels are region ids or names from field.json (left, table, box, right), it also scores the
 geometric field model, which needs no training data, and replays the whole live decision (eye/head choice,
 smoothing, hysteresis, dwell) frame by frame, before and after the anti-jitter changes, counting how often the
 reported table changed during a recording where it should have stayed put:
 
     python analyze.py [--field field.json] data/<session>.jsonl
+
+Recordings from the old three-table layout: left and right (and their old names "Left table", "Right table")
+still map to the same regions. "middle" covered both table and box, so those recordings cannot be scored.
 
 Angles are "facing" angles in degrees: 0 is toward the camera, positive is the person's left and up. Eye angles
 are uncalibrated; a constant offset doesn't matter here because each target's centre is learned from the data.
@@ -26,7 +29,8 @@ from eyes import EYES, EyeModel, Gaze, GazeSmoother, IrisFusion, from_head_angle
 from field import DEFAULT_PATH as FIELD_PATH, Field, RaySelector, TargetTracker
 from head_pose import HeadPose, PoseSmoother, facing_angles
 
-# Table names used as recording labels before the page switched to English; still accepted.
+# Labels from the old three-table layout that still name a region; "middle" has no single region now.
+OLD_LABELS = {"Left table": "left", "Right table": "right"}
 PATHS = {"head only": None, "head + eyes (640x480)": "eyes_lowres", "head + eyes (full resolution)": "eyes_fullres"}
 VOTE_FRAMES = 15  # about half a second
 
@@ -112,9 +116,15 @@ def camera_ray(row, eyes_key, eye_pitch=None):
     return origin, R @ from_head_angles(yaw, pitch if eye_pitch is None else eye_pitch)
 
 
-def field_report(rows, fld):
-    """Accuracy of the geometric table classifier on frames whose label names a table."""
+def label_ids(fld):
+    """Recording label -> region id: field.json ids and names, plus the old labels that still apply."""
     ids = {t.id: t.id for t in fld.tables} | {t.name: t.id for t in fld.tables}
+    return ids | {k: v for k, v in OLD_LABELS.items() if v in ids}
+
+
+def field_report(rows, fld):
+    """Accuracy of the geometric region classifier on frames whose label names a region."""
+    ids = label_ids(fld)
     rows = [r for r in rows if r["label"] in ids]
     if not rows:
         return
@@ -217,7 +227,7 @@ def replay(files, fld, fuse, classifier):
 
 
 def replay_report(files, fld):
-    ids = {t.id: t.id for t in fld.tables} | {t.name: t.id for t in fld.tables}
+    ids = label_ids(fld)
     files =[[r for r in stream if r["label"] in ids and (r.get("lost") or "eyes_lowres" in r)] for stream in files]
     files = [stream for stream in files if stream]
     if not files:

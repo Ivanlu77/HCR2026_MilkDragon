@@ -30,9 +30,10 @@ def test_rotation_is_proper_and_faces_the_person():
 
 
 def test_person_turning_left_looks_at_left_table():
-    """'Positive yaw = the person's left' in the camera frame must land on the 9 o'clock table."""
+    """'Positive yaw = the person's left' in the camera frame must land on the 9 o'clock region (and on table, the
+    left half of the 12 o'clock table)."""
     o_cam = FLD.R.T @ (eye_point() - FLD.camera_pos)
-    for yaw, expect in ((55, "left"), (-55, "right"), (0, "middle")):
+    for yaw, expect in ((55, "left"), (-55, "right"), (12, "table"), (-12, "box")):
         a = np.radians(yaw)
         d_cam = np.array([np.sin(a), 0.2, -np.cos(a)])  # facing the camera, turned by yaw, looking a little down
         d_cam /= np.linalg.norm(d_cam)
@@ -63,7 +64,7 @@ def test_ceiling_and_floor_behind_are_none():
 
 
 def test_floor_in_front_is_none():
-    """Looking down at the floor just in front must not count as the middle table (the review found it did)."""
+    """Looking down at the floor just in front must not count as the 12 o'clock table (the review found it did)."""
     table, info = FLD.classify(eye_point(), _unit(np.array([0.0, 0.22, -1.20])))
     assert table is None, info
 
@@ -72,20 +73,21 @@ def test_robot_is_flagged():
     eye = eye_point()
     table, info = FLD.classify(eye, _unit(FLD.camera_pos - eye))  # looking at the camera
     assert info["via_robot"] or info["robot"], info
-    # Off to the side of the robot, the middle table is seen directly.
-    corner = np.array([FLD.table("middle").hi[0] - 0.05, FLD.table("middle").lo[1] + 0.05, FLD.table("middle").hi[2]])
-    table, info = FLD.classify(eye, _unit(corner - eye))
-    assert table == "middle" and not info["via_robot"], info
+    # Off to the side of the robot, the outer corners of table and box are seen directly.
+    for tid, x in (("table", FLD.table("table").lo[0] + 0.05), ("box", FLD.table("box").hi[0] - 0.05)):
+        corner = np.array([x, FLD.table(tid).lo[1] + 0.05, FLD.table(tid).hi[2]])
+        table, info = FLD.classify(eye, _unit(corner - eye))
+        assert table == tid and not info["via_robot"], (tid, info)
 
 
 def test_head_gain_reaches_side_table():
-    """A head turned 22 deg toward the left table (eyes doing the rest) reads as left with the gain, middle without."""
+    """A head turned 22 deg toward the left region (eyes doing the rest) reads as left with the gain, table without."""
     eye = eye_point()
     to_cam = _unit(np.array([*(FLD.camera_pos[:2] - eye[:2]), 0.0]))
     a = np.radians(22)  # counter-clockwise = person's left
     d = _unit(np.array([to_cam[0] * np.cos(a) - to_cam[1] * np.sin(a), to_cam[0] * np.sin(a) + to_cam[1] * np.cos(a), -0.25]))
     assert np.isclose(FLD.yaw_from_camera(eye, d), 22, atol=0.5)
-    assert FLD.classify(eye, FLD.amplify_head(eye, d, 1.0))[0] == "middle"
+    assert FLD.classify(eye, FLD.amplify_head(eye, d, 1.0))[0] == "table"
     assert FLD.classify(eye, FLD.amplify_head(eye, d, 1.5))[0] == "left"
 
 
@@ -97,29 +99,29 @@ def test_tracker_dwell_and_lost_face_hold():
     for i in range(tr.dwell):
         out = tr.update(i * 0.03, o_cam, d_cam, "gaze")
     assert out["table"] == "left" and out["name"] == left.name
-    # One stray frame toward the middle doesn't switch.
-    o2, d2 = camera_ray_toward(FLD.table("middle").top_center)
+    # One stray frame toward the table doesn't switch.
+    o2, d2 = camera_ray_toward(FLD.table("table").top_center)
     assert tr.update(0.2, o2, d2, "gaze")["table"] == "left"
-    # Face lost while turned toward the left table: keep it until the face returns or hold_lost_side_s passes.
+    # Face lost while turned toward the left region: keep it until the face returns or hold_lost_side_s passes.
     assert tr.update(0.25, o_cam, d_cam, "gaze")["table"] == "left"
     assert tr.update(5.0)["table"] == "left" and tr.update(5.0)["source"] == "lost"
     assert tr.update(0.25 + tr.hold_side + 0.1)["table"] is None
 
 
-def test_brief_dropout_keeps_middle():
+def test_brief_dropout_keeps_the_answer():
     tr = TargetTracker(FLD)
-    o, d = camera_ray_toward(FLD.table("middle").top_center)
+    o, d = camera_ray_toward(FLD.table("box").top_center)
     for i in range(tr.dwell):
         tr.update(i * 0.03, o, d, "gaze")
-    assert tr.update(0.15)["table"] == "middle"  # one dropped frame
-    assert tr.update(0.18, o, d, "gaze")["table"] == "middle"
+    assert tr.update(0.15)["table"] == "box"  # one dropped frame
+    assert tr.update(0.18, o, d, "gaze")["table"] == "box"
     assert tr.update(0.18 + tr.grace + 0.1)["table"] is None  # lost facing forward: no guess
 
 
 def test_lost_while_turning_infers_side():
-    """Turning past lost_side_yaw toward the right and then losing the face reports the right table."""
+    """Turning past lost_side_yaw toward the right and then losing the face reports the right region."""
     tr = TargetTracker(FLD)
-    o_cam, _ = camera_ray_toward(FLD.table("middle").top_center)
+    o_cam, _ = camera_ray_toward(FLD.table("box").top_center)
     a = np.radians(-45)  # toward the person's right
     d_cam = _unit(np.array([np.sin(a), 0.2, -np.cos(a)]))
     tr.update(0.0, o_cam, d_cam, "head")
@@ -158,23 +160,35 @@ def _toward_yaw(yaw_deg, pitch_deg):
 
 def test_pitch_does_not_change_the_table():
     """Up/down noise must not flip the answer: from level down to steeply at the floor in front of the table."""
-    for yaw, expect in ((0, "middle"), (50, "left"), (-50, "right")):
+    for yaw, expect in ((12, "table"), (-12, "box"), (50, "left"), (-50, "right")):
         for pitch in (0, -15, -30, -45, -60):
             assert FLD.classify(eye_point(), _toward_yaw(yaw, pitch))[0] == expect, (yaw, pitch)
 
 
-def test_hysteresis_at_the_middle_left_boundary():
-    """Just past the edge of the middle table into the left one: stays middle if that's the current answer."""
+def test_hysteresis_at_the_table_and_left_boundary():
+    """Just past the edge of table into left: stays table if that's the current answer."""
     edge = next(y for y in np.arange(20, 40, 0.1) if FLD.classify(eye_point(), _toward_yaw(y, -20))[0] == "left")
     h = FLD.classifier.get("hysteresis_deg", 6)
     d = _toward_yaw(edge + h - 1, -20)
     assert FLD.classify(eye_point(), d)[0] == "left"
-    assert FLD.classify(eye_point(), d, keep="middle")[0] == "middle"
-    assert FLD.classify(eye_point(), _toward_yaw(edge + h + 1, -20), keep="middle")[0] == "left"
+    assert FLD.classify(eye_point(), d, keep="table")[0] == "table"
+    assert FLD.classify(eye_point(), _toward_yaw(edge + h + 1, -20), keep="table")[0] == "left"
+
+
+def test_hysteresis_at_the_table_box_boundary():
+    """table and box meet straight ahead: either one is kept until the ray is hysteresis_deg past the split."""
+    h = FLD.classifier.get("hysteresis_deg", 6)
+    edge = next(y for y in np.arange(5, -5, -0.1) if FLD.classify(eye_point(), _toward_yaw(y, -20))[0] == "box")
+    assert abs(edge) < 1
+    for current, other, sign in (("table", "box", -1), ("box", "table", 1)):
+        d = _toward_yaw(edge + sign * (h - 1), -20)
+        assert FLD.classify(eye_point(), d)[0] == other
+        assert FLD.classify(eye_point(), d, keep=current)[0] == current
+        assert FLD.classify(eye_point(), _toward_yaw(edge + sign * (h + 1), -20), keep=current)[0] == other
 
 
 def test_tracker_does_not_flicker_at_a_boundary():
-    """Noise of a few degrees around the middle/left edge: one switch at most, not one every few frames."""
+    """Noise of a few degrees around the table/left edge: one switch at most, not one every few frames."""
     edge = next(y for y in np.arange(20, 40, 0.1) if FLD.classify(eye_point(), _toward_yaw(y, -20))[0] == "left")
     tr = TargetTracker(FLD)
     rng = np.random.default_rng(1)
@@ -193,7 +207,7 @@ def test_person_tracker_follows_the_person_and_ignores_others():
     f = Field.load()
     pt = PersonTracker(f)
     person = np.array([-0.4, -1.3, 1.55])  # back and to the left, not on field.json's spot
-    operator = np.array([1.3, -1.0, 1.7])  # beside the right table, outside the region
+    operator = np.array([1.3, -1.0, 1.7])  # beside the 3 o'clock table, outside the region
     assert pt.accepts(person, 0.0) and not pt.accepts(operator, 0.0)
     pt.update(0.0, person, "face")
     for i in range(1, 31):  # walks 60 cm to their right
@@ -208,7 +222,7 @@ def test_person_tracker_follows_the_person_and_ignores_others():
     # Nobody followed any more: the one nearest the middle of the view is taken.
     assert min(faces, key=lambda p: pt.rank(p, 3.0 + pt.follow_s + 1)) is other
     r = pt.report(3.0)
-    assert r["to_camera_cm"] > 100 and set(r["to_tables_cm"]) == {"left", "middle", "right"}
+    assert r["to_camera_cm"] > 100 and set(r["to_tables_cm"]) == {"left", "table", "box", "right"}
 
 
 def test_robot_turns_in_place_carrying_the_camera():
@@ -244,7 +258,7 @@ def test_distance_to_the_turned_robot():
 
 
 def test_tables_from_a_person_anywhere_with_the_robot_turned():
-    """A person near the left table, robot turned to face them: rays toward each table still classify."""
+    """A person near the 9 o'clock table, robot turned to face them: rays toward each table still classify."""
     f = Field.load()
     eye = np.array([-0.55, -0.3, 1.55])
     _, turn = f.bearing_to(eye)
@@ -281,14 +295,32 @@ def test_robot_heading_from_imu():
 
 
 def test_side_table_from_where_the_person_stands():
-    """The side inference uses the measured position: standing further back still finds the side tables."""
+    """The side inference uses the measured position: standing further back still finds the side regions."""
     eye = np.array([0.0, -1.27])
     assert FLD.side_of(40, eye) == "left" and FLD.side_of(-40, eye) == "right"
 
 
+def test_side_hold_off_centre_never_picks_table_or_box():
+    """Standing off to one side, table or box can lie more than 30 deg off the camera line; only regions marked
+    side are held, so a lost face turned that way still holds left or right."""
+    assert FLD.side_of(40, np.array([-0.6, -0.5])) == "left"  # all tables would give table here
+    assert FLD.side_of(-40, np.array([0.6, -0.9])) == "right"  # and box here
+    cfg = dict(FLD.cfg, tables=[{k: v for k, v in t.items() if k != "side"} for t in FLD.cfg["tables"]])
+    assert Field(cfg).side_of(40, np.array([-0.6, -0.5])) == "table"  # none marked: every table counts
+
+
+def test_lost_face_off_centre_holds_the_side_region():
+    eye = np.array([-0.6, -0.5, 1.55])
+    tr = TargetTracker(FLD)
+    o_cam = FLD.R.T @ (eye - FLD.camera_pos)
+    a = np.radians(45)  # toward the person's left
+    tr.update(0.0, o_cam, _unit(np.array([np.sin(a), 0.2, -np.cos(a)])), "head")
+    assert tr.update(tr.grace + 0.1)["table"] == "left"
+
+
 def test_lost_face_cleared_when_depth_shows_nobody():
     tr = TargetTracker(FLD)
-    o_cam, _ = camera_ray_toward(FLD.table("middle").top_center)
+    o_cam, _ = camera_ray_toward(FLD.table("table").top_center)
     a = np.radians(45)
     d_cam = _unit(np.array([np.sin(a), 0.2, -np.cos(a)]))
     for i in range(tr.dwell):

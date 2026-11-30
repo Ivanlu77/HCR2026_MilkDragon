@@ -97,7 +97,7 @@
       <h2>Record <span>· look steadily at a target to record head and eye data, for measuring accuracy or training a classifier</span></h2>
       <div class="info">
         <form id="rec-form" class="rec">
-          <input id="rec-label" placeholder="Target name, e.g. lens, left, middle, right" maxlength="40" required>
+          <input id="rec-label" placeholder="Target name, e.g. lens, left, table, box, right" maxlength="40" required>
           <input id="rec-seconds" type="number" min="1" max="60" step="1" value="5" aria-label="Seconds"> s
           <button type="submit" id="rec-btn">Start</button>
         </form>
@@ -165,10 +165,10 @@
   function renderPerson(p) {
     const el = document.getElementById("person-info");
     if (!p) { el.textContent = "Person’s position not measured yet"; return; }
-    const t = p.to_tables_cm;
+    const tables = Object.entries(p.to_tables_cm).map(([k, v]) => `${k} ${v.toFixed(0)}`).join(", ");
     el.textContent = `Person at (${p.position_cm[0].toFixed(0)}, ${p.position_cm[1].toFixed(0)}) cm, head height ${p.position_cm[2].toFixed(0)} cm`
       + ` · ${p.to_camera_cm.toFixed(0)} cm from the robot’s front (camera), ${p.to_robot_center_cm.toFixed(0)} cm from its centre`
-      + ` · to tables: left ${t.left.toFixed(0)}, middle ${t.middle.toFixed(0)}, right ${t.right.toFixed(0)} cm`
+      + ` · to tables: ${tables} cm`
       + ` (${PERSON_SOURCE[p.source] || p.source}${p.age_s > 0.3 ? `, ${p.age_s} s ago` : ""})`;
   }
 

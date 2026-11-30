@@ -92,8 +92,7 @@ window.MLKDRG_TEXT = {
   'Move the board in a figure 8 to calibrate it': ['Move the board in a figure 8 to calibrate it', '拿起板子画几次 8 字来校准'],
   'Low accuracy: move the board in a figure 8 to calibrate the magnetometer': ['Low accuracy: move the board in a figure 8 to calibrate', '精度低：拿起板子画几次 8 字校准磁力计'],
   // gaze
-  'Left table (gaze)': ['Left table', '左边的桌子'], 'Right table (gaze)': ['Right table', '右边的桌子'],
-  'Gaze (which table the user looks at)': ['Gaze (which table)', '视线（看哪张桌）'],
+  'Gaze (where the user looks)': ['Gaze (where the user looks)', '视线（用户在看哪里）'],
   'starting (loading models)': ['Starting (loading models)', '启动中（加载模型）'],
   'could not open the camera': ['Could not open the camera', '打不开相机'],
   'Check that the camera driver let go of the OAK-D (/oak/stop_camera); see the gaze_node log': ['Check that the camera driver released the OAK-D; see the gaze_node log', '请确认相机驱动已释放 OAK-D（/oak/stop_camera），并查看 gaze_node 日志'],
@@ -112,12 +111,10 @@ window.MLKDRG_TEXT = {
   'Check that the gaze OAK-D (plugged in directly, serial in oak_devices.py) is connected; see the gaze_node log': ['Check that the gaze OAK-D (plugged in directly) is connected; see the gaze_node log', '请确认视线用的 OAK-D（直插的那台）已连接，并查看 gaze_node 日志'],
   'Camera': ['Camera', '相机'], 'own OAK-D, always on': ['Own OAK-D, always on', '独立 OAK-D，常开'],
   'own OAK-D, while listening': ['Own OAK-D, while listening', '独立 OAK-D，仅聆听时'], "navigation's OAK-D, lent": ["Navigation's OAK-D, lent", '借用导航的 OAK-D'],
-  'Gaze has its own OAK-D (plugged in directly) and sees which table the user looks at while giving a command; a FETCH_TABLE then goes to that table. Needs the voice node and the waypoints table_left / table_right':
-    ['Gaze has its own OAK-D (plugged in directly) and sees which table the user looks at while giving a command; "fetch from table" then goes to that table. Needs the voice node and the left/right table waypoints.', '视线有自己的 OAK-D（直插的那台），看用户说指令时在看哪张桌子；“从桌上拿”就去那张桌。需要语音节点，并在地图上标好左、右两张桌子的路点。'],
+  'Gaze has its own OAK-D (plugged in directly) and sees where the user looks while giving a command: the light switch, the pick-from table, the box or the rubbish bin. A look chooses the task when the words do not. Needs the voice node':
+    ['Gaze has its own OAK-D (plugged in directly) and sees where the user looks while giving a command: the light switch, the pick-from table, the box or the rubbish bin. A look chooses the mission when the words do not. Needs the voice node.', '视线有自己的 OAK-D（直插的那台），看用户说指令时在看哪里：开关灯、取物桌、箱子桌或垃圾桶。话里没说清做什么时，就按看的方向选任务。需要语音节点。'],
   'Voice asks gaze': ['Voice uses gaze', '语音使用视线'], 'Looking at': ['Looking at', '正在看'], 'Gaze page': ['Gaze page', '视线页面'],
   'yes': ['Yes', '是'], 'no': ['No', '否'],
-  'While the robot listens, the OAK-D is lent to gaze to see which table the user looks at; a FETCH_TABLE then goes to that table. Needs the voice node and the waypoints table_left / table_right':
-    ['While the robot listens, the OAK-D is lent to gaze to see which table the user looks at; "fetch from table" then goes to that table. Needs the voice node and the left/right table waypoints.', '机器人聆听时把 OAK-D 借给视线程序，看用户在看哪张桌子；“从桌上拿”就去那张桌。需要语音节点，并在地图上标好左、右两张桌子的路点。'],
   // errors and notices
   'The console backend does not answer': ['The console is not responding', '控制台无响应'], 'Operation failed': ['Something went wrong', '操作失败'],
   'The Task Manager does not answer: start task_manager.launch.py first': ['The mission manager is not running', '任务管理未运行'],

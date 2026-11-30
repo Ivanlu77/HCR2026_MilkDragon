@@ -1,40 +1,41 @@
 """
-Which table the user looked at while speaking, and what it adds to the command.
+Which region the user looked at while speaking, and what it adds.
 
 No ROS imports. ``gaze_node`` collects one sample per frame of the gaze
 program (``gaze/gaze.py``) while the robot listens; :func:`decide` turns
 the samples of the time the user spoke into one answer. ``voice_node``
-then joins that answer with what was said (:func:`fuse`):
+then joins that answer with what was said (:func:`fuse`). The regions
+are the ``tables`` of ``gaze/field.json``: ``left`` (light switch),
+``table`` (pick-from table), ``box`` (pick-from box) and ``right``
+(rubbish bin). Gaze chooses a task, never a place:
 
-* Words win: "the left table" goes to the left table whatever the eyes
-  did.
-* ``FETCH_TABLE`` without a table named goes to the table looked at.
+* Words win: a spoken ``FETCH_TABLE`` or ``FETCH_BOX`` stays as said,
+  whatever the eyes did.
 * A fetch that does not say where ("bring me that cup") becomes
-  ``FETCH_TABLE`` at the table looked at. Without gaze it stays not
-  understood, and the robot asks.
+  ``FETCH_TABLE`` while looking at ``table`` and ``FETCH_BOX`` while
+  looking at ``box``. Without such a look it stays not understood, and
+  the robot asks.
+* A look at ``left`` or ``right`` never changes a spoken command.
 
 Each sample is a dict with ``time`` (unix seconds), ``table`` (the gaze
-program's steady answer: a table id from ``gaze/field.json``, or None)
+program's steady answer: a region id from ``gaze/field.json``, or None)
 and ``via_robot`` (the ray crossed the robot on its way: looking at the
-robot and at the table behind it look the same).
+robot and at the region behind it look the same).
 """
 
 from collections import Counter
 from dataclasses import replace
 import re
 
-# Table ids of gaze/field.json, and words that name them.
-TABLE_WORDS = {
-    'left': re.compile(r'\bleft\b', re.IGNORECASE),
-    'right': re.compile(r'\bright\b(?!\s+now)', re.IGNORECASE),
-    'middle': re.compile(
-        r'\b(middle|cent(?:re|er|ral)|front|ahead)\b', re.IGNORECASE),
-}
-TABLE = re.compile(r'\b(table|desk)s?\b', re.IGNORECASE)
+# The regions a fetch is picked from, the task each one stands for, and
+# the reply when the look chose it.
+FETCH_REGIONS = {'table': 'FETCH_TABLE', 'box': 'FETCH_BOX'}
+FETCH_REPLIES = {'table': 'Fetching it from the table.',
+                 'box': 'Fetching it from the box.'}
 FETCH_VERBS = re.compile(
     r'\b(bring|get|fetch|grab|pass|hand|give|pick up|take)\b', re.IGNORECASE)
 
-# Below this share of the frames, the eyes went between tables too much
+# Below this share of the frames, the eyes went between regions too much
 # to say which one was meant.
 MIN_SHARE = 0.4
 MIN_FRAMES = 3
@@ -43,7 +44,7 @@ MIN_FRAMES = 3
 def decide(samples, start=None, end=None, min_share=MIN_SHARE,
            min_frames=MIN_FRAMES):
     """
-    Return the table looked at most between ``start`` and ``end``.
+    Return the region looked at most between ``start`` and ``end``.
 
     Returns a dict: ``found``, ``table`` ('' if not found), ``share`` (of
     the frames in the window, with or without an answer), ``frames``,
@@ -123,62 +124,52 @@ def dwell(samples, tables, start=None, hold_s=DWELL_S, gap_s=DWELL_GAP_S):
     return None, round(best, 2)
 
 
-def words_location(text):
-    """
-    Return the table the words name ('left', 'right', 'middle'), or ''.
-
-    Only when a table is mentioned, so "turn right" or "the right one"
-    alone is not taken for a table. Two different tables named: ''.
-    """
-    if not text or not TABLE.search(text):
-        return ''
-    named = [key for key, words in TABLE_WORDS.items() if words.search(text)]
-    return named[0] if len(named) == 1 else ''
+def region_of(task_type):
+    """Return the fetch region of a task type ('table' / 'box'), or ''."""
+    for region, task in FETCH_REGIONS.items():
+        if task == task_type:
+            return region
+    return ''
 
 
 def llm_hint(gaze):
     """Return text to add to the command for the LLM, or ''."""
-    if not gaze or not gaze.get('found'):
+    looked = gaze['table'] if gaze and gaze.get('found') else ''
+    if looked not in FETCH_REGIONS:
         return ''
+    place = 'pick-from table' if looked == 'table' else 'box'
     return (
-        '\n\n[Not spoken; from the robot\'s camera: while speaking, the '
-        f'user was looking at the {gaze["table"]} table. If the command '
-        'asks for something without saying where it is ("that", "this '
-        'one", "over there"), it is on that table: use FETCH_TABLE.]'
+        "\n\n[Not spoken; from the robot's camera: while speaking, the "
+        f'user was looking at the {place}. If the command asks for '
+        'something without saying where it is ("that", "this one", "over '
+        f'there"), use {FETCH_REGIONS[looked]}.]'
     )
 
 
 def fuse(parsed, text, gaze):
     """
-    Join what was understood with where the user looked.
+    Join what was understood with the region the user looked at.
 
     ``parsed`` is a ``task_parser.Parsed``; ``gaze`` the dict from
-    :func:`decide`, or None without gaze. Returns ``(parsed, location,
-    how)``: the possibly changed command, the table for the task ('' for
-    the task's usual place) and a short note for the log ('' if gaze
-    changed nothing).
+    :func:`decide`, or None without gaze. Returns ``(parsed, by_gaze,
+    note)``: the possibly changed command, whether the look chose its
+    task, and a short note for the log ('' if gaze added nothing).
     """
     looked = gaze['table'] if gaze and gaze.get('found') else ''
-    said = words_location(text)
-    if parsed.kind == 'task' and parsed.task_type == 'FETCH_TABLE':
-        if said:
-            note = (f'table named in the words ({said})'
-                    + (f', eyes on {looked}' if looked and looked != said
-                       else ''))
-            return parsed, said, note
-        if looked:
-            return parsed, looked, f'table looked at ({looked})'
-        return parsed, '', ''
-    if (parsed.kind == 'unknown' and looked and text
+    if parsed.kind == 'task' and parsed.task_type in FETCH_REGIONS.values():
+        said = region_of(parsed.task_type)
+        if looked in FETCH_REGIONS and looked != said:
+            return parsed, False, f'words chose {said}, eyes on {looked}'
+        return parsed, False, ''
+    if (parsed.kind == 'unknown' and looked in FETCH_REGIONS and text
             and FETCH_VERBS.search(text)):
         changed = replace(
-            parsed, kind='task', task_type='FETCH_TABLE',
+            parsed, kind='task', task_type=FETCH_REGIONS[looked],
             description=parsed.description or text,
-            reply=f'Fetching it from the {looked} table.',
+            reply=FETCH_REPLIES[looked],
         )
-        return (changed, said or looked,
-                f'a fetch without a place: the table looked at ({looked})')
-    return parsed, '', ''
+        return changed, True, f'a fetch without a place: looked at {looked}'
+    return parsed, False, ''
 
 
 def facing_from_yaw(yaw_deg, home_yaw_deg, home_facing_deg):

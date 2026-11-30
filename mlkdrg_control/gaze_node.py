@@ -1,5 +1,5 @@
 """
-Gaze node: which table the user looks at while giving a command.
+Gaze node: which region the user looks at while giving a command.
 
 Gaze needs an OAK-D to itself: it crops the eyes from the full 4056x3040
 sensor image on the camera, which the driver's topics cannot give. The
@@ -23,7 +23,7 @@ Three ways to run, shown as ``mode`` in /gaze/state:
 
     /task/status LISTENING   ->  stop the driver (/oak/stop_camera)
                              ->  open the gaze session, robot heading from TF
-    voice_node: /gaze/decide ->  the table looked at while the user spoke
+    voice_node: /gaze/decide ->  the region looked at while the user spoke
     voice_node: /gaze/release
       (before it submits)    ->  close the session, start the driver
                                  (/oak/start_camera), wait for its images
@@ -41,7 +41,7 @@ a session. Its page shows what it sees: http://127.0.0.1:8091 (``port``).
 
 Interfaces:
 
-* ``/gaze/decide`` (``xlerobot_interfaces/GazeDecision``): the table
+* ``/gaze/decide`` (``xlerobot_interfaces/GazeDecision``): the region
   looked at most in a time window (see ``gaze_fusion.decide``).
 * ``/gaze/open`` (``std_srvs/Trigger``): open the camera for this
   listening; answers at once, ``session`` in /gaze/state says when it
@@ -55,9 +55,11 @@ Interfaces:
 * ``/gaze/state`` (``std_msgs/String``, JSON): the session and the gaze
   program's latest answer, for the console and for debugging.
 
-The table ids and where they are come from ``gaze/field.json``, measured
-with the robot at its home waypoint and home heading. ``home_yaw_deg`` is
-the robot's yaw at that heading (default: the ``home`` waypoint's).
+The region ids (``left`` light switch, ``table`` pick-from table, ``box``
+pick-from box, ``right`` rubbish bin) and where they are come from
+``gaze/field.json``, measured with the robot at its home waypoint and
+home heading. ``home_yaw_deg`` is the robot's yaw at that heading
+(default: the ``home`` waypoint's).
 """
 
 from collections import deque
@@ -131,10 +133,10 @@ class GazeNode(Node):
         declare('session_states', ['TURNING_TO_USER', 'LISTENING'])
         # True: open only on /gaze/open ("Hey Nailong"), not on any wake word.
         declare('open_on_request', False)
-        # Looking at one of these tables for dwell_s without a break,
+        # Looking at one of these regions for dwell_s without a break,
         # while the robot listens, is a decision by itself: /gaze/dwell
         # says which (voice_node turns it into a task).
-        declare('dwell_tables', ['left', 'right'])
+        declare('dwell_tables', ['left', 'right', 'table', 'box'])
         declare('dwell_s', gaze_fusion.DWELL_S)
         # Robot heading for the field model: the first frame of these
         # that TF has, relative to base_frame.
@@ -363,7 +365,7 @@ class GazeNode(Node):
             self._publish_state(pose)
 
     def _check_dwell(self):
-        """Publish /gaze/dwell once a table is held long enough while listening."""
+        """Publish /gaze/dwell once a region is held long enough."""
         if (self.dwell_sent or self.task_state != 'LISTENING'
                 or not self.listen_started):
             return
@@ -376,7 +378,7 @@ class GazeNode(Node):
         if table is None:
             return
         self.dwell_sent = True
-        self.get_logger().info(f'Gaze held on the {table} table for {held:.1f} s')
+        self.get_logger().info(f'Gaze held on {table} for {held:.1f} s')
         self.dwell_pub.publish(String(data=json.dumps(
             {'table': table, 'held_s': held, 'time': time.time()})))
 

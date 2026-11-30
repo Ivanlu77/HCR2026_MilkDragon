@@ -1,10 +1,28 @@
-# Gaze: which table the user means
+# Gaze: which task the user means
 
-When the user says "bring me that", the robot looks at where their eyes point.
-The gaze program in [`gaze/`](../gaze/README.md) (oakd-gaze, brought in with
-`git subtree`) measures head pose and eye gaze with the OAK-D and decides which
-table of a field model (`gaze/field.json`) the user is looking at. The ROS side
-joins that answer with the spoken command.
+The user can pick a task by looking at where it happens. The gaze program in
+[`gaze/`](../gaze/README.md) (oakd-gaze, brought in with `git subtree`)
+measures head pose and eye gaze with the OAK-D and decides which region of a
+field model (`gaze/field.json`) the user is looking at. The ROS side turns
+that region into a task, or joins it with the spoken command. Gaze only ever
+chooses the task: where the robot drives is that task's own waypoint.
+
+## Layout
+
+Four regions around the robot, the person at 6 o'clock. Left and right are
+from the person's view (9 o'clock, -x, is the person's left). The ids are
+the contract between `field.json`, `gaze_node` and `voice_node`:
+
+| Id | Name | Where (cm) | Task |
+|---|---|---|---|
+| `left` | Light switch | 9 o'clock, x -159..-83, y -77.5..77.5, side | `TURN_OFF_LIGHT` |
+| `table` | Pick-from table | 12 o'clock, left half: x -83..0, y 77.5..152.5 | `FETCH_TABLE` |
+| `box` | Pick-from box | 12 o'clock, right half: x 0..83, y 77.5..152.5 | `FETCH_BOX` |
+| `right` | Rubbish bin | 3 o'clock, x 83..159, y -77.5..77.5, side | `THROW_TRASH` |
+
+The split of the 12 o'clock table at x = 0 is an assumption until it is
+measured on site. The two side regions carry `"side": true`: a face lost
+while turned to one side holds `left` or `right`, never `table` or `box`.
 
 ## How a command with gaze goes
 
@@ -51,7 +69,7 @@ wake word ─► turn to the user ─► LISTENING ─────────�
                                   │  /gaze/release ─ session closes,    │
                                   │    /oak/start_camera, wait for the  │
                                   │    first image ─────────────────────┤
-                                  │  /task/submit (with location) ──────┘
+                                  │  /task/submit ──────────────────────┘
 ```
 
 If listening ends without a task (nothing heard, "stop"), `gaze_node` gives
@@ -67,17 +85,21 @@ skips speech-to-text:
 | Wake word | Waits for | Gaze camera | Speech-to-text |
 |---|---|---|---|
 | "Milk Dragon" | a spoken command (+ where the user looked) | opens | yes |
-| "Hey Nailong" | a look at a table | opens | no (`look_only`) |
+| "Hey Nailong" | a look at one of the four regions | opens | no (`look_only`) |
 
-After "Hey Nailong" the left table held for 2 s without a break is
-`TURN_OFF_LIGHT`, the right table `THROW_TRASH`. Without gaze running
+After "Hey Nailong" a region held for 2 s without a break submits its task
+(see [Layout](#layout)): `left` `TURN_OFF_LIGHT`, `right` `THROW_TRASH`,
+`table` `FETCH_TABLE`, `box` `FETCH_BOX`. A fetch needs an object or a
+description, so a fetch chosen by a look alone is sent with object `''` and
+description `chosen by gaze`, and the robot says "Fetching it from the
+table." or "Fetching it from the box." Without gaze running
 (`use_gaze` false) "Hey Nailong" falls back to words. Settings: `voice_node`
 `gaze_wake_words` (`['hey_nailong']`, the openWakeWord model names),
 `look_only` (true; false also listens to words and joins them with the look).
 
 ```text
 wake word ─► turn to the user ──► LISTENING (beep) ───────────────► task drives
-              gaze_node opens       gaze_node: left/right held 2 s
+              gaze_node opens       gaze_node: a region held 2 s
               the camera            ─► /gaze/dwell {"table": "left"}
                                     voice_node: stops listening,
                                       /gaze/release (camera closes),
@@ -85,7 +107,7 @@ wake word ─► turn to the user ──► LISTENING (beep) ──────�
 ```
 
 - Only frames after the turn (from LISTENING on) count. Looking at another
-  table restarts the 2 s; a blink or a lost face shorter than 0.5 s (or 2.5
+  region restarts the 2 s; a blink or a lost face shorter than 0.5 s (or 2.5
   frames, when gaze runs slower than 5 fps) does not.
 - Nothing is transcribed while waiting for a look; the wake word and "stop"
   are still heard.
@@ -95,39 +117,42 @@ wake word ─► turn to the user ──► LISTENING (beep) ──────�
 - With no turn toward the user since the wake word, a robot heading more than
   `max_unturned_offset_deg` (30) from home is taken as odometry drift: gaze
   uses the home facing and logs a warning.
-- Settings: `gaze_node` `dwell_tables` (`[left, right]`), `dwell_s` (2.0);
-  `voice_node` `gaze_tasks` (`['left:TURN_OFF_LIGHT', 'right:THROW_TRASH']`),
+- Settings: `gaze_node` `dwell_tables` (`['left', 'right', 'table', 'box']`),
+  `dwell_s` (2.0); `voice_node` `gaze_tasks` (`['left:TURN_OFF_LIGHT',
+  'right:THROW_TRASH', 'table:FETCH_TABLE', 'box:FETCH_BOX']`),
   `gaze_hold_s`, `gaze_max_s`; `gaze_node` `max_unturned_offset_deg`.
-- Console, Run page: *Heard* "no words; looked at the left table", *Looked
-  at* "left (held 2.0 s)", *Understood as* the task "[by gaze ...]".
+- Console, Run page: *Heard* "no words; looked at ...", *Looked at* "left
+  (held 2.0 s)", *Understood as* the task "[by gaze ...]".
 
 ### Words and gaze together (`mlkdrg_control/gaze_fusion.py`)
 
+Gaze chooses the task, never a place, and the words win:
+
 | Said | Gaze | Task |
 |---|---|---|
-| "the cup on the **left table**" | anything | `FETCH_TABLE`, location `left`: the words win |
-| "the cup from the table" | right | `FETCH_TABLE`, location `right` |
-| "bring me **that**" | left | `FETCH_TABLE` at `left` (otherwise: not understood, the robot asks) |
-| "the cup from the box", "turn off the light", ... | anything | unchanged |
+| "the cup from the **table**" | anything | `FETCH_TABLE`, as said (eyes on `box` are noted in the log) |
+| "the cup from the **box**" | anything | `FETCH_BOX`, as said (eyes on `table` are noted in the log) |
+| "bring me **that**" (a fetch verb, not understood) | `table` | `FETCH_TABLE`, described by the words: "Fetching it from the table." |
+| "bring me **that**" | `box` | `FETCH_BOX`: "Fetching it from the box." |
+| "bring me **that**" | `left`, `right` or nothing | not understood: the robot asks |
+| "turn off the light", "throw this away", ... | anything | unchanged |
 
-The LLM is also told where the user looked, so it can take "that one" for
-`FETCH_TABLE`. Keyword rules never see that text.
+A look at `left` or `right` never changes a spoken command. The fetch verbs
+are `FETCH_VERBS` in `gaze_fusion.py` (bring, get, fetch, grab, ...).
+`gaze_fusion.llm_hint` can describe the look for the LLM, but it is not wired
+into the LLM prompt yet: only the rule above uses the gaze.
 
-The answer is the table looked at in most frames while the user spoke
+The answer is the region looked at in most frames while the user spoke
 (`share` at least 40 %, at least 3 frames; `gaze_wait_s` more for a clear one).
-A ray towards the middle table crosses the robot (`via_robot`): looking at the
-robot and at the middle table look the same.
+A ray towards the 12 o'clock table crosses the robot (`via_robot`): looking at
+the robot and at `table` or `box` look the same.
 
-### Location to waypoint
+### No location
 
-`SubmitTask.location` (FETCH_TABLE only) is mapped by the Task Manager's
-`table_waypoints` parameter, default:
-
-| Location (table id in `field.json`) | Waypoint | Fine positioning slot |
-|---|---|---|
-| `left` | `table_left` | `table_left` |
-| `middle` | `table` (the usual one) | `table` |
-| `right` | `table_right` | `table_right` |
+Every task drives to its own waypoint: `light_switch`, `rubbish_bin`,
+`table` or `box`. The voice node always sends `SubmitTask.location` `''`;
+the Task Manager's `table_waypoints` is empty by default, so any other value
+is refused with `INVALID_LOCATION`.
 
 ## Setup
 
@@ -146,14 +171,16 @@ robot and at the middle table look the same.
    `gaze_python:=/path/to/python`.
 
 2. **Field model.** Measure `gaze/field.json` with the robot at its `home`
-   waypoint and home heading: tables, robot centre, camera position and
-   `camera.facing_deg` (see "Which table" in the [gaze README](../gaze/README.md)).
+   waypoint and home heading: the four regions (including where the 12
+   o'clock table splits into `table` and `box`), robot centre, camera
+   position and `camera.facing_deg` (see "Which table" in the [gaze README](../gaze/README.md)).
    `gaze_node` takes the robot's heading from TF (`map`, else `odom`) relative
    to the `home` waypoint's yaw, so the field turns with the robot when it
    turns to the user. Check with `python gaze/field.py`.
 
-3. **Waypoints.** Save `table_left` and `table_right` in the map set (Map
-   workspace of the console), and a fine positioning distance for each slot.
+3. **Waypoints.** Gaze needs no waypoints of its own: the tasks use
+   `light_switch`, `rubbish_bin`, `table` and `box` from the map set (Map
+   workspace of the console), as without gaze.
 
 4. **Start.**
 
@@ -172,20 +199,16 @@ robot and at the middle table look the same.
 
 ## In the console
 
-- **Map page**: `table_left` and `table_right` (Left / Right table) can be
-  marked like the other waypoints.
-- **Run page, the four tasks**: with gaze on, *Fetch from table* is only
-  ready when all three tables are marked and each has its alignment
-  distance saved.
-- **Run page, This run**: *Looked at* (the `/gaze/decide` answer) and *Goes
-  to* (which table, and whether the words, the gaze or the default chose it:
-  the voice node's `Table: <location> | words/gaze/default` line).
+- **Run page, This run**: *Looked at* (the `/gaze/decide` answer) and, for
+  a fetch, *Fetch from* (pick-from table or box, and whether the words, the gaze
+  or the default chose it: the voice node's `Table: <region> |
+  words/gaze/default` line, region `table` or `box`).
 - **Run page, camera card**: the camera in use. While the robot listens and
   gaze watches: the gaze picture (or the room from above), where the eyes
-  point, the table, and the task the command was understood as. Otherwise the
+  point, the region, and the task the command was understood as. Otherwise the
   navigation camera, switched to the detections while lining up and picking.
 - **Run page, Gaze card** (only while gaze runs): state, mode and USB link,
-  the table looked at right now, and a link to the gaze page.
+  the region looked at right now, and a link to the gaze page.
 - **System page**: a *Gaze* row in Software; an error with the fix when
   `gaze.py` exits (usually MediaPipe or the models not installed).
 
@@ -193,10 +216,10 @@ robot and at the middle table look the same.
 
 | Name | Type | Purpose |
 |---|---|---|
-| `/gaze/decide` | `xlerobot_interfaces/GazeDecision` | table looked at most in a time window |
+| `/gaze/decide` | `xlerobot_interfaces/GazeDecision` | region looked at most in a time window |
 | `/gaze/release` | `std_srvs/Trigger` | lent: close the session, restart the driver, answer once its images arrive; own camera: answer at once |
-| `/gaze/dwell` | `std_msgs/String` (JSON) | a table of `dwell_tables` looked at for `dwell_s` while listening (once per listening) |
-| `/gaze/state` | `std_msgs/String` (JSON) | session, current table, person and robot facing (10 Hz) |
+| `/gaze/dwell` | `std_msgs/String` (JSON) | a region of `dwell_tables` looked at for `dwell_s` while listening (once per listening) |
+| `/gaze/state` | `std_msgs/String` (JSON) | session, current region, person and robot facing (10 Hz) |
 | `/oak/stop_camera`, `/oak/start_camera` | `std_srvs/Trigger` | the DepthAI ROS driver's own services, called by `gaze_node` |
 
 `gaze_node` parameters: `device` / `nav_device` (the serials in `oak_devices.py`), `keep_open` (false), `warm_camera` (true), `open_on_request` (false), `dwell_tables`, `dwell_s`, `gaze_python`, `port` (8091), `faces` (2), `fps` (10; gaze.py caps it at 15),
