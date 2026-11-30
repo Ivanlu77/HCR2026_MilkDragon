@@ -7,13 +7,12 @@ robot has two OAK-Ds (``oak_devices``): ``device`` for gaze, plugged in
 directly, and ``nav_device`` behind the hub for navigation and the arm.
 Three ways to run, shown as ``mode`` in /gaze/state:
 
-* ``on_demand`` (the default): its own camera, opened only when the
-  voice node asks (``/gaze/open``, after the gaze wake word "Hey
-  Nailong") and closed when the look is decided (``/gaze/release``) or
-  the robot leaves ``session_states``. A "Milk Dragon" wake word opens
-  nothing: the CPU stays with speech-to-text and the LLM. With
-  ``open_on_request`` false the camera opens on every wake word, as
-  soon as the state enters ``session_states`` (always so when lent).
+* ``on_demand`` (the default): its own camera. A session starts on
+  any wake word and ends once the command is decided
+  (``/gaze/release``) or the robot stops listening.
+  ``open_on_request``: start only on ``/gaze/open`` ("Hey Nailong").
+  ``warm_camera``: keep the camera open and only start and stop
+  tracking; turned off on a USB 2 link.
 * ``always``: its own camera and ``keep_open``: the session stays open,
   both cameras run at once. If either camera links at less than USB 3,
   there is not enough bandwidth for both: gaze falls back to
@@ -117,6 +116,8 @@ class GazeNode(Node):
         # it once the command is decided, so gaze.py uses no CPU between
         # commands.
         declare('keep_open', False)
+        # Keep the camera open between sessions; track only during them.
+        declare('warm_camera', True)
         # The DepthAI ROS driver's services and a topic it publishes.
         # A missing service means no driver runs: the camera is free.
         declare('camera_stop_service', '/oak/stop_camera')
@@ -128,9 +129,8 @@ class GazeNode(Node):
         # during the turn to the user already: opening takes 3-7 s. A lent
         # camera is taken only once the base stands still (LISTENING).
         declare('session_states', ['TURNING_TO_USER', 'LISTENING'])
-        # true: open only on /gaze/open (the voice node's gaze wake word),
-        # not on every wake word.
-        declare('open_on_request', True)
+        # True: open only on /gaze/open ("Hey Nailong"), not on any wake word.
+        declare('open_on_request', False)
         # Looking at one of these tables for dwell_s without a break,
         # while the robot listens, is a decision by itself: /gaze/dwell
         # says which (voice_node turns it into a task).
@@ -171,6 +171,8 @@ class GazeNode(Node):
         self.keep_open = self.own_camera and bool(
             self.get_parameter('keep_open').value)
         self.wanted = self.keep_open
+        self.warm = (self.own_camera and not self.keep_open
+                     and bool(self.get_parameter('warm_camera').value))
         self.opened_at = 0.0           # monotonic time of the last /gaze/open
         self.slow_link = ''            # why both cameras cannot run at once
         self.last_pose = {}
@@ -229,7 +231,8 @@ class GazeNode(Node):
         threading.Thread(target=self._keep_loop, daemon=True).start()
         self.get_logger().info(
             f'Gaze ready; page {self.base_url}, camera '
-            f'{device or "first free"}, mode {self.mode()}; watches while '
+            f'{device or "first free"}, mode {self.mode()}'
+            f'{" (camera kept warm)" if self.warm else ""}; watches while '
             f'the task state is {self._session_states()}; a look of '
             f'{float(self.get_parameter("dwell_s").value):.1f} s at '
             f'{list(self.get_parameter("dwell_tables").value)} decides')
@@ -268,6 +271,8 @@ class GazeNode(Node):
         ]
         if str(self.get_parameter('device').value):
             command += ['--device', str(self.get_parameter('device').value)]
+        if self.warm:
+            command.append('--warm-camera')
         if not (gaze_dir / 'gaze.py').exists():
             self.get_logger().error(f'gaze.py not found in {gaze_dir}')
             return
@@ -395,6 +400,8 @@ class GazeNode(Node):
             'robot': pose.get('robot'),
             'fps': pose.get('fps'),
             'mode': self.mode(),
+            'camera_warm': self.warm,
+            'camera': pose.get('camera'),
             'device': pose.get('device') or str(
                 self.get_parameter('device').value),
             'usb_speed': pose.get('usb_speed'),
@@ -452,6 +459,10 @@ class GazeNode(Node):
         while rclpy.ok() and not self.stopping:
             time.sleep(2.0)
             if not self.keep_open:
+                if self.warm and self.session == 'idle' and not self.wanted:
+                    slow = self._slow_link()
+                    if slow:
+                        self._cool(slow)
                 # Opened for a wake word the Task Manager then refused:
                 # the robot never listened, so close it again.
                 if (self._on_request() and self.wanted and self.task_state
@@ -478,13 +489,30 @@ class GazeNode(Node):
         """Return why both cameras cannot run at once, or ''."""
         speed = oak_devices.DAI_SPEEDS.get(self.last_pose.get('usb_speed'))
         least = oak_devices.CONCURRENT_MIN_MBPS
-        if self.session == 'running' and speed is not None and speed < least:
+        if ((self.session == 'running' or self.warm) and speed is not None
+                and speed < least):
             return f'gaze camera on USB {speed:.0f} Mbit/s'
         nav = oak_devices.usb_speed(
             str(self.get_parameter('nav_device').value))
         if nav is not None and nav < least:
             return f'navigation camera on USB {nav:.0f} Mbit/s'
         return ''
+
+    def _cool(self, reason):
+        """Link too slow to keep streaming: open the camera per session."""
+        self.slow_link = reason
+        self.warm = False
+        self.get_logger().warning(
+            f'{reason}: too slow to keep the gaze camera streaming beside '
+            'navigation; it now opens only for a session')
+        if self.process is not None and self.process.poll() is None:
+            self.process.terminate()
+            try:
+                self.process.wait(5.0)
+            except subprocess.TimeoutExpired:
+                self.process.kill()
+                self.process.wait()
+        self._start_process()
 
     def _fall_back(self, reason):
         """Too little bandwidth for both cameras: watch only on demand."""
@@ -741,8 +769,8 @@ class GazeNode(Node):
             response.message = 'always open'
             return response
         if not self._on_request():
-            # Lent: taken once the base stands still and listens.
-            response.message = 'opens when the robot listens'
+            # The task state opens it.
+            response.message = 'opens with the task state'
             return response
         self.wanted = True
         self.opened_at = time.monotonic()

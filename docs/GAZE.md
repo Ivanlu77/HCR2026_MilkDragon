@@ -21,12 +21,14 @@ Each program opens its camera by serial: "the first free one" would be the
 other camera whenever its own is busy. `gaze_node` runs in one of three modes
 (`mode` in `/gaze/state`, shown on the console):
 
-- **on_demand** (the default: `start.sh` without `--gaze`, `keep_open:=false`): gaze opens its camera only
-  for the gaze wake word "Hey Nailong" (`/gaze/open` from the voice node,
-  while the base turns to the user: opening takes 3-7 s) and closes it as soon
-  as the look is decided (`/gaze/release`) or the robot stops listening. "Milk
-  Dragon" opens nothing (`open_on_request`; false = every wake word opens it). Between commands `gaze.py` waits with the camera closed and
-  uses no CPU. Also the fallback of `always` when a camera links at USB 2.
+- **on_demand** (the default: `start.sh` without `--gaze`, `keep_open:=false`): gaze starts on any
+  wake word, while the base turns to the user, and stops once the command is
+  decided (`/gaze/release`, before the task drives) or the robot stops
+  listening. `open_on_request:=true`: start only for "Hey Nailong".
+  `warm_camera` (default true) keeps the camera open and only starts and
+  stops tracking: about 0.1 s to start instead of 3-7 s, for about 15 % of a
+  core between commands. Turned off on a USB 2 link. Also the fallback of
+  `always` when a camera links at USB 2.
 - **always** (`keep_open:=true`; `start.sh --gaze`, `gaze_always:=true`): both cameras on USB 3, so both run at once;
   the gaze session stays open and `/gaze/decide` takes the frames since the
   robot began to listen. `/gaze/release` answers at once: nothing was taken.
@@ -58,12 +60,13 @@ running for the second try.
 
 ### Two wake words: words or a look
 
-The wake word says what the robot waits for, so each listening needs only
-one of speech recognition or gaze, and the CPU goes to that one:
+The wake word says what the robot waits for. The gaze camera opens for
+both (during the turn) and closes before the task drives; "Hey Nailong"
+skips speech-to-text:
 
 | Wake word | Waits for | Gaze camera | Speech-to-text |
 |---|---|---|---|
-| "Milk Dragon" | a spoken command | stays closed | yes |
+| "Milk Dragon" | a spoken command (+ where the user looked) | opens | yes |
 | "Hey Nailong" | a look at a table | opens | no (`look_only`) |
 
 After "Hey Nailong" the left table held for 2 s without a break is
@@ -196,7 +199,7 @@ robot and at the middle table look the same.
 | `/gaze/state` | `std_msgs/String` (JSON) | session, current table, person and robot facing (10 Hz) |
 | `/oak/stop_camera`, `/oak/start_camera` | `std_srvs/Trigger` | the DepthAI ROS driver's own services, called by `gaze_node` |
 
-`gaze_node` parameters: `device` / `nav_device` (the serials in `oak_devices.py`), `keep_open` (false), `dwell_tables`, `dwell_s`, `gaze_python`, `port` (8091), `faces` (2), `fps` (10; gaze.py caps it at 15),
+`gaze_node` parameters: `device` / `nav_device` (the serials in `oak_devices.py`), `keep_open` (false), `warm_camera` (true), `open_on_request` (false), `dwell_tables`, `dwell_s`, `gaze_python`, `port` (8091), `faces` (2), `fps` (10; gaze.py caps it at 15),
 `field_file`, `camera_stop_service`, `camera_start_service`,
 `camera_ready_topic`, `camera_ready_timeout_s` (20), `session_states`
 (`['LISTENING']`), `heading_frames` (`['map', 'odom']`), `home_yaw_deg` (NaN:

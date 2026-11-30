@@ -55,7 +55,7 @@ def _wait_for(condition):
     return condition()
 
 
-def test_milk_dragon_waits_for_words_and_leaves_the_camera_closed():
+def test_milk_dragon_waits_for_words_without_asking_for_the_camera():
     node = _node()
     node._on_wake({'wake_word': 'MilkDragon'}, None)
     assert node.expect == 'command'
@@ -123,10 +123,10 @@ def test_nailong_without_gaze_falls_back_to_words():
     assert any('gaze is off' in line for line in node.reports)
 
 
-def _gaze_node(own_camera=True):
+def _gaze_node(own_camera=True, open_on_request=True):
     from mlkdrg_control.gaze_node import GazeNode
     values = {'session_states': ['TURNING_TO_USER', 'LISTENING'],
-              'open_on_request': True}
+              'open_on_request': open_on_request}
     done = []
     node = SimpleNamespace(
         own_camera=own_camera, keep_open=False, wanted=False, opened_at=0.0,
@@ -158,6 +158,31 @@ def test_gaze_camera_opens_only_when_asked_and_closes_after_listening():
     assert not node.wanted
 
 
+def test_gaze_camera_opens_on_every_wake_word_and_closes_before_the_task():
+    node = _gaze_node(open_on_request=False)
+
+    def status(state):
+        node._on_status(SimpleNamespace(state=state))
+
+    status('TURNING_TO_USER')
+    assert node.wanted and _wait_for(lambda: node.done == ['open'])
+    status('LISTENING')
+    status('NAVIGATING')
+    assert _wait_for(lambda: node.done == ['open', 'close'])
+    assert not node.wanted
+    status('LISTENING')                # no turn: opens on LISTENING
+    assert _wait_for(lambda: node.done == ['open', 'close', 'open'])
+    status('WAIT_WAKE')
+    assert _wait_for(lambda: node.done == ['open', 'close', 'open', 'close'])
+
+
+def test_gaze_node_opens_on_every_wake_word_by_default():
+    import inspect
+    from mlkdrg_control.gaze_node import GazeNode
+    assert "declare('open_on_request', False)" in inspect.getsource(
+        GazeNode.__init__)
+
+
 def test_port_owner_names_what_holds_the_gaze_port():
     import socket
 
@@ -168,3 +193,41 @@ def test_port_owner_names_what_holds_the_gaze_port():
         port = server.getsockname()[1]
         assert port_owner('127.0.0.1', port).startswith('pid ')
     assert port_owner('127.0.0.1', port) == ''
+
+
+def test_warm_camera_stops_on_a_slow_link():
+    from mlkdrg_control import gaze_node as module
+    from mlkdrg_control.gaze_node import GazeNode
+    started, warnings = [], []
+    node = SimpleNamespace(
+        warm=True, session='idle', process=None, slow_link='',
+        last_pose={'session': 'idle', 'camera': 'open', 'usb_speed': 'SUPER'},
+        get_logger=lambda: SimpleNamespace(warning=warnings.append))
+    values = {'nav_device': 'NAV'}
+    node.get_parameter = lambda name: SimpleNamespace(value=values[name])
+    node._start_process = lambda: started.append(node.warm)
+    for name in ('_slow_link', '_cool'):
+        setattr(node, name, getattr(GazeNode, name).__get__(node))
+    speeds = {'NAV': 5000.0}
+    original = module.oak_devices.usb_speed
+    module.oak_devices.usb_speed = lambda serial: speeds.get(serial)
+    try:
+        assert node._slow_link() == ''
+        node.last_pose['usb_speed'] = 'HIGH'
+        reason = node._slow_link()
+        assert '480' in reason
+        node._cool(reason)
+    finally:
+        module.oak_devices.usb_speed = original
+    assert not node.warm and started == [False]
+    assert node.slow_link == reason and warnings
+
+
+def test_gaze_py_gets_warm_camera_only_when_warm():
+    import inspect
+    from mlkdrg_control.gaze_node import GazeNode
+    source = inspect.getsource(GazeNode._start_process)
+    assert ("if self.warm:\n            command.append('--warm-camera')"
+            in source)
+    assert "declare('warm_camera', True)" in inspect.getsource(
+        GazeNode.__init__)

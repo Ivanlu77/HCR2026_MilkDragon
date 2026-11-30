@@ -52,12 +52,13 @@ class Hub:
         self.session_facing = None
         self.set_session("idle")
 
-    def set_session(self, state, error=None):
-        """Report the camera session's state; outside a running session /pose holds only this."""
+    def set_session(self, state, error=None, **extra):
+        """Set the session state; when not running, /pose shows only this and extra."""
         with self.cond:
             self.session = state
             if state != "running":
-                self.pose = json.dumps({"session": state, "error": error, "time": round(time.time(), 3)}).encode()
+                self.pose = json.dumps({"session": state, "error": error, "time": round(time.time(), 3),
+                                        **extra}).encode()
             self.cond.notify_all()
 
     def request_session(self, active, facing=None):
@@ -455,6 +456,8 @@ def main():
     ap.add_argument("--host", default="127.0.0.1", help="address the web server listens on")
     ap.add_argument("--on-demand", action="store_true",
                     help="keep the camera closed until POST /session {\"active\": true} opens it (the robot's mode)")
+    ap.add_argument("--warm-camera", action="store_true",
+                    help="on demand: keep the camera open; POST /session only starts and stops tracking")
     ap.add_argument("--open-timeout", type=float, default=15.0,
                     help="on demand: keep trying this long to open a camera another program is releasing")
     ap.add_argument("--fps", type=int, default=10, help=f"camera and tracking rate, at most {MAX_FPS} (CPU budget on the Jetson)")
@@ -481,6 +484,9 @@ def main():
         hub.set_session("starting")
         run_session(args, hub, landmarker, recorder, None, lambda: True)
         return
+    if args.warm_camera:
+        run_warm(args, hub, landmarker, recorder)
+        return
     print(f"waiting for POST /session on http://{args.host}:{args.port}", flush=True)
     while True:
         facing = hub.wait_for_session()
@@ -501,9 +507,24 @@ def main():
         print("camera closed", flush=True)
 
 
-def run_session(args, hub, landmarker, recorder, facing, active):
+def run_warm(args, hub, landmarker, recorder):
+    """Keep the camera open; track only while a session is wanted."""
+    print(f"camera kept open; tracking on POST /session at http://{args.host}:{args.port}", flush=True)
+    while True:
+        try:
+            run_session(args, hub, landmarker, recorder, None, lambda: True, warm=True)
+            problem = "the camera stopped"
+        except RuntimeError as error:  # no camera, or it is in use
+            problem = str(error)
+        print(f"camera closed ({problem}); reopening in 2 s", flush=True)
+        hub.set_session("error" if hub.session_wanted else "idle", problem, camera="closed")
+        time.sleep(2.0)
+
+
+def run_session(args, hub, landmarker, recorder, facing, active, warm=False):
     """Open the camera and track until active() turns false; closing the pipeline releases the camera.
-    facing: which way the robot faces now (clockwise from 12 o'clock), or None for field.json's home facing."""
+    facing: which way the robot faces now (clockwise from 12 o'clock), or None for field.json's home facing.
+    warm: keep the camera open and track only while a session is wanted; other frames are dropped."""
     smoothers = [PoseSmoother() for _ in range(args.faces)]
     ray_trail = deque(maxlen=20)
     fld = Field.load(args.field)
@@ -529,7 +550,11 @@ def run_session(args, hub, landmarker, recorder, facing, active):
         estimator = HeadPoseEstimator(CANONICAL, K, dist)
         eye_tracker = EyeTracker(K, crop_queue, eye_pitch=None if fld.classifier.get("use_eye_pitch", False) else 0.0)
         p.start()
-        hub.set_session("running")
+        tracking = not warm
+        if warm:
+            hub.set_session("idle", camera="open", device=device_id, usb_speed=usb_speed)
+        else:
+            hub.set_session("running")
         print(f"streaming on http://localhost:{args.port}", flush=True)
 
         last_ts, frame_dt, last_t, frame_count = 0, 1 / args.fps, time.monotonic(), 0
@@ -540,8 +565,6 @@ def run_session(args, hub, landmarker, recorder, facing, active):
             group = queue.get()
             t_start = time.monotonic()
             rgb_msg, eye_msg = group["rgb"], group["eyes"]
-            bgr = rgb_msg.getCvFrame()
-            h, w = bgr.shape[:2]
             if heading is not None:
                 for imu_msg in imu_queue.tryGetAll():
                     for pk in imu_msg.packets:
@@ -555,6 +578,33 @@ def run_session(args, hub, landmarker, recorder, facing, active):
                 else:
                     fld.set_facing(facing_request, "set")
             depth_msg = depth_queue.tryGet()
+            if warm and not hub.session_wanted:
+                # Not tracking: drop the frame.
+                if tracking:
+                    tracking = False
+                    hub.set_session("idle", camera="open", device=device_id, usb_speed=usb_speed)
+                continue
+            if warm and not tracking:
+                # New session: reset the trackers.
+                tracking = True
+                smoothers = [PoseSmoother() for _ in range(args.faces)]
+                ray_trail.clear()
+                targets = TargetTracker(fld)
+                selector = RaySelector(fld.classifier)
+                persons = PersonTracker(fld)
+                face_count, head_size, depth = 0, None, None
+                eye_tracker.new_person()
+                with hub.cond:
+                    session_facing = hub.session_facing
+                if session_facing is not None:
+                    if heading is not None:
+                        heading.set(session_facing, "set")
+                    else:
+                        fld.set_facing(session_facing, "set")
+                last_t, frame_dt = time.monotonic(), 1 / args.fps
+                hub.set_session("running")
+            bgr = rgb_msg.getCvFrame()
+            h, w = bgr.shape[:2]
             if depth_msg is not None:
                 depth = depth_msg.getFrame()
                 if depth.shape != (h, w):

@@ -39,9 +39,8 @@ hooks to the Task Manager:
   running.
 * The wake word says what the robot waits for (``gaze_wake_words``):
 
-  - "Milk Dragon": a spoken command. The gaze camera stays closed and
-    the words alone decide, so the CPU is free for speech-to-text and
-    the LLM.
+  - "Milk Dragon": a spoken command, joined with where the user
+    looked (``/gaze/decide``, ``gaze_fusion``).
   - "Hey Nailong" (with ``use_gaze``, ``gaze_node`` running): a look.
     The gaze camera opens (``/gaze/open``); nothing is transcribed.
     Looking at the left table for 2 s is ``TURN_OFF_LIGHT``, at the
@@ -50,8 +49,7 @@ hooks to the Task Manager:
     opening (``gaze_max_s`` of the beep) ends the listening.
 
   Before a task is submitted the gaze camera is closed (``/gaze/release``).
-  ``gaze_fusion`` still joins a look with words when both are given
-  (``/gaze/decide``), for a gaze wake word with ``look_only`` false.
+  With ``look_only`` false, a gaze wake word also listens for words.
 
 Spoken commands use keyword rules by default. An explicit preset from
 the Tasks page selects a fixed task after speech.
@@ -198,8 +196,7 @@ class VoiceNode(Node):
         declare('gaze_hold_s', 15.0)
         declare('gaze_max_s', 28.0)
         # Wake words (openWakeWord model names) that ask for a look
-        # instead of words. Any other wake word asks for a spoken command
-        # and leaves the gaze camera closed.
+        # instead of words. Any other wake word asks for a spoken command.
         declare('gaze_wake_words', ['hey_nailong'])
         # true: after a gaze wake word only the look counts (no
         # speech-to-text). false: words are listened to as well and
@@ -861,9 +858,8 @@ class VoiceNode(Node):
         # Before the gaze line: the console starts a new command at "Heard".
         self.report(f'Heard: "{text}"{where}' if text
                     else 'Heard: no words')
-        # Where the user looked while speaking (gaze_node) joins the words.
-        gaze = (None if waiting or self.expect != 'look'
-                else self._gaze(spoken_at))
+        # Where the user looked while speaking joins the words.
+        gaze = None if waiting else self._gaze(spoken_at)
         parsed, location, gaze_note = gaze_fusion.fuse(parsed, text, gaze)
         self.log('command', text=text, parsed=vars(parsed), llm=trace,
                  state=self.state, user_after_turn_deg=after_deg,
