@@ -77,6 +77,7 @@ setup(
             'safety_stop = mlkdrg_control.safety_stop:main',
             'robot_state = mlkdrg_control.robot_state:main',
             'arm_head_camera = mlkdrg_control.arm_head_camera:main',
+            'auto_photo = mlkdrg_control.auto_photo:main',
         ],
     },
 )

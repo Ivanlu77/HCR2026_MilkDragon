@@ -191,6 +191,28 @@ camera's mounting offset to get them relative to the robot.
 The default model knows 80 everyday classes (person, bottle, cup, chair,
 cell phone, ...). For a specific object:
 
+**On the robot, the quick way (steps 1-4 on the laptop):** with
+`start.sh` running and the object in front of the OAK-D,
+
+~~~bash
+ros2 run mlkdrg_control auto_photo trash_bin        # --dry-run: list the views, nothing moves
+~~~
+
+drives slowly around it (an arc of ±30°, three distances, the camera
+turned ±10° off it) and saves one photo per view to
+`~/HCR_ws/photos/trash_bin/`; between rounds it asks you to turn the
+object. Do it for every object (`pill_bottle`, `cardboard_box`,
+`dragon_drawing`, `trash_bin`), then label and train on the laptop:
+
+~~~bash
+~/HCR_ws/venv/bin/python object_locator/training/finetune.py --label-only   # check the previews
+~/HCR_ws/venv/bin/python object_locator/training/finetune.py --install
+~~~
+
+The current model labels the objects it knows, YOLO-World the others;
+training starts from the current model and saves `<names>_best.pt` to
+`~/HCR_ws/models/`; `--install` names it in `config/align_slots.yaml`.
+
 **1. Take 100+ photos per object**, each object in its own folder named
 like the object (`~/photos/pill_bottle`, `~/photos/cardboard_box`, ...), using
 `take_photo` above. Vary angle, distance (0.5-3 m), lighting and background,
