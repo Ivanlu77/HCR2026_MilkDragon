@@ -268,6 +268,21 @@ def generate_launch_description():
         }],
     )
 
+    # Read-only robot state for the 奶娃 phone app (docs: phone_bridge.py).
+    phone = Node(
+        package='mlkdrg_control',
+        executable='phone_bridge',
+        # Piper (the voice it speaks with) is in the workspace venv.
+        prefix=LaunchConfiguration('venv_python'),
+        condition=IfCondition(LaunchConfiguration('phone_app')),
+        output='screen',
+        parameters=[{
+            'port': ParameterValue(
+                LaunchConfiguration('phone_app_port'), value_type=int
+            ),
+        }],
+    )
+
     voice = Node(
         package='mlkdrg_control',
         executable='voice_node',
@@ -367,6 +382,8 @@ def generate_launch_description():
         ),
         DeclareLaunchArgument('console_host', default_value='127.0.0.1'),
         DeclareLaunchArgument('console_port', default_value='8090'),
+        DeclareLaunchArgument('phone_app', default_value='true'),
+        DeclareLaunchArgument('phone_app_port', default_value='8766'),
         # On by default with arm_station: the base must not drive with
         # an arm out, nor the arm move with the base driving.
         DeclareLaunchArgument(
@@ -427,6 +444,7 @@ def generate_launch_description():
         robot_state,
         arm_station,
         console,
+        phone,
         voice,
         gaze,
     ])
