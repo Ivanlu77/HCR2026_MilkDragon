@@ -1,0 +1,7 @@
+# Install in the laptop's existing PyTorch + team LeRobot fork environment.
+# Tested fork: Shad0wSAMA/lerobot at 8d1745b827e17ffd8cdd258b0f7ff62a41ed86f4.
+onnx==1.23.2
+onnxruntime==1.32.0
+safetensors==0.8.0
+transformers==5.22.2
+accelerate==1.16.0
