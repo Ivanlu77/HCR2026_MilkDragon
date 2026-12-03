@@ -78,6 +78,7 @@ setup(
             'robot_state = mlkdrg_control.robot_state:main',
             'arm_head_camera = mlkdrg_control.arm_head_camera:main',
             'auto_photo = mlkdrg_control.auto_photo:main',
+            'capture_gui = mlkdrg_control.capture_gui:main',
             'phone_bridge = mlkdrg_control.phone_bridge:main',
         ],
     },

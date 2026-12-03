@@ -13,6 +13,11 @@ back. The user calls the robot by voice and it does one of four tasks:
 
 Platform: Ubuntu 24.04, ROS 2 Jazzy, Python 3.12.
 
+For head-camera training photos with a desktop GUI and chassis controls,
+see [the capture GUI guide](docs/CAPTURE_GUI.md).
+Imported ZX1 annotations and new captures can be combined with
+[the training data workflow](docs/TRAINING_DATA.md).
+
 ## How a run goes
 
 ```text
