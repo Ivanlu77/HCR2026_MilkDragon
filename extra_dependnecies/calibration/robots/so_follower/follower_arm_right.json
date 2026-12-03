@@ -39,6 +39,6 @@
         "drive_mode": 0,
         "homing_offset": -832,
         "range_min": 610,
-        "range_max": 2060
+        "range_max": 2250
     }
 }
