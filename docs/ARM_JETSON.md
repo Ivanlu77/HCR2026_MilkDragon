@@ -32,6 +32,29 @@ messages are the same on both by construction. The arms' settings are
 whether the arms are driven from the laptop or the whole robot runs on the
 Jetson ([Local inference](#local-inference-armlocal)).
 
+Model update 2026-12-02: the four ACT checkpoints from
+`~/HCR_ws/models/eight_models_pretrained/act/` are installed on the arm
+Jetson under `checkpoints/{table,light,bin,box}/pretrained_model`. They
+share the three 640×480 camera inputs and 12 joints; each checkpoint's
+saved processor resizes the pictures to 256×256. `PICK_TO_TRAY` uses
+`table`, with the `box` destination selecting `box`; the light and bin
+operations use `light` and `bin`. All four loaded together on the Jetson
+GPU and produced finite 12-dimensional actions on synthetic observations
+without connecting the arms. Existing checkpoints and the previous
+configuration are preserved in
+`~/HCR_ws/model_backups/20261202_models_v1/` on that Jetson. The laptop's
+backup folder of the same name holds the old local configurations, file
+hashes and copies of the Jetson deployment and validation reports.
+
+The laptop now selects `four_classes_best.pt` from
+`~/HCR_ws/models/` (also included in `identification/models/`). Its classes
+are purple-label `pill_bottle`, `cardboard_box`, `dragon_drawing`, and
+`trash_bin`. The rubbish-bin slot still needs a real alignment reference
+`~/.ros/mlkdrg_object_reference_rubbish_bin.yaml`; select `rubbish_bin`
+on `/object_depth/select`, then use `/object_approach/capture_reference`
+with the base at the demonstrated working position. This replacement
+did not start the robot or run a physical manipulation task.
+
 ## 1. Connect the two
 
 ### How they talk

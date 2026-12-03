@@ -4,11 +4,9 @@
 # ONE YOLO model recognises all of them. There is one slot per task, named
 # after the waypoint where that task's arm works; its `target` is the class
 # of the model to position on there. A slot is used only when the model has
-# that class: the model knows three of the four objects (trained on photos
-# taken from the console's Manual workspace; pill_bottle is only the bottle
-# with the orange label, the purple one is background), so the Task Manager
-# positions at the box, the table and the light switch, and at the bin it
-# starts the arm straight after the drive.
+# that class. The four-class model trained in December 2026 recognises
+# pill_bottle (the purple-label bottle), cardboard_box, dragon_drawing
+# and trash_bin, so all four task destinations can use fine positioning.
 #
 # To add the other objects, train one model on all of them, commit its
 # <names>_best.pt (the PyTorch weights the training notebook downloads; NOT
@@ -19,7 +17,7 @@
 # the object the base should stand (see the docs).
 #
 # A slot may name its own `model:` if one object ever needs a separate one.
-model: pill_bottle-cardboard_box-dragon_drawing_best.pt
+model: four_classes_best.pt
 slots:
   box:                    # FETCH_BOX: pick from the box (front table, right half)
     target: cardboard_box

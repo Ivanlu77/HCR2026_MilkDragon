@@ -105,7 +105,7 @@ def test_slot_needs_its_class_to_be_in_the_model(tmp_path):
     assert "bin ('trash_bin': not in the model)" in text
 
 
-def test_shipped_model_fills_every_slot_but_the_bin():
+def test_shipped_model_fills_every_slot_including_the_bin():
     models = CONFIG.parent.parent / 'identification' / 'models'
     ready = ready_slots(load_slots(CONFIG), [models])
-    assert list(ready) == ['box', 'table', 'light_switch', 'home']
+    assert list(ready) == ['box', 'table', 'light_switch', 'rubbish_bin', 'home']
