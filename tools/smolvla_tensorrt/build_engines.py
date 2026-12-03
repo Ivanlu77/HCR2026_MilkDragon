@@ -10,11 +10,15 @@ def main():
     parser.add_argument('--root', type=Path, default=Path(__file__).resolve().parents[4]/"deployment/smolvla")
     parser.add_argument('--precision', choices=['fp32', 'fp16'], default='fp32')
     parser.add_argument('--workspace-mib', type=int, default=512)
+    parser.add_argument('--rtc', action='store_true', help='Build exact-VJP RTC expert engines')
     parser.add_argument('--only', nargs='*', help='Relative ONNX paths, e.g. bin/state_proj.onnx')
     args = parser.parse_args()
+    if args.rtc and args.precision != 'fp32':
+        parser.error('RTC engines are validated only in FP32')
     manifest = json.loads((args.root/'onnx/manifest.json').read_text())
     paths = ['shared/vision.onnx', 'shared/prefill.onnx']
-    paths += [f'{task}/{part}.onnx' for task in manifest['tasks'] for part in ['state_proj', 'expert_step']]
+    expert_name = 'expert_rtc_step' if args.rtc else 'expert_step'
+    paths += [f'{task}/{part}.onnx' for task in manifest['tasks'] for part in ['state_proj', expert_name]]
     if args.only:
         assert set(args.only) <= set(paths)
         paths = args.only

@@ -64,11 +64,70 @@ from commands.act_async import configure_chunk_blending
 from commands.mixed_rollout import (
     _enable_normalized_state_clamp,
     _find_nonfinite_values,
+    _jsonable,
 )
 
 logger = logging.getLogger(__name__)
 _emit_lock = threading.Lock()
 temp_dirs: list[str] = []      # sanitized checkpoint copies, removed at exit
+# SmolVLA: state joints whose training std is below this (joint units) are
+# fed the training mean. The table data never moves the left arm (std
+# 0.00-0.52), so any live offset of it saturated the normalized state to +-3
+# and pulled the right arm off the vial. Idle joints of the four tasks have
+# std <= 1.45, moving ones >= 3.19.
+SMOLVLA_PIN_STATE_STD = 2.0
+
+
+class ObservationDump:
+    """
+    Debugging aid: save what the policy sees.
+
+    With ``ARM_STATION_OBS_DUMP=<dir>``, every ``ARM_STATION_OBS_DUMP_EVERY``
+    observations (default 30, about 1 s) the camera pictures go to
+    ``<dir>/<time>_<model>_<camera>.jpg`` and the joints to ``..._state.json``.
+    A background thread writes them; a full queue drops pictures instead of
+    slowing the control loop.
+    """
+
+    def __init__(self, root, every):
+        import queue
+        self.root = root
+        self.every = max(1, int(every))
+        self.count = 0
+        self.queue = queue.Queue(maxsize=4)
+        os.makedirs(root, exist_ok=True)
+        threading.Thread(target=self._run, name='ObservationDump', daemon=True).start()
+
+    @classmethod
+    def from_env(cls):
+        root = os.environ.get('ARM_STATION_OBS_DUMP')
+        if not root:
+            return None
+        return cls(os.path.expanduser(root), os.environ.get('ARM_STATION_OBS_DUMP_EVERY', '30'))
+
+    def offer(self, observation, model):
+        self.count += 1
+        if self.count % self.every:
+            return
+        import numpy as np
+        pictures = {key: np.asarray(value).copy() for key, value in observation.items()
+                    if getattr(value, 'ndim', 0) == 3}
+        state = {key: float(value) for key, value in observation.items() if key.endswith('.pos')}
+        try:
+            self.queue.put_nowait((time.time(), model or 'model', pictures, state))
+        except Exception:
+            pass
+
+    def _run(self):
+        import cv2
+        while True:
+            stamp, model, pictures, state = self.queue.get()
+            base = os.path.join(self.root, f'{stamp:.3f}_{model}')
+            for name, picture in pictures.items():
+                # LeRobot cameras give RGB; OpenCV writes BGR.
+                cv2.imwrite(f'{base}_{name}.jpg', picture[..., ::-1])
+            with open(f'{base}_state.json', 'w') as f:
+                json.dump(state, f)
 
 
 def emit(event: str, **fields) -> None:
@@ -133,6 +192,9 @@ class Meter:
         self.calls = collections.deque(maxlen=200)    # (end time, ms)
         self.sends = collections.deque(maxlen=400)    # time
         self.last_ms = None
+        self.latest_observation = {}
+        self.active_model = ''
+        self.debug_sends = 0
 
     def call(self, ms):
         with self.lock:
@@ -162,6 +224,9 @@ def time_policy_calls(policy, meter):
         if getattr(policy, 'backend', '') != 'tensorrt' and torch.cuda.is_available():
             torch.cuda.synchronize()
         meter.call((time.perf_counter() - start) * 1000.0)
+        if getattr(policy, 'backend', '') == 'tensorrt':
+            emit('prediction', model_task=policy.trt_task, rtc=getattr(policy, 'last_rtc', {}),
+                 normalized_first=_jsonable(result[0, 0]), normalized_last=_jsonable(result[0, -1]))
         return result
 
     policy.predict_action_chunk = timed
@@ -202,7 +267,9 @@ def install_hooks(rollout_context, meter):
                 and getattr(config, 'type', None) in {'act', 'smolvla'}):
             _enable_normalized_state_clamp(
                 preprocessor, limit=3.0, model_path=str(
-                    getattr(config, 'pretrained_path', '<unknown>')))
+                    getattr(config, 'pretrained_path', '<unknown>')),
+                pin_below_std=(SMOLVLA_PIN_STATE_STD
+                               if config.type == 'smolvla' else None))
         engine = original(*args, **kwargs)
         robot = kwargs.get('robot_wrapper')
         if getattr(config, 'type', None) == 'act':
@@ -214,11 +281,25 @@ def install_hooks(rollout_context, meter):
             from lerobot.inference.rtc import RTCInferenceEngine
             if not isinstance(engine, RTCInferenceEngine) or robot is None:
                 raise ValueError('TensorRT SmolVLA requires local asynchronous chunk inference')
-            configure_chunk_blending(engine, robot, chunk_steps=config.chunk_size)
+            if not engine._rtc_config.enabled:
+                configure_chunk_blending(engine, robot, chunk_steps=config.chunk_size)
         if robot is not None and not getattr(robot, '_mlkdrg_checked', False):
             # One robot for every engine: check and meter its actions once.
             robot._mlkdrg_checked = True
             send = robot.send_action
+            observe = robot.get_observation
+
+            dump = ObservationDump.from_env()
+
+            def observed(*args, **kwargs):
+                observation = observe(*args, **kwargs)
+                meter.latest_observation = _jsonable({key: value for key, value in observation.items()
+                                                     if key.endswith('.pos')})
+                if dump is not None:
+                    dump.offer(observation, meter.active_model)
+                return observation
+
+            robot.get_observation = observed
 
             def checked_send(action):
                 invalid = _find_nonfinite_values(action)
@@ -228,6 +309,10 @@ def install_hooks(rollout_context, meter):
                     raise ValueError('Refusing a non-finite policy action: '
                                      + ', '.join(invalid))
                 meter.send()
+                meter.debug_sends += 1
+                if meter.debug_sends % 3 == 0:
+                    emit('action_debug', model=meter.active_model,
+                         observed=meter.latest_observation, commanded=_jsonable(action))
                 return send(action)
 
             robot.send_action = checked_send
@@ -282,6 +367,13 @@ def load_extra_model(cfg, ctx, path, meter):
         config.compile_model = False
     policy = rollout_context._load_pretrained_policy(config)
     validate_local_chunk_policy(policy)
+    rtc_config = getattr(cfg.inference, 'rtc', None)
+    if rtc_config is not None and rtc_config.enabled:
+        from lerobot.inference.rtc import supports_rtc_inference
+        if not supports_rtc_inference(policy):
+            raise ValueError('Selected policy does not support RTC guidance')
+        policy.config.rtc_config = rtc_config
+        policy.init_rtc_processor()
     policy = policy.to(cfg.device)
     policy.eval()
     preprocessor, postprocessor = make_pre_post_processors(
@@ -414,8 +506,15 @@ def run(cfg) -> int:
             torch.set_num_threads(min(4, os.cpu_count() or 1))
             cfg.use_torch_compile = False
             if not isinstance(cfg.inference, RTCInferenceConfig):
-                cfg.inference = RTCInferenceConfig(rtc=RTCConfig(enabled=False), queue_threshold=10)
-            cfg.inference.rtc.enabled = False
+                cfg.inference = RTCInferenceConfig(rtc=RTCConfig(enabled=True), queue_threshold=20)
+            cfg.inference.rtc.enabled = True
+            cfg.inference.rtc.mode = 'guided'
+            cfg.inference.rtc.execution_horizon = int(os.environ.get('ARM_STATION_SMOLVLA_RTC_HORIZON', '20'))
+            cfg.inference.queue_threshold = int(os.environ.get('ARM_STATION_SMOLVLA_RTC_QUEUE_THRESHOLD', '20'))
+            if not 0 < cfg.inference.rtc.execution_horizon < cfg.policy.chunk_size:
+                raise ValueError('RTC horizon must be positive and shorter than the prediction chunk')
+            if not 0 < cfg.inference.queue_threshold < cfg.policy.chunk_size:
+                raise ValueError('RTC queue threshold must be positive and shorter than the prediction chunk')
             cfg.policy.rtc_config = None
             cfg.policy.n_action_steps = cfg.policy.chunk_size
             cfg.rename_map = {**saved_camera_map(cfg.policy), **cfg.rename_map}
@@ -449,6 +548,7 @@ def _run(cfg, trt_owner=None) -> int:
     ctx = build_rollout_context(cfg, LinkedEvent(signals.shutdown_event))
     time_policy_calls(ctx.policy.policy, meter)
     first = os.environ.get('ARM_STATION_MODEL') or 'model'
+    meter.active_model = first
     contexts = {first: ctx.policy}
     skipped = {}
     for entry in json.loads(os.environ.get('ARM_STATION_MODELS') or '[]'):
@@ -513,6 +613,7 @@ def _run(cfg, trt_owner=None) -> int:
         controller._initial_task = chosen.inference.task
         chosen.inference.set_answer_observer(controller._on_query_answer)
         state['model'] = name
+        meter.active_model = name
         logger.info('Model %s selected', name)
 
     state['select'] = select

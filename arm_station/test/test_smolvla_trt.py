@@ -136,6 +136,24 @@ def test_policy_action_queue_resets_between_runs(policies):
     assert len(owner._runtime.calls) == 1
 
 
+def test_rtc_continuation_is_padded_and_weighted_in_model_coordinates(policies):
+    from lerobot.policies.rtc.configuration_rtc import RTCConfig
+    owner, (policy, _) = policies
+    owner.manifest['rtc_guidance'] = {'kind': 'exact_vjp'}
+    policy.config.rtc_config = RTCConfig(enabled=True, execution_horizon=20)
+    policy.init_rtc_processor()
+    assert policy.supports_rtc()
+    policy.predict_action_chunk(batch(), noise=torch.zeros(1, 40, 32),
+                                inference_delay=8, prev_chunk_left_over=torch.ones(20, 12))
+    inputs = owner._runtime.calls[-1][1]
+    assert inputs['previous_actions'].shape == (1, 40, 32)
+    np.testing.assert_array_equal(inputs['previous_actions'][:, :20, :12], 1)
+    np.testing.assert_array_equal(inputs['previous_actions'][:, :, 12:], 0)
+    np.testing.assert_array_equal(inputs['prefix_weights'][:, :8], 1)
+    np.testing.assert_array_equal(inputs['prefix_weights'][:, 20:], 0)
+    assert policy.last_rtc['guided'] and policy.last_rtc['kind'] == 'exact_vjp'
+
+
 def test_worker_installs_trt_before_loading_and_restores_hooks_on_failure(policies, monkeypatch):
     from commands import policy_worker, smolvla_trt
     import lerobot.rollout.context as context
@@ -152,7 +170,9 @@ def test_worker_installs_trt_before_loading_and_restores_hooks_on_failure(polici
         assert shared is owner
         assert cfg.device == 'cpu' and not cfg.use_torch_compile
         assert cfg.policy.n_action_steps == cfg.policy.chunk_size
-        assert not cfg.inference.rtc.enabled
+        assert cfg.inference.rtc.enabled
+        assert cfg.inference.rtc.mode == 'guided'
+        assert cfg.inference.rtc.execution_horizon == cfg.inference.queue_threshold == 20
         assert cfg.rename_map['observation.images.head'] == 'observation.images.camera1'
         loaded = context._load_pretrained_policy(cfg.policy)
         assert isinstance(loaded, TensorRTSmolVLAPolicy)

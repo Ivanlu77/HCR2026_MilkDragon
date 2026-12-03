@@ -17,6 +17,12 @@ def check(result):
     return result[1] if len(result) == 2 else result[1:]
 
 
+def rtc_gain(time, maximum):
+    """Guidance schedule in the policy's noise-at-one time convention."""
+    denominator = time*(1-time)
+    return maximum if denominator <= 0 else min((time*time+(1-time)**2)/denominator, maximum)
+
+
 class Buffer:
     def __init__(self, shape, dtype):
         self.shape = tuple(shape)
@@ -108,6 +114,7 @@ class SmolVLARuntime:
         self.root = Path(root)
         self.folder = self.root/'engines'/precision
         self.manifest = json.loads((self.root/'onnx/manifest.json').read_text())
+        self.rtc_enabled = self.manifest.get('rtc_guidance', {}).get('kind') == 'exact_vjp'
         self.logger = trt.Logger(trt.Logger.WARNING)
         self.runtime = trt.Runtime(self.logger)
         self.stream = check(cuda.cudaStreamCreate())
@@ -121,7 +128,8 @@ class SmolVLARuntime:
             self.prefill = Engine(self.folder/'shared/prefill.engine', self.runtime, self.stream)
             for task in self.manifest['tasks']:
                 self.states[task] = Engine(self.folder/task/'state_proj.engine', self.runtime, self.stream)
-                self.experts[task] = Engine(self.folder/task/'expert_step.engine', self.runtime, self.stream)
+                name = 'expert_rtc_step.engine' if self.rtc_enabled else 'expert_step.engine'
+                self.experts[task] = Engine(self.folder/task/name, self.runtime, self.stream)
         except BaseException:
             self.close()
             raise
@@ -136,7 +144,8 @@ class SmolVLARuntime:
         self.expert = self.experts[task]
         self.task = task
 
-    def predict(self, task, images, image_masks, tokens, language_mask, state, noise):
+    def predict(self, task, images, image_masks, tokens, language_mask, state, noise,
+                previous_actions=None, prefix_weights=None, max_guidance_weight=10.0):
         self.select_task(task)
         visual = self.vision.run({'images': images})['image_features']
         projected = self.state.run({'state': state})['state_embedding']
@@ -145,9 +154,22 @@ class SmolVLARuntime:
                                   'state_embedding': projected})
         actions = np.asarray(noise, dtype=np.float32).copy()
         steps = self.manifest['num_steps']
+        guided = previous_actions is not None
+        if guided and not self.rtc_enabled:
+            raise ValueError('This deployment has no exact-VJP RTC engines')
+        if self.rtc_enabled:
+            previous_actions = (np.zeros_like(actions) if previous_actions is None else
+                                np.asarray(previous_actions, dtype=np.float32))
+            prefix_weights = (np.zeros((1, actions.shape[1], 1), dtype=np.float32) if prefix_weights is None else
+                              np.asarray(prefix_weights, dtype=np.float32))
         for step in range(steps):
-            result = self.expert.run({**prefix, 'noisy_actions': actions,
-                                      'timestep': np.array([1-step/steps], dtype=np.float32)})
+            time = 1-step/steps
+            feed = {**prefix, 'noisy_actions': actions,
+                    'timestep': np.array([time], dtype=np.float32)}
+            if self.rtc_enabled:
+                feed.update(previous_actions=previous_actions, prefix_weights=prefix_weights,
+                            guidance_gain=np.array([rtc_gain(time, max_guidance_weight) if guided else 0], dtype=np.float32))
+            result = self.expert.run(feed)
             actions -= result['velocity'].numpy(self.stream)/steps
         return actions
 

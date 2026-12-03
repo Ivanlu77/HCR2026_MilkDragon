@@ -91,22 +91,49 @@ class TensorRTSmolVLAPolicy(SmolVLAPolicy):
                 or config.add_image_special_tokens or config.use_peft
                 or not config.use_cache or config.n_obs_steps != 1):
             raise ValueError('Unsupported TensorRT SmolVLA configuration')
-        if config.rtc_config is not None and config.rtc_config.enabled:
-            raise ValueError('TensorRT SmolVLA supports plain chunks, not RTC guidance')
+        if config.rtc_config is not None and config.rtc_config.enabled and not self.supports_rtc():
+            raise ValueError('This deployment has no exact-VJP RTC engines')
         config.device = 'cpu'
         config.compile_model = False
         self.rtc_processor = None
+        self.init_rtc_processor()
         self.reset()
 
     def supports_rtc(self):
-        return False
+        return self.owner.manifest.get('rtc_guidance', {}).get('kind') == 'exact_vjp'
 
     def activate(self):
         self.owner.activate(self.trt_task)
 
     def _get_action_chunk(self, batch, *, noise=None, **kwargs):
-        if kwargs.get('inference_delay', 0) or kwargs.get('prev_chunk_left_over') is not None:
-            raise ValueError('TensorRT SmolVLA cannot apply RTC guidance')
+        delay = kwargs.get('inference_delay', 0)
+        previous = kwargs.get('prev_chunk_left_over')
+        rtc_config = self.config.rtc_config
+        rtc_active = bool(rtc_config is not None and rtc_config.enabled and self.supports_rtc())
+        if (delay or previous is not None) and not rtc_active:
+            raise ValueError('TensorRT deployment cannot apply RTC guidance')
+        if not isinstance(delay, int) or isinstance(delay, bool) or delay < 0:
+            raise ValueError('RTC delay must be a nonnegative integer')
+        rtc_inputs = {}
+        horizon = 0
+        if previous is not None:
+            previous = torch.as_tensor(previous).detach().cpu().float()
+            if previous.ndim == 2:
+                previous = previous.unsqueeze(0)
+            if (previous.ndim != 3 or previous.shape[0] != 1
+                    or not 0 < previous.shape[1] <= self.config.chunk_size
+                    or previous.shape[2] not in (self.config.action_feature.shape[0], self.config.max_action_dim)
+                    or not torch.isfinite(previous).all()):
+                raise ValueError('Invalid RTC continuation shape or values')
+            horizon = min(rtc_config.execution_horizon, previous.shape[1])
+            padded = torch.zeros(1, self.config.chunk_size, self.config.max_action_dim)
+            padded[:, :previous.shape[1], :previous.shape[2]] = previous
+            weights = self.rtc_processor.get_prefix_weights(delay, horizon, self.config.chunk_size)
+            rtc_inputs = {'previous_actions': padded.numpy(),
+                          'prefix_weights': weights[None, :, None].numpy(),
+                          'max_guidance_weight': float(rtc_config.max_guidance_weight)}
+        self.last_rtc = {'enabled': rtc_active, 'guided': previous is not None,
+                         'inference_delay': delay, 'prefix_horizon': horizon}
         batch = {key: value.detach().cpu() if isinstance(value, torch.Tensor) else value
                  for key, value in batch.items()}
         missing = set(self.config.image_features)-batch.keys()
@@ -128,9 +155,14 @@ class TensorRTSmolVLAPolicy(SmolVLAPolicy):
             self.trt_task, images=torch.cat(images, dim=0).float().numpy(),
             image_masks=torch.stack(masks, dim=1).bool().numpy(),
             tokens=tokens.numpy(), language_mask=language_mask.numpy(),
-            state=state.numpy(), noise=np.asarray(noise, dtype=np.float32))
+            state=state.numpy(), noise=np.asarray(noise, dtype=np.float32), **rtc_inputs)
         if not np.isfinite(result).all():
             raise ValueError('TensorRT returned non-finite actions')
+        if previous is not None:
+            width = self.config.action_feature.shape[0]
+            error = result[:, :horizon, :width]-previous[:, :horizon, :width].numpy()
+            self.last_rtc['continuation_rmse'] = float(np.sqrt(np.mean(error**2)))
+            self.last_rtc['kind'] = 'exact_vjp'
         # Same slicing as the original SmolVLA policy; the saved postprocessor
         # then converts these normalized values to the robot's joint units.
         return torch.from_numpy(result[:, :, :self.config.action_feature.shape[0]].copy())

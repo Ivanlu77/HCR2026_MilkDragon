@@ -59,6 +59,8 @@ class Config:
     device: str = 'cuda'
     smolvla_backend: str = 'torch'  # torch or tensorrt; ACT keeps device above
     smolvla_trt_root: str = '~/HCR_ws/deployment/smolvla'
+    smolvla_rtc_horizon: int = 20
+    smolvla_rtc_queue_threshold: int = 20
     fps: int = 30
     camera_width: int = 640
     camera_height: int = 480
@@ -235,7 +237,7 @@ def ready_models(config):
             if (assets != root/'onnx'/task/'assets'
                     or not all((root/'engines/fp32'/part).is_file() for part in (
                         'shared/vision.engine', 'shared/prefill.engine',
-                        f'{task}/state_proj.engine', f'{task}/expert_step.engine'))):
+                        f'{task}/state_proj.engine', f'{task}/expert_rtc_step.engine'))):
                 continue
         if kind:
             ready[name] = kind
@@ -352,10 +354,13 @@ def worker_command(config, model, instruction=''):
         ))
     elif policy_type == 'smolvla' and config.smolvla_backend == 'tensorrt':
         controlled = ('--device=', '--inference.type=', '--inference.rtc.enabled=',
+                      '--inference.rtc.mode=', '--inference.rtc.execution_horizon=',
                       '--inference.queue_threshold=', '--use_torch_compile=', '--policy.n_action_steps=')
         command = [arg for arg in command if not arg.startswith(controlled)]
         command.extend(('--device=cpu', '--inference.type=rtc',
-                        '--inference.rtc.enabled=false', '--inference.queue_threshold=10',
+                        '--inference.rtc.enabled=true', '--inference.rtc.mode=guided',
+                        f'--inference.rtc.execution_horizon={config.smolvla_rtc_horizon}',
+                        f'--inference.queue_threshold={config.smolvla_rtc_queue_threshold}',
                         '--use_torch_compile=false',
                         f'--policy.n_action_steps={policy_config["chunk_size"]}'))
     return command
@@ -364,7 +369,9 @@ def worker_command(config, model, instruction=''):
 def inference_env(config):
     """Backend settings for every worker, including non-preloaded ones."""
     return {'ARM_STATION_SMOLVLA_BACKEND': config.smolvla_backend,
-            'ARM_STATION_SMOLVLA_TRT_ROOT': expand(config.smolvla_trt_root)}
+            'ARM_STATION_SMOLVLA_TRT_ROOT': expand(config.smolvla_trt_root),
+            'ARM_STATION_SMOLVLA_RTC_HORIZON': str(config.smolvla_rtc_horizon),
+            'ARM_STATION_SMOLVLA_RTC_QUEUE_THRESHOLD': str(config.smolvla_rtc_queue_threshold)}
 
 
 def _preloadable(config, kind):

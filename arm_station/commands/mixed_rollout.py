@@ -47,7 +47,8 @@ def _jsonable(value):
 class _NormalizedStateClampStep:
     """Clip raw state to the checkpoint's normalized range before normalization."""
 
-    def __init__(self, normalizer, *, limit: float, model_path: str):
+    def __init__(self, normalizer, *, limit: float, model_path: str,
+                 pin_below_std: float | None = None):
         import torch
 
         stats = normalizer._tensor_stats.get("observation.state", {})
@@ -71,6 +72,15 @@ class _NormalizedStateClampStep:
             raise ValueError("State clamp limit and checkpoint standard deviations must be valid")
         self.eps = float(normalizer.eps)
         self.limit = float(limit)
+        # Joints that never moved in the training data (e.g. the idle arm of a
+        # one-arm task) have a near-zero std: the model only ever saw them at
+        # normalized 0, and any live offset would saturate to +-limit. Feed
+        # those joints the training mean instead.
+        if pin_below_std is not None and (not math.isfinite(pin_below_std) or pin_below_std < 0):
+            raise ValueError("pin_below_std must be a finite non-negative value")
+        self.pinned = (
+            self.std < float(pin_below_std) if pin_below_std is not None
+            else torch.zeros_like(self.std, dtype=torch.bool))
 
     def __call__(self, transition):
         import torch
@@ -87,6 +97,8 @@ class _NormalizedStateClampStep:
         std = self.std.to(device=state.device, dtype=state.dtype)
         normalized = (state - mean) / (std + self.eps)
         clipped = normalized.clamp(min=-self.limit, max=self.limit)
+        if self.pinned.any():
+            clipped = torch.where(self.pinned.to(device=state.device), torch.zeros_like(clipped), clipped)
         # Return to raw joint units. The following saved normalizer step then maps
         # this clipped value back into [-limit, limit] for the model.
         clipped_raw = clipped * (std + self.eps) + mean
@@ -98,8 +110,14 @@ class _NormalizedStateClampStep:
         return new_transition
 
 
-def _enable_normalized_state_clamp(preprocessor, *, model_path: str, limit: float = 3.0) -> None:
-    """Clamp normalized state to a bounded range using this checkpoint's stats."""
+def _enable_normalized_state_clamp(preprocessor, *, model_path: str, limit: float = 3.0,
+                                   pin_below_std: float | None = None) -> None:
+    """
+    Clamp normalized state to a bounded range using this checkpoint's stats.
+
+    With ``pin_below_std``, state joints whose training std is below it (in
+    joint units) are fed the training mean.
+    """
     if any(isinstance(step, _NormalizedStateClampStep) for step in preprocessor.steps):
         return
 
@@ -110,14 +128,17 @@ def _enable_normalized_state_clamp(preprocessor, *, model_path: str, limit: floa
     if normalizer_index is None:
         raise ValueError("State clipping requires the saved NormalizerProcessorStep")
     normalizer = preprocessor.steps[normalizer_index]
-    clamp_step = _NormalizedStateClampStep(normalizer, limit=limit, model_path=model_path)
+    clamp_step = _NormalizedStateClampStep(normalizer, limit=limit, model_path=model_path,
+                                           pin_below_std=pin_below_std)
     preprocessor.steps.insert(normalizer_index, clamp_step)
+    pinned = [int(i) for i in clamp_step.pinned.nonzero().reshape(-1)]
     logger.info(
         "Normalized observation.state clamp enabled: clipped to [%.1f, %.1f] "
-        "using checkpoint stats from %s",
+        "using checkpoint stats from %s; pinned to the training mean: %s",
         -limit,
         limit,
         model_path,
+        pinned,
     )
     if _action_trace is not None:
         _action_trace.write(
@@ -125,6 +146,7 @@ def _enable_normalized_state_clamp(preprocessor, *, model_path: str, limit: floa
             normalized_limit=limit,
             state_key="observation.state",
             stats_model_path=model_path,
+            pinned_to_mean=pinned,
         )
 
 

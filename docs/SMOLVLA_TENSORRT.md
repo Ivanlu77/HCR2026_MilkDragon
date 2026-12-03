@@ -40,26 +40,34 @@ runs the vision encoder, prefill and ten expert steps on CUDA. The policy slices
 the 32-dimensional output back to 12 dimensions, then the original saved
 postprocessor converts normalized actions to joint units.
 
-The asynchronous `RTCInferenceEngine` runs in plain chunk mode with
-`rtc.enabled=false`, queue threshold 10 and a 40-action playback window.
-The original 10-action slice lasts only 333 ms at 30 Hz, shorter than the
-measured adapter inference. The queue uses capture-time alignment, discards
-elapsed predictions and blends six overlapping position targets; refill
-headroom adapts to observed latency. Gradient-based RTC guidance and
-torch.compile are disabled for this backend. The original pause/reset,
-dispatch gates, finite-action checks and return-to-start controller still own
-motion. ACT retains its existing CUDA policy and 20-step blending behavior.
+The asynchronous `RTCInferenceEngine` runs guided RTC
+(`rtc.enabled=true`, `rtc.mode=guided`) with a 40-action chunk. Each task's
+expert engine (`expert_rtc_step.engine`) has the exact vector-Jacobian product
+of the velocity network compiled in, so the new chunk is steered towards the
+actions still queued from the previous one instead of being spliced on. The
+worker passes the remaining actions and the measured inference delay to each
+asynchronous prediction. Execution horizon and queue threshold are both 20
+(`smolvla_rtc_horizon`, `smolvla_rtc_queue_threshold` in the config).
+torch.compile stays disabled. The original pause/reset, dispatch gates,
+finite-action checks and return-to-start controller still own motion. ACT
+retains its existing CUDA policy and 20-step blending behavior.
 
-Worker events report `inference_backend=tensorrt` and `rtc_guidance=false`.
+Worker events report `inference_backend=tensorrt`; `prediction` and
+`action_debug` events show each guided chunk and the actions dispatched.
 TensorRT allocations do not appear in `torch.cuda.memory_allocated()`, so its
 `gpu_mb` is device-wide used memory and `gpu_device_free_mb` is also reported.
 Stats also include `trt_resident_experts` and `trt_active_expert`.
 
-All-resident verification on the Orin Nano measured 2.79–2.92 GiB of free
-device memory and 0.066–0.100 ms to select another resident expert. Initial
-loading of all engines took 13.62 seconds, excluding Python imports,
-processors and hardware initialization. These are offline measurements;
-available unified memory also depends on other processes.
+All-resident verification with the RTC experts on the Orin Nano
+(2026-12-02, verify process alone) measured about 1.14 GiB of free device
+memory (each RTC expert engine is about 758 MiB) and 0.10–0.11 ms to select
+another resident expert. Initial activation took 10.9 seconds. A guided chunk
+took 490–500 ms warm (1.25 s for the first, cold call), i.e. about 15 frames at
+30 Hz; the asynchronous check saw a maximum delay of 15–16 frames against the
+20-frame threshold and no missing control ticks. These are offline
+measurements; available unified memory also depends on the navigation,
+vision and voice processes running alongside, which this test does not
+start.
 
 ## Offline verification
 

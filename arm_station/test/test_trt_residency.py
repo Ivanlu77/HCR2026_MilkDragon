@@ -78,3 +78,10 @@ def test_partial_preload_failure_releases_every_successful_engine(runtime_module
     assert len(created) == 7
     assert all(engine.closed == 1 for engine in created)
     assert destroyed == [42]
+
+
+def test_rtc_guidance_schedule_is_finite_at_noise_endpoint(runtime_module):
+    module, _, _ = runtime_module
+    assert module.rtc_gain(1.0, 10) == 10
+    assert module.rtc_gain(0.5, 10) == 2
+    assert module.rtc_gain(0.1, 10) == pytest.approx(9.111111111)

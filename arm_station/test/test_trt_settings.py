@@ -14,7 +14,7 @@ def config(tmp_path):
         assets = root/'onnx'/task/'assets'
         assets.mkdir(parents=True)
         (assets/'config.json').write_text(json.dumps({'type': 'smolvla', 'chunk_size': 40}))
-        for part in (f'{task}/state_proj.engine', f'{task}/expert_step.engine',
+        for part in (f'{task}/state_proj.engine', f'{task}/expert_rtc_step.engine',
                      'shared/vision.engine', 'shared/prefill.engine'):
             path = root/'engines/fp32'/part
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -24,13 +24,14 @@ def config(tmp_path):
     return cfg
 
 
-def test_trt_worker_disables_guidance_and_gpu_torch_processors(tmp_path):
+def test_trt_worker_enables_exact_guidance_with_cpu_processors(tmp_path):
     cfg = config(tmp_path)
     cfg.models['smolvla_table'].extra_args = [
         '--device=cuda', '--inference.type=sync', '--inference.rtc.enabled=true']
     command = settings.worker_command(cfg, 'smolvla_table')
-    for flag in ('--device=cpu', '--inference.type=rtc', '--inference.rtc.enabled=false',
-                 '--inference.queue_threshold=10', '--use_torch_compile=false', '--policy.n_action_steps=40'):
+    for flag in ('--device=cpu', '--inference.type=rtc', '--inference.rtc.enabled=true',
+                 '--inference.rtc.mode=guided', '--inference.rtc.execution_horizon=20',
+                 '--inference.queue_threshold=20', '--use_torch_compile=false', '--policy.n_action_steps=40'):
         assert command.count(flag) == 1
     assert '--device=cuda' not in command
     assert settings.inference_env(cfg)['ARM_STATION_SMOLVLA_BACKEND'] == 'tensorrt'
@@ -41,7 +42,7 @@ def test_trt_models_share_one_worker_and_missing_engines_are_not_ready(tmp_path)
     assert settings.preload_first(cfg) == 'smolvla_table'
     assert settings.preload_order(cfg, 'smolvla_table') == [
         'smolvla_table', 'smolvla_bin', 'smolvla_light', 'smolvla_box']
-    (Path(cfg.smolvla_trt_root)/'engines/fp32/bin/expert_step.engine').unlink()
+    (Path(cfg.smolvla_trt_root)/'engines/fp32/bin/expert_rtc_step.engine').unlink()
     assert 'smolvla_bin' not in settings.ready_models(cfg)
     assert [entry['name'] for entry in json.loads(settings.preload_env(cfg, 'smolvla_table')[
         'ARM_STATION_MODELS'])] == ['smolvla_light', 'smolvla_box']
