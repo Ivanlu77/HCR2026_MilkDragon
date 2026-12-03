@@ -59,6 +59,8 @@ class Config:
     device: str = 'cuda'
     smolvla_backend: str = 'torch'  # torch or tensorrt; ACT keeps device above
     smolvla_trt_root: str = '~/HCR_ws/deployment/smolvla'
+    smolvla_rtc_horizon: int = 20
+    smolvla_rtc_queue_threshold: int = 20
     fps: int = 30
     camera_width: int = 640
     camera_height: int = 480
@@ -251,7 +253,7 @@ def ready_models(config):
             if (assets != root/'onnx'/task/'assets'
                     or not all((root/'engines/fp32'/part).is_file() for part in (
                         'shared/vision.engine', 'shared/prefill.engine',
-                        f'{task}/state_proj.engine', f'{task}/expert_step.engine'))):
+                        f'{task}/state_proj.engine', f'{task}/expert_rtc_step.engine'))):
                 continue
         if kind:
             ready[name] = kind
@@ -485,7 +487,9 @@ def data_command(config, mode, name, task, model=''):
 def inference_env(config):
     """Backend settings for every worker, including non-preloaded ones."""
     return {'ARM_STATION_SMOLVLA_BACKEND': config.smolvla_backend,
-            'ARM_STATION_SMOLVLA_TRT_ROOT': expand(config.smolvla_trt_root)}
+            'ARM_STATION_SMOLVLA_TRT_ROOT': expand(config.smolvla_trt_root),
+            'ARM_STATION_SMOLVLA_RTC_HORIZON': str(config.smolvla_rtc_horizon),
+            'ARM_STATION_SMOLVLA_RTC_QUEUE_THRESHOLD': str(config.smolvla_rtc_queue_threshold)}
 
 
 def _preloadable(config, kind):

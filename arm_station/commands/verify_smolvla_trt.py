@@ -73,6 +73,9 @@ def load_policy(owner, task):
     config.pretrained_path = assets
     config.device = 'cpu'
     config.n_action_steps = config.chunk_size
+    if owner.manifest.get('rtc_guidance', {}).get('kind') == 'exact_vjp':
+        from lerobot.policies.rtc.configuration_rtc import RTCConfig
+        config.rtc_config = RTCConfig(enabled=True, execution_horizon=20)
     policy = TensorRTSmolVLAPolicy(config, owner)
     pre, post = make_pre_post_processors(
         policy_cfg=config, pretrained_path=assets,
@@ -92,7 +95,7 @@ def prepare(preprocessor, fixture):
     return preprocessor(batch)
 
 
-def fixture(preprocessor, task):
+def fixture(preprocessor, task, chunk_size, action_dim):
     normalizer = next(step for step in preprocessor.steps if type(step).__name__ == 'NormalizerProcessorStep')
     stats = normalizer._tensor_stats['observation.state']
     mean, std = stats['mean'].cpu().numpy(), stats['std'].cpu().numpy()
@@ -102,7 +105,7 @@ def fixture(preprocessor, task):
     return {'head': image, 'left_wrist': np.roll(image, 100, axis=1).copy(),
             'right_wrist': image[:, ::-1].copy(), 'state': state,
             'task': np.array(INSTRUCTIONS[task]),
-            'noise': np.random.default_rng(20261202).standard_normal((1, 40, 32)).astype(np.float32)}
+            'noise': np.random.default_rng(20261202).standard_normal((1, chunk_size, action_dim)).astype(np.float32)}
 
 
 def check_async(policy, pre, post, data):
@@ -120,10 +123,17 @@ def check_async(policy, pre, post, data):
     obs = dict(zip(keys, data['state']))
     obs.update({key: data[key] for key in ('head', 'left_wrist', 'right_wrist')})
     original = policy.predict_action_chunk
-    policy.predict_action_chunk = lambda batch: original(batch, noise=torch.from_numpy(data['noise']))
-    engine = RTCInferenceEngine(policy, pre, post, robot, RTCConfig(enabled=False), features,
-                                str(data['task']), 30, 'cpu', rtc_queue_threshold=10)
-    configure_chunk_blending(engine, robot, chunk_steps=policy.config.chunk_size)
+    guided_calls = []
+    def predict(batch, **kwargs):
+        if kwargs.get('prev_chunk_left_over') is not None:
+            guided_calls.append(kwargs['inference_delay'])
+        return original(batch, noise=torch.from_numpy(data['noise']), **kwargs)
+    policy.predict_action_chunk = predict
+    rtc = policy.config.rtc_config or RTCConfig(enabled=False)
+    engine = RTCInferenceEngine(policy, pre, post, robot, rtc, features,
+                                str(data['task']), 30, 'cpu', rtc_queue_threshold=20 if rtc.enabled else 10)
+    if not rtc.enabled:
+        configure_chunk_blending(engine, robot, chunk_steps=policy.config.chunk_size)
     try:
         engine.start()
         for _ in range(2):
@@ -162,7 +172,10 @@ def check_async(policy, pre, post, data):
         assert missing == 0, f'Async queue missed {missing} control ticks'
         engine.pause()
         engine.reset()
-        return {'resume_reset_cycles': 2, 'guidance_enabled': False, 'actuator_commands': 0,
+        if rtc.enabled:
+            assert guided_calls and max(guided_calls) > 0, 'RTC continuation was never used'
+        return {'resume_reset_cycles': 2, 'guidance_enabled': rtc.enabled, 'actuator_commands': 0,
+                'guided_calls': len(guided_calls), 'max_delay': max(guided_calls, default=0),
                 'control_ticks': 60, 'missing_ticks': missing, 'chunk_merge': engine._runtime.chunk_merge}
     finally:
         engine.stop()
@@ -195,7 +208,7 @@ def main():
                     resident_ids = current_ids
                 assert current_ids == resident_ids, 'Task switching replaced resident engines'
             path = args.fixtures/(task+'.npz')
-            data = fixture(pre, task) if args.generate else dict(np.load(path))
+            data = fixture(pre, task, policy.config.chunk_size, policy.config.max_action_dim) if args.generate else dict(np.load(path))
             prepared = prepare(pre, data)
             assert prepared['observation.state'].device.type == 'cpu'
             # The existing clamp round-trips through float32 raw joint units;
