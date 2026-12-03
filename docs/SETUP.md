@@ -125,7 +125,10 @@ Build with the system Python, not inside an activated venv:
 cd ~/HCR_ws
 source /opt/ros/jazzy/setup.bash
 sudo rosdep init 2>/dev/null; rosdep update
-rosdep install --from-paths src --ignore-src --rosdistro jazzy -y
+rosdep install --from-paths src/HCR2026_MilkDragon \
+  src/HCR2026_MilkDragon/xlerobot_interfaces \
+  src/HCR2026_MilkDragon/identification \
+  src/HCR2026_MilkDragon/arm_station --ignore-src --rosdistro jazzy -y
 colcon build --symlink-install \
   --base-paths src src/HCR2026_MilkDragon/xlerobot_interfaces \
     src/HCR2026_MilkDragon/identification \

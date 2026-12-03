@@ -120,7 +120,10 @@ if $deps; then
         source "$ROS_SETUP"
         [[ -d /etc/ros/rosdep/sources.list.d ]] || sudo rosdep init
         rosdep update
-        (cd "$WS" && rosdep install --from-paths "src/$REPO_NAME" --ignore-src \
+        # rosdep stops recursion at package.xml: list nested packages explicitly.
+        (cd "$WS" && rosdep install --from-paths "src/$REPO_NAME" \
+            "src/$REPO_NAME/xlerobot_interfaces" \
+            "src/$REPO_NAME/identification" "src/$REPO_NAME/arm_station" --ignore-src \
             --rosdistro jazzy -y) || warn "rosdep could not install everything"
     fi
 fi
@@ -136,7 +139,11 @@ setup_main_python() {
     "$py" -m pip install -q --upgrade pip
     say "venv: wheel servo SDK, voice, gaze"
     "$py" -m pip install -q ftservo-python-sdk==2.0.1
-    "$py" -m pip install -q -r "$REPO/voice/requirements.txt"
+    # openWakeWord 0.6 needs download_models(), but its TFLite dependency
+    # has no Python 3.12 wheel. This robot uses the ONNX backend only.
+    "$py" -m pip install -q --no-deps openwakeword==0.6.0
+    "$py" -m pip install -q requests scipy scikit-learn tqdm
+    "$py" -m pip install -q -r <(sed '/^openwakeword/d' "$REPO/voice/requirements.txt")
     "$py" -m pip install -q mediapipe==1.1.1
     "$py" "$REPO/voice/download_models.py"
     "$py" "$REPO/gaze/download_models.py"
