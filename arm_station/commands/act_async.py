@@ -1,12 +1,12 @@
-"""Align and blend local asynchronous position chunks at the control cursor."""
+"""Align and blend local asynchronous ACT chunks at the control cursor."""
 
 from copy import deepcopy
 from dataclasses import replace
 import time
 
 
-def configure_chunk_blending(engine, robot, *, steps=6, weight=0.5, chunk_steps=20):
-    """Blend overlapping position targets (ACT defaults to 20-step chunks).
+def configure_chunk_blending(engine, robot, *, steps=6, weight=0.5):
+    """Blend overlapping position targets from successive 20-step chunks.
 
     LeRobot's local RTC worker makes its request on a background thread. Its
     default chunk mode appends predictions. Capture the queue cursor on the
@@ -17,10 +17,10 @@ def configure_chunk_blending(engine, robot, *, steps=6, weight=0.5, chunk_steps=
     features = tuple(robot.action_features)
     if (not features or any(not name.endswith('.pos') for name in features)
             or len(features) != engine._canonical_action_dim
-            or engine._policy_spec.execution_steps != chunk_steps):
-        raise ValueError(f'Chunk blending requires {chunk_steps} position actions per chunk')
-    if not 0 < steps <= chunk_steps or not 0 < weight <= 1:
-        raise ValueError('Invalid position blend window or weight')
+            or engine._policy_spec.execution_steps != 20):
+        raise ValueError('ACT blending requires 20 position actions per chunk')
+    if not 0 < steps <= 20 or not 0 < weight <= 1:
+        raise ValueError('Invalid ACT blend window or weight')
 
     runtime.chunk_merge = 'aligned'
     runtime.blend_steps = steps

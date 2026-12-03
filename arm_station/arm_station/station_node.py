@@ -305,7 +305,7 @@ class ArmStation(Node):
                 continue
             first = settings.preload_first(self.config)
             if not first:
-                self._preload_note('no supported model to preload')
+                self._preload_note('no ACT model to preload')
                 continue
             problem = self._load(first)
             if problem:
@@ -543,9 +543,7 @@ class ArmStation(Node):
             stamp = f'{datetime.now():%Y%m%d_%H%M%S}_{model}'
             policy = settings.model_table(self.config)[model]
             env = {'ACTION_TRACE_PATH': str(
-                self.log_dir / f'{stamp}_action_trace.jsonl'),
-                   'ARM_STATION_MODEL': model}
-            env.update(settings.inference_env(self.config))
+                self.log_dir / f'{stamp}_action_trace.jsonl')}
             names = [model]
             if self.config.preload_models:
                 env.update(settings.preload_env(self.config, model))

@@ -42,8 +42,7 @@ else on stdout or stderr is LeRobot's log.
 Built on LeRobot's ``RolloutController`` (``lerobot.rollout``), with the
 safety hooks of ``mixed_rollout``: the state clamp to the checkpoint's
 range and no non-finite action ever sent. ACT uses local asynchronous
-20-action chunks with aligned overlap blending. TensorRT SmolVLA uses the
-same position alignment with a 40-action prediction window and no RTC guidance.
+20-action chunks with aligned overlap blending.
 """
 
 from __future__ import annotations
@@ -159,7 +158,7 @@ def time_policy_calls(policy, meter):
     def timed(*args, **kwargs):
         start = time.perf_counter()
         result = original(*args, **kwargs)
-        if getattr(policy, 'backend', '') != 'tensorrt' and torch.cuda.is_available():
+        if torch.cuda.is_available():
             torch.cuda.synchronize()
         meter.call((time.perf_counter() - start) * 1000.0)
         return result
@@ -210,11 +209,6 @@ def install_hooks(rollout_context, meter):
             if not isinstance(engine, RTCInferenceEngine) or robot is None:
                 raise ValueError('ACT requires local asynchronous chunk inference')
             configure_chunk_blending(engine, robot)
-        elif getattr(policy, 'backend', '') == 'tensorrt':
-            from lerobot.inference.rtc import RTCInferenceEngine
-            if not isinstance(engine, RTCInferenceEngine) or robot is None:
-                raise ValueError('TensorRT SmolVLA requires local asynchronous chunk inference')
-            configure_chunk_blending(engine, robot, chunk_steps=config.chunk_size)
         if robot is not None and not getattr(robot, '_mlkdrg_checked', False):
             # One robot for every engine: check and meter its actions once.
             robot._mlkdrg_checked = True
@@ -365,12 +359,7 @@ def serve_commands(controller, ctx, state):
                 if controller.running or state['returning']:
                     emit('ack', cmd=name, ok=False, error='ALREADY_RUNNING')
                     continue
-                try:
-                    state['select'](model)
-                except Exception as exc:
-                    logger.exception('Cannot select model %s', model)
-                    emit('ack', cmd=name, ok=False, error=f'BACKEND_SWITCH_FAILED: {exc}', model=model)
-                    continue
+                state['select'](model)
             duration = max(float(command.get('duration_s') or 0.0), 0.0)
             task = str(command.get('task') or '')
             ctx.runtime.cfg.duration = duration
@@ -396,40 +385,6 @@ def serve_commands(controller, ctx, state):
 
 
 def run(cfg) -> int:
-    """Own the shared TensorRT runtime for the entire worker lifetime."""
-    import lerobot.rollout.context as rollout_context
-    original_loader = rollout_context._load_pretrained_policy
-    original_factory = rollout_context.create_inference_engine
-    owner = None
-    try:
-        backend = os.environ.get('ARM_STATION_SMOLVLA_BACKEND', 'torch')
-        if backend not in ('torch', 'tensorrt'):
-            raise ValueError(f'Unknown SmolVLA backend: {backend}')
-        if cfg.policy.type == 'smolvla' and backend == 'tensorrt':
-            from commands.smolvla_trt import install_loader, saved_camera_map
-            from lerobot.inference.factory import RTCInferenceConfig
-            from lerobot.policies.rtc.configuration_rtc import RTCConfig
-            cfg.device = 'cpu'  # CPU processors, TensorRT owns CUDA model execution.
-            import torch
-            torch.set_num_threads(min(4, os.cpu_count() or 1))
-            cfg.use_torch_compile = False
-            if not isinstance(cfg.inference, RTCInferenceConfig):
-                cfg.inference = RTCInferenceConfig(rtc=RTCConfig(enabled=False), queue_threshold=10)
-            cfg.inference.rtc.enabled = False
-            cfg.policy.rtc_config = None
-            cfg.policy.n_action_steps = cfg.policy.chunk_size
-            cfg.rename_map = {**saved_camera_map(cfg.policy), **cfg.rename_map}
-            root = os.environ.get('ARM_STATION_SMOLVLA_TRT_ROOT', '~/HCR_ws/deployment/smolvla')
-            owner, _ = install_loader(rollout_context, root)
-        return _run(cfg, owner)
-    finally:
-        rollout_context._load_pretrained_policy = original_loader
-        rollout_context.create_inference_engine = original_factory
-        if owner is not None:
-            owner.close()
-
-
-def _run(cfg, trt_owner=None) -> int:
     """Load, serve commands, unload. Returns the exit code."""
     import torch
     from lerobot.rollout import (
@@ -473,8 +428,6 @@ def _run(cfg, trt_owner=None) -> int:
              'model': first, 'models': list(contexts), 'returning': False}
 
     def gpu_mb():
-        if trt_owner is not None:
-            return trt_owner.memory_stats()['gpu_device_used_mb']
         return (torch.cuda.memory_allocated() / 2**20
                 if torch.cuda.is_available() else 0.0)
 
@@ -506,8 +459,6 @@ def _run(cfg, trt_owner=None) -> int:
     def select(name):
         """Make ``name`` the model the next run uses (none is running)."""
         chosen = contexts[name]
-        if hasattr(chosen.policy, 'activate'):
-            chosen.policy.activate()
         ctx.policy = chosen
         strategy._engine = chosen.inference
         controller._initial_task = chosen.inference.task
@@ -518,12 +469,8 @@ def _run(cfg, trt_owner=None) -> int:
     state['select'] = select
     warm = {name: warm_up(ctx, policy_context.inference, meter)
             for name, policy_context in contexts.items()}
-    if hasattr(ctx.policy.policy, 'activate'):
-        ctx.policy.policy.activate()
     position = ctx.hardware.initial_position or {}
     emit('loaded', load_s=round(time.monotonic() - started, 2),
-         inference_backend='tensorrt' if trt_owner is not None else 'torch',
-         rtc_guidance=bool(getattr(getattr(cfg.inference, 'rtc', None), 'enabled', False)),
          policy_type=cfg.policy.type, gpu_mb=round(gpu_mb(), 1),
          models=list(contexts), model=first, skipped=skipped, warm_up_s=warm,
          chunk_merge={name: getattr(getattr(policy_context.inference,
@@ -542,8 +489,6 @@ def _run(cfg, trt_owner=None) -> int:
             calls_hz, sends_hz, last_ms = meter.rates()
             since = state['running_since']
             emit('stats', gpu_mb=round(gpu_mb(), 1),
-                 inference_backend='tensorrt' if trt_owner is not None else 'torch',
-                 **(trt_owner.memory_stats() if trt_owner is not None else {}),
                  gpu_reserved_mb=round(torch.cuda.memory_reserved() / 2**20
                                        if torch.cuda.is_available() else 0, 1),
                  rss_mb=round(rss, 1), cpu_percent=round(cpu, 1),

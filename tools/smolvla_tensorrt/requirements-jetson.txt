@@ -1,6 +1,0 @@
-# Keep JetPack's TensorRT and the existing CUDA PyTorch installation.
-transformers==5.22.2
-accelerate==1.16.0
-num2words==0.5.14
-onnx==1.23.2
-# cuda-bindings 13.4.4, numpy 2.2.6, safetensors 0.8.0 already on this Jetson.
