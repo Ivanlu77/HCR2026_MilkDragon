@@ -19,6 +19,9 @@ def load(path):
     """
     Return ``{operation: template}`` from the file at ``path``.
 
+    A key may also be ``OPERATION@waypoint``: the sentence for that
+    operation at that waypoint only (``PICK_TO_TRAY@box``), when two tasks
+    share an operation but were trained with different sentences.
     A missing file gives no templates. Unknown operations and empty
     templates are an error, so a typo does not go unnoticed.
     """
@@ -30,7 +33,7 @@ def load(path):
         raise ValueError(f'{path}: expected "OPERATION: sentence" lines')
     table = {}
     for operation, template in data.items():
-        if operation not in OPERATIONS:
+        if str(operation).split('@')[0] not in OPERATIONS:
             raise ValueError(f'{path}: unknown operation {operation!r}')
         if not isinstance(template, str) or not template.strip():
             raise ValueError(f'{path}: {operation} has no sentence')
@@ -42,10 +45,11 @@ def instruction(table, operation, object_name='', place=''):
     """
     Return the sentence for one operation, or '' if there is none.
 
+    The sentence for ``OPERATION@place`` wins over the operation's own.
     ``{object}`` and ``{place}`` in the template are filled in; other
     braces are kept as they are.
     """
-    template = table.get(operation, '')
+    template = table.get(f'{operation}@{place}', '') or table.get(operation, '')
     if not template:
         return ''
     values = {

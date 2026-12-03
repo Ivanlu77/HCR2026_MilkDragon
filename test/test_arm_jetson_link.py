@@ -84,12 +84,32 @@ def test_instructions_refuse_unknown_operations_and_empty_sentences(tmp_path):
         arm_instructions.load(path)
 
 
+def test_a_waypoint_sentence_wins_over_the_operations_own(tmp_path):
+    path = tmp_path / 'arm.yaml'
+    path.write_text('PICK_TO_TRAY: From the table.\n'
+                    'PICK_TO_TRAY@box: From the box.\n')
+    table = arm_instructions.load(path)
+    assert arm_instructions.instruction(
+        table, 'PICK_TO_TRAY', '', 'box') == 'From the box.'
+    assert arm_instructions.instruction(
+        table, 'PICK_TO_TRAY', '', 'table') == 'From the table.'
+    path.write_text('PICK_TO_TRAI@box: From the box.\n')
+    with pytest.raises(ValueError):
+        arm_instructions.load(path)
+
+
 def test_the_packaged_instructions_cover_every_operation():
     from pathlib import Path
     path = Path(__file__).resolve().parents[1] / 'config' / (
         'arm_instructions.yaml')
-    assert set(arm_instructions.load(path)) == set(
+    table = arm_instructions.load(path)
+    assert {key.split('@')[0] for key in table} == set(
         arm_instructions.OPERATIONS)
+    # The four tasks' sentences, as in their training data.
+    assert arm_instructions.instruction(table, 'PICK_TO_TRAY', '', 'box') == (
+        'Open the box and move the vial from box to platform.')
+    assert arm_instructions.instruction(table, 'PICK_TO_TRAY', '', 'table') == (
+        'Pick and place the vial from the table to the platform.')
 
 
 # ---- robot_state -------------------------------------------------------

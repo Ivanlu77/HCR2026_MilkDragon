@@ -69,15 +69,15 @@ models:
   light:                         # act_data1126_h200, recording_dual_so101_light
     path: ~/HCR_ws/src/HCR2026_MilkDragon/checkpoints/light
     duration_s: 30
-    instruction: "Press the light switch."
+    instruction: "Reach and switch off the light."
   bin:                           # act_data1126_h200, recording_dual_so101_bin
     path: ~/HCR_ws/src/HCR2026_MilkDragon/checkpoints/bin
     duration_s: 40
-    instruction: "Pick up the rubbish from the platform and drop it in the bin."
+    instruction: "Throw the trash from the platform to the bin."
   box:                           # act_data1126_h200, recording_dual_so101_box
     path: ~/HCR_ws/src/HCR2026_MilkDragon/checkpoints/box
     duration_s: 60
-    instruction: "box"
+    instruction: "Open the box and move the vial from box to platform."
 
 # The model each arm operation of a task uses ("" : none, refused with
 # NO_POLICY).

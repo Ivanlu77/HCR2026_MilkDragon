@@ -57,15 +57,15 @@ models:
   light:
     path: ~/arm_models/light
     duration_s: 30
-    instruction: "Press the light switch."
+    instruction: "Reach and switch off the light."
   bin:
     path: ~/arm_models/bin
     duration_s: 40
-    instruction: "Pick up the rubbish from the platform and drop it in the bin."
+    instruction: "Throw the trash from the platform to the bin."
   box:
     path: ~/arm_models/box
     duration_s: 60
-    instruction: "box"
+    instruction: "Open the box and move the vial from box to platform."
 
 # The model each arm operation of a task uses. An operation without one
 # ("") is refused with NO_POLICY.
