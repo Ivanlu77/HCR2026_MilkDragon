@@ -89,6 +89,7 @@ export const ERROR_TEXT = {
   EPISODE_TIME_UP: ['The episode reached its time limit and was saved', '这一条到了时长上限，已自动保存'],
   DAGGER_NOT_AUTONOMOUS: ['The policy is not acting', '策略没有在执行'], DAGGER_NOT_PAUSED: ['Pause first', '先暂停'], DAGGER_NOT_CORRECTING: ['Not correcting', '没有在纠正'],
   ALREADY_RUNNING: ['Already running', '已经在运行了'],
+  DAGGER_ACT_ONLY: ['DAgger runs ACT models only', 'DAgger 只支持 ACT 模型'],
   UNKNOWN_COMMAND: ['Unknown command', '未知指令'], BAD_DURATION: ['The duration is not a number', '时长不是数字'],
   NOT_WAITING: 'Not waiting for a user confirmation', NOT_FAILED: 'Not in the failed state', NO_ACTIVE_TASK: 'No task is running',
 };

@@ -1020,9 +1020,15 @@ class ArmStation(Node):
             return 'BAD_DATASET_NAME'
         if not str(command.get('task', '')).strip():
             return 'NO_TASK'
-        if mode == 'dagger' and str(command.get('model', '')) not in (
-                settings.ready_models(self.config)):
-            return 'NO_POLICY'
+        if mode == 'dagger':
+            kind = settings.ready_models(self.config).get(
+                str(command.get('model', '')))
+            if not kind:
+                return 'NO_POLICY'
+            if kind != 'act':
+                # The data worker runs ACT as the policy worker does; other
+                # kinds' inference settings are not carried over.
+                return 'DAGGER_ACT_ONLY'
         if self.estop_latched:
             return 'ESTOP_LATCHED'
         if self.stop_active:

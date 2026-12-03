@@ -184,8 +184,9 @@ export function update() {
   $('d-state').className = 'state-tag ' + (!station || state === 'FAILED' ? 'error' : open ? 'ok' : '');
   for (const b of $('d-mode').children) { b.classList.toggle('on', b.dataset.mode === form.mode); b.disabled = open; }
   $('d-model-field').hidden = form.mode !== 'dagger';
-  const models = Object.entries((station && station.models) || {}).filter(([, m]) => m.type);
-  if (!form.model && models.length) { form.model = models[0][0]; fillTask(); }
+  // DAgger runs ACT models (their inference settings are the policy worker's).
+  const models = Object.entries((station && station.models) || {}).filter(([, m]) => m.type === 'act');
+  if ((!form.model || !models.some(([name]) => name === form.model)) && models.length) { form.model = models[0][0]; form.taskEdited = false; fillTask(); }
   draw('d-model', models.map(([name, m]) => `<option value="${esc(name)}" ${name === form.model ? 'selected' : ''}>${esc(modelName(name))} (${esc(m.type)})</option>`).join(''));
   draw('d-names', ((station && station.datasets) || []).map(s => `<option value="${esc(s.name)}">`).join(''));
   for (const id of ['d-model', 'd-name', 'd-task']) $(id).disabled = open;
