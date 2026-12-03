@@ -15,7 +15,7 @@ import {$, T, draw, errorText, esc, explain, modelName, notice, post, store} fro
 import * as camera from './camera.js';
 
 const KEY = 'mlkdrg-data';
-const form = {mode: 'record', name: 'jay/', task: '', model: '', taskEdited: false};
+const form = {mode: 'record', name: 'jay/', task: '', model: '', taskEdited: false, nameEdited: false};
 try { Object.assign(form, JSON.parse(localStorage.getItem(KEY) || '{}')); } catch (e) { /* private mode */ }
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify(form)); } catch (e) { /* private mode */ } };
 let sending = false;
@@ -110,10 +110,10 @@ export function build() {
   $('d-mode').addEventListener('click', e => {
     const b = e.target.closest('[data-mode]');
     if (!b) return;
-    form.mode = b.dataset.mode; form.taskEdited = false; save(); fillTask(); update();
+    form.mode = b.dataset.mode; form.taskEdited = form.nameEdited = false; save(); fillTask(); update();
   });
-  $('d-model').addEventListener('change', e => { form.model = e.target.value; form.taskEdited = false; save(); fillTask(); });
-  $('d-name').addEventListener('input', e => { form.name = e.target.value.trim(); save(); });
+  $('d-model').addEventListener('change', e => { form.model = e.target.value; form.taskEdited = form.nameEdited = false; save(); fillTask(); });
+  $('d-name').addEventListener('input', e => { form.name = e.target.value.trim(); form.nameEdited = true; save(); });
   $('d-task').addEventListener('change', e => { form.task = e.target.value; form.taskEdited = true; save(); });
   $('d-name').value = form.name;
   $('d-task').value = form.task;
@@ -146,14 +146,21 @@ function data() {
 
 function fillTask() {
   const {station} = data();
-  if (form.taskEdited || !station) return;
-  if (form.mode === 'dagger') {
-    // The model's task from its name (table, light_2, smolvla_bin ...), else its own sentence.
-    const task = TASKS.find(([key]) => form.model.split(/[^a-z]+/).includes(key));
+  if (!station || form.mode !== 'dagger') return;
+  // The model's task from its name (table, light_2, smolvla_bin ...), else its own sentence.
+  const task = TASKS.find(([key]) => form.model.split(/[^a-z]+/).includes(key));
+  if (!form.taskEdited) {
     const m = (station.models || {})[form.model];
     const sentence = task ? task[3] : (m && SENTENCES.includes(m.instruction) ? m.instruction : '');
-    if (sentence) { form.task = sentence; $('d-task').value = sentence; save(); }
+    if (sentence) { form.task = sentence; $('d-task').value = sentence; }
   }
+  if (!form.nameEdited && task) {
+    // The dataset after the task too (rollout_ is added by the station),
+    // so another task's corrections do not land in the last one's dataset.
+    const owner = form.name.split('/')[0] || 'jay';
+    form.name = `${owner}/dagger_${task[0]}`; $('d-name').value = form.name;
+  }
+  save();
 }
 
 async function open() {
@@ -205,7 +212,7 @@ export function update() {
   $('d-model-field').hidden = form.mode !== 'dagger';
   // DAgger runs a model as the policy worker does: ACT, or SmolVLA on TensorRT.
   const models = Object.entries((station && station.models) || {}).filter(([, m]) => m.dagger != null ? m.dagger : m.type === 'act');
-  if ((!form.model || !models.some(([name]) => name === form.model)) && models.length) { form.model = models[0][0]; form.taskEdited = false; fillTask(); }
+  if ((!form.model || !models.some(([name]) => name === form.model)) && models.length) { form.model = models[0][0]; form.taskEdited = form.nameEdited = false; fillTask(); }
   draw('d-model', models.map(([name, m]) => `<option value="${esc(name)}" ${name === form.model ? 'selected' : ''}>${esc(modelName(name))} (${esc(m.type)})</option>`).join(''));
   draw('d-names', ((station && station.datasets) || []).map(s => `<option value="${esc(s.name)}">`).join(''));
   for (const id of ['d-model', 'd-name', 'd-task']) $(id).disabled = open;

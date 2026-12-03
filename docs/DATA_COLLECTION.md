@@ -67,6 +67,9 @@ ssh with `arm_ssh_key`).
 2. Choose the mode, the dataset (`owner/name`) and the task sentence:
    **use the same sentence as the training data** of that task. For
    DAgger choose the model; a DAgger name gets `rollout_` in front.
+   Choosing a DAgger model also fills in its task sentence and the
+   dataset `owner/dagger_<task>` (e.g. `jay/dagger_bin`, recorded as
+   `rollout_dagger_bin`), unless you have typed your own name since.
 3. *Open session*. The station unloads the policy (preloaded models
    too), connects the arms and cameras, and for DAgger loads the model
    (about a minute). In record mode the leaders are first moved to where
