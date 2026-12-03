@@ -487,6 +487,48 @@ def serve_commands(controller, ctx, state):
     controller.stop()     # end of stdin: arm_station has gone
 
 
+def setup_smolvla_tensorrt(cfg, rollout_context):
+    """
+    Make a SmolVLA config run on the shared TensorRT runtime, as deployed.
+
+    With ``ARM_STATION_SMOLVLA_BACKEND=tensorrt`` and a SmolVLA policy:
+    CPU processors, guided RTC over whole chunks (horizon and queue
+    threshold from ``ARM_STATION_SMOLVLA_RTC_*``), the checkpoint's camera
+    renaming, and LeRobot's policy loader replaced so that the policy runs
+    on TensorRT. Call before ``build_rollout_context``. Returns the runtime
+    owner (close it when done), or None for any other policy or backend.
+    Used by the policy worker and by the data worker's DAgger.
+    """
+    backend = os.environ.get('ARM_STATION_SMOLVLA_BACKEND', 'torch')
+    if backend not in ('torch', 'tensorrt'):
+        raise ValueError(f'Unknown SmolVLA backend: {backend}')
+    if cfg.policy.type != 'smolvla' or backend != 'tensorrt':
+        return None
+    from commands.smolvla_trt import install_loader, saved_camera_map
+    from lerobot.inference.factory import RTCInferenceConfig
+    from lerobot.policies.rtc.configuration_rtc import RTCConfig
+    cfg.device = 'cpu'  # CPU processors, TensorRT owns CUDA model execution.
+    import torch
+    torch.set_num_threads(min(4, os.cpu_count() or 1))
+    cfg.use_torch_compile = False
+    if not isinstance(cfg.inference, RTCInferenceConfig):
+        cfg.inference = RTCInferenceConfig(rtc=RTCConfig(enabled=True), queue_threshold=20)
+    cfg.inference.rtc.enabled = True
+    cfg.inference.rtc.mode = 'guided'
+    cfg.inference.rtc.execution_horizon = int(os.environ.get('ARM_STATION_SMOLVLA_RTC_HORIZON', '20'))
+    cfg.inference.queue_threshold = int(os.environ.get('ARM_STATION_SMOLVLA_RTC_QUEUE_THRESHOLD', '20'))
+    if not 0 < cfg.inference.rtc.execution_horizon < cfg.policy.chunk_size:
+        raise ValueError('RTC horizon must be positive and shorter than the prediction chunk')
+    if not 0 < cfg.inference.queue_threshold < cfg.policy.chunk_size:
+        raise ValueError('RTC queue threshold must be positive and shorter than the prediction chunk')
+    cfg.policy.rtc_config = None
+    cfg.policy.n_action_steps = cfg.policy.chunk_size
+    cfg.rename_map = {**saved_camera_map(cfg.policy), **cfg.rename_map}
+    root = os.environ.get('ARM_STATION_SMOLVLA_TRT_ROOT', '~/HCR_ws/deployment/smolvla')
+    owner, _ = install_loader(rollout_context, root)
+    return owner
+
+
 def run(cfg) -> int:
     """Own the shared TensorRT runtime for the entire worker lifetime."""
     import lerobot.rollout.context as rollout_context
@@ -494,32 +536,7 @@ def run(cfg) -> int:
     original_factory = rollout_context.create_inference_engine
     owner = None
     try:
-        backend = os.environ.get('ARM_STATION_SMOLVLA_BACKEND', 'torch')
-        if backend not in ('torch', 'tensorrt'):
-            raise ValueError(f'Unknown SmolVLA backend: {backend}')
-        if cfg.policy.type == 'smolvla' and backend == 'tensorrt':
-            from commands.smolvla_trt import install_loader, saved_camera_map
-            from lerobot.inference.factory import RTCInferenceConfig
-            from lerobot.policies.rtc.configuration_rtc import RTCConfig
-            cfg.device = 'cpu'  # CPU processors, TensorRT owns CUDA model execution.
-            import torch
-            torch.set_num_threads(min(4, os.cpu_count() or 1))
-            cfg.use_torch_compile = False
-            if not isinstance(cfg.inference, RTCInferenceConfig):
-                cfg.inference = RTCInferenceConfig(rtc=RTCConfig(enabled=True), queue_threshold=20)
-            cfg.inference.rtc.enabled = True
-            cfg.inference.rtc.mode = 'guided'
-            cfg.inference.rtc.execution_horizon = int(os.environ.get('ARM_STATION_SMOLVLA_RTC_HORIZON', '20'))
-            cfg.inference.queue_threshold = int(os.environ.get('ARM_STATION_SMOLVLA_RTC_QUEUE_THRESHOLD', '20'))
-            if not 0 < cfg.inference.rtc.execution_horizon < cfg.policy.chunk_size:
-                raise ValueError('RTC horizon must be positive and shorter than the prediction chunk')
-            if not 0 < cfg.inference.queue_threshold < cfg.policy.chunk_size:
-                raise ValueError('RTC queue threshold must be positive and shorter than the prediction chunk')
-            cfg.policy.rtc_config = None
-            cfg.policy.n_action_steps = cfg.policy.chunk_size
-            cfg.rename_map = {**saved_camera_map(cfg.policy), **cfg.rename_map}
-            root = os.environ.get('ARM_STATION_SMOLVLA_TRT_ROOT', '~/HCR_ws/deployment/smolvla')
-            owner, _ = install_loader(rollout_context, root)
+        owner = setup_smolvla_tensorrt(cfg, rollout_context)
         return _run(cfg, owner)
     finally:
         rollout_context._load_pretrained_policy = original_loader

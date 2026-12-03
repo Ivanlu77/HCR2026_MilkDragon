@@ -291,6 +291,65 @@ def test_silent_leaders_end_a_correction():
     assert control.discard_next and events.requests == ['correction']
 
 
+def test_takeover_pauses_then_starts_the_correction_once_paused():
+    control, events, dataset, teleop = make_control()
+    assert control.handle({'cmd': 'takeover'}) == (True, '')
+    assert events.requests == ['pause_resume']
+    assert control.status()['next'] == 'correct'
+    assert control.follow_up() is None          # still autonomous: wait
+    events.phase.value = 'paused'               # LeRobot took the pause
+    assert control.follow_up() == {'cmd': 'correct', 'ok': True, 'error': '',
+                                   'phase': 'PAUSED'}
+    assert events.requests == ['pause_resume', 'correction']
+    assert control.follow_up() is None and control.status()['next'] == ''
+
+
+def test_takeover_with_silent_leaders_stays_paused():
+    control, events, dataset, teleop = make_control()
+    control.handle({'cmd': 'takeover'})
+    events.phase.value = 'paused'
+    teleop.stale = True
+    assert control.follow_up()['error'] == 'LEADER_SILENT'
+    assert events.requests == ['pause_resume'] and control.then is None
+
+
+def test_giveback_saves_then_gives_the_arms_back_once_saved():
+    control, events, dataset, teleop = make_control()
+    events.phase.value = 'correcting'
+    dataset.add_frame({})
+    assert control.handle({'cmd': 'giveback'}) == (True, '')
+    assert events.requests == ['correction'] and not control.discard_next
+    dataset.save_episode()                      # LeRobot saves at the transition
+    events.phase.value = 'paused'
+    assert control.follow_up()['cmd'] == 'resume'
+    assert events.requests == ['correction', 'pause_resume']
+    assert control.saved == 1
+
+
+def test_one_click_commands_from_paused_and_where_they_make_no_sense():
+    control, events, dataset, teleop = make_control()
+    events.phase.value = 'paused'
+    assert control.handle({'cmd': 'takeover'}) == (True, '')
+    assert control.handle({'cmd': 'giveback'}) == (True, '')
+    assert events.requests == ['correction', 'pause_resume'] and control.then is None
+    events.phase.value = 'correcting'
+    assert control.handle({'cmd': 'takeover'}) == (
+        False, 'DAGGER_CANNOT_TAKEOVER_IN_CORRECTING')
+    events.phase.value = 'autonomous'
+    assert control.handle({'cmd': 'giveback'}) == (
+        False, 'DAGGER_CANNOT_GIVEBACK_IN_AUTONOMOUS')
+
+
+def test_another_button_or_the_end_of_the_run_drops_a_pending_step():
+    control, events, dataset, teleop = make_control()
+    control.handle({'cmd': 'takeover'})
+    control.handle({'cmd': 'stop'})
+    assert control.then is None
+    control.handle({'cmd': 'takeover'})
+    control.running = False                     # the run ended
+    assert control.follow_up() is None and control.then is None
+
+
 def test_the_mode_comes_first_and_commands_end_with_close():
     assert data_worker.split_mode(['--mode=dagger', '--a=1']) == ('dagger', ['--a=1'])
     with pytest.raises(ValueError):
@@ -360,6 +419,25 @@ def test_the_dagger_command_runs_act_as_the_policy_worker_does(tmp_path):
     assert '--resume=true' in command
 
 
+def test_the_dagger_command_runs_smolvla_on_tensorrt_with_guided_rtc(tmp_path):
+    config = make_config(tmp_path)
+    config.smolvla_backend = 'tensorrt'
+    path = tmp_path / 'vla'
+    path.mkdir()
+    (path / 'config.json').write_text(json.dumps({'type': 'smolvla', 'chunk_size': 50}))
+    config.models['vla'] = settings.Policy(path=str(path), instruction='T')
+    command = settings.data_command(config, 'dagger', 'jay/vla', 'T', 'vla')
+    for arg in ('--device=cpu', '--inference.type=rtc', '--inference.rtc.enabled=true',
+                '--inference.rtc.mode=guided', '--inference.rtc.execution_horizon=20',
+                '--inference.queue_threshold=20', '--policy.n_action_steps=50',
+                '--use_torch_compile=false', '--strategy.type=dagger'):
+        assert arg in command
+    assert f'--device={config.device}' not in command
+    worker = settings.worker_command(config, 'vla')
+    assert [a for a in worker if a.startswith('--inference.')] == [
+        a for a in command if a.startswith('--inference.')]
+
+
 def test_the_packaged_settings_know_the_data_settings():
     for path in (settings.Path(__file__).resolve().parents[1] / 'config' / 'arm_station.yaml',
                  settings.Path(__file__).resolve().parents[2] / 'config' / 'arm_local.yaml'):
@@ -416,3 +494,14 @@ def test_a_data_worker_that_dies_has_failed(tmp_path):
     assert '4' in data.error
     time.sleep(0.05)
     assert not data.live()
+
+
+def test_dagger_takes_act_and_smolvla_on_tensorrt_only():
+    station_node = pytest.importorskip('arm_station.station_node')
+    station = SimpleNamespace(config=settings.Config(smolvla_backend='tensorrt'))
+    kind = station_node.ArmStation._dagger_kind
+    assert kind(station, 'act') and kind(station, 'smolvla')
+    assert not kind(station, '') and not kind(station, 'pi0')
+    station.config.smolvla_backend = 'torch'
+    assert kind(station, 'act') and not kind(station, 'smolvla')
+    assert {'takeover', 'giveback'} <= set(station_node.DATA_COMMANDS)

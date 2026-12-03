@@ -111,3 +111,12 @@ assets-only paths: the PyTorch backend needs a complete checkpoint.
 
 The reproducible ONNX export and target-engine build scripts are in
 [tools/smolvla_tensorrt](../tools/smolvla_tensorrt/README.md).
+
+## DAgger with SmolVLA
+
+The data page's DAgger runs a SmolVLA model the same way: the data worker
+calls `policy_worker.setup_smolvla_tensorrt`, which the policy worker uses
+too (CPU processors, TensorRT engines, guided RTC with the configured
+horizon and queue threshold, the checkpoint's camera renaming). arm_station
+passes the same `ARM_STATION_SMOLVLA_*` environment to it. See
+[recording training data](DATA_COLLECTION.md).

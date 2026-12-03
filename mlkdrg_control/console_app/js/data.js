@@ -39,9 +39,11 @@ const PHASES = {
   SAVING: ['Saving', '保存中', 'busy', ['Writing the episode (a few seconds). The arms hold.', '正在写入这一条（几秒钟），机械臂保持不动。']],
   HALTED: ['Halted', '已暂停', 'warn', ['A stop came, or the head camera stopped. The followers hold. Continue when it is safe.', '收到停止指令，或头部相机断了。从臂保持不动。安全后点“继续”。']],
   IDLE: ['Policy not running', '策略未运行', 'ok', ['Put the scene in its start state, then run the policy.', '把场景摆回初始状态，然后点“运行策略”。']],
-  AUTONOMOUS: ['Policy acting', '策略执行中', 'busy', ['Watch it. Pause the moment it is about to go wrong.', '盯着它。一旦要出错就马上点“暂停”。']],
-  PAUSED: ['Paused: the leaders are at the followers', '已暂停：主臂已对齐从臂', 'warn', ['Take over to correct (recorded), or give the arms back to the policy.', '点“接管纠正”开始纠正（会录下来），或“交还策略”让策略继续。']],
-  CORRECTING: ['Correcting: recording', '纠正中：录制中', 'error', ['Bring the task back on track with the leaders, then save the correction.', '用主臂把任务拉回正轨，然后点“保存纠正”。']],
+  AUTONOMOUS: ['Policy acting', '策略执行中', 'busy', ['Watch it. The moment it is about to go wrong, press "Take over and record": it stops, the leaders come to the followers, and recording starts.', '盯着它。一旦要出错就点“接管并采集”：策略停下，主臂对齐从臂，然后开始录制。']],
+  PAUSED: ['Paused: the leaders are at the followers', '已暂停：主臂已对齐从臂', 'warn', ['Take over and record, or give the arms back to the policy.', '点“接管并采集”开始纠正（会录下来），或“交还策略”让策略继续。']],
+  TAKING_OVER: ['Taking over: the leaders come to the followers', '接管中：主臂正在对齐从臂', 'busy', ['Let the leaders move (about 2 s). Recording starts by itself once they are there.', '让主臂自己动（约 2 秒），对齐后自动开始录制。']],
+  GIVING_BACK: ['Saving, then back to the policy', '保存中，随后交还策略', 'busy', ['The correction is written (a few seconds), then the policy acts again from where the arms are.', '正在写入这段纠正（几秒钟），然后策略从当前位置继续执行。']],
+  CORRECTING: ['Correcting: recording', '纠正中：录制中', 'error', ['Bring the task back on track with the leaders, then press "Save and continue".', '用主臂把任务拉回正轨，然后点“保存并继续”。']],
 };
 const SESSION_STATES = {CLOSED: ['Closed', '未开启'], OPENING: ['Opening', '开启中'], LOADING: ['Loading', '加载中'], OPEN: ['Open', '已开启'], CLOSING: ['Closing', '关闭中'], FAILED: ['Failed', '出错']};
 const BRIDGE = {off: ['Off', '未开启'], starting: ['Starting', '启动中'], ready: ['Sending', '发送中'], stuck: ['Not reading', '读不到'], failed: ['Failed', '出错']};
@@ -179,9 +181,12 @@ function actions(mode, phase) {
   }
   return {
     IDLE: [['start', 'Run policy', '运行策略', 'primary xl']],
-    AUTONOMOUS: [['pause', 'Pause', '暂停', 'primary xl'], ['stop', 'End run', '结束本轮', '']],
-    PAUSED: [['correct', 'Take over and correct', '接管纠正', 'primary xl'], ['resume', 'Give back to the policy', '交还策略', ''], ['stop', 'End run', '结束本轮', '']],
-    CORRECTING: [['save', 'Save correction', '保存纠正', 'primary xl'], ['discard', 'Discard', '丢弃', 'danger']],
+    // One click to take over (pause + leaders aligned + record), one to
+    // give back (save + resume): the data worker chains the two halves.
+    AUTONOMOUS: [['takeover', 'Take over and record', '接管并采集', 'primary xl'], ['stop', 'End run', '结束本轮', '']],
+    PAUSED: [['takeover', 'Take over and record', '接管并采集', 'primary xl'], ['giveback', 'Give back to the policy', '交还策略', ''], ['stop', 'End run', '结束本轮', '']],
+    TAKING_OVER: [], GIVING_BACK: [],
+    CORRECTING: [['giveback', 'Save and continue', '保存并继续', 'primary xl'], ['discard', 'Discard (stay paused)', '丢弃（保持暂停）', 'danger']],
   }[phase] || [];
 }
 
@@ -198,8 +203,8 @@ export function update() {
   $('d-state').className = 'state-tag ' + (!station || state === 'FAILED' ? 'error' : open ? 'ok' : '');
   for (const b of $('d-mode').children) { b.classList.toggle('on', b.dataset.mode === form.mode); b.disabled = open; }
   $('d-model-field').hidden = form.mode !== 'dagger';
-  // DAgger runs ACT models (their inference settings are the policy worker's).
-  const models = Object.entries((station && station.models) || {}).filter(([, m]) => m.type === 'act');
+  // DAgger runs a model as the policy worker does: ACT, or SmolVLA on TensorRT.
+  const models = Object.entries((station && station.models) || {}).filter(([, m]) => m.dagger != null ? m.dagger : m.type === 'act');
   if ((!form.model || !models.some(([name]) => name === form.model)) && models.length) { form.model = models[0][0]; form.taskEdited = false; fillTask(); }
   draw('d-model', models.map(([name, m]) => `<option value="${esc(name)}" ${name === form.model ? 'selected' : ''}>${esc(modelName(name))} (${esc(m.type)})</option>`).join(''));
   draw('d-names', ((station && station.datasets) || []).map(s => `<option value="${esc(s.name)}">`).join(''));
@@ -224,7 +229,10 @@ export function update() {
   draw('d-why', why ? `<div class="callout ${state === 'FAILED' || !station ? 'error' : 'warn'}"><span>${why}</span></div>` : '');
 
   // ---- recording
-  const phase = state === 'OPEN' ? (status.phase || '') : '';
+  // While the second half of a click waits, show what is happening.
+  const raw = state === 'OPEN' ? (status.phase || '') : '';
+  const phase = raw === 'PAUSED' && status.next === 'correct' ? 'TAKING_OVER'
+    : raw === 'PAUSED' && status.next === 'resume' ? 'GIVING_BACK' : raw;
   const p = PHASES[phase];
   draw('d-phase', !open ? `<p class="fine">${T('Open a session to record.', '开启会话后才能录制。')}</p>`
     : !p ? `<div class="callout busy"><b>${T(...(SESSION_STATES[state] || [state, state]))}</b><span>${state === 'LOADING' ? T('Connecting the arms, cameras and leaders' + (session && session.mode === 'dagger' ? ', loading the model' : ''), '正在连接机械臂、相机和主臂' + (session && session.mode === 'dagger' ? '，加载模型' : '')) : ''}</span></div>`

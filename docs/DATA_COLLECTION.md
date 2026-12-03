@@ -9,13 +9,28 @@ into the laptop**. It has two modes:
   `commands/record_dual.sh` of the DataCollection branch, on the robot
   itself: the same arms, wrist cameras and head camera the policies run
   with.
-* **DAgger**: a model acts. *Pause* the moment it is about to go wrong;
-  the followers hold and the leaders are driven to where the followers
-  are. *Take over and correct*, then *Save correction* (kept) or
-  *Discard*. *Give back to the policy* lets it go on. Only the
+* **DAgger**: a model acts. Two clicks per correction:
+  * *Take over and record* the moment it is about to go wrong: the
+    policy stops, the followers hold, the leaders are driven to where the
+    followers are (about 2 s), then recording starts by itself. Correct
+    with the leaders.
+  * *Save and continue*: the correction is kept as one episode, then the
+    policy acts again from where the arms are (its action queue is
+    cleared first, so it does not replay what it planned before).
+
+  *Discard (stay paused)* throws the correction away; from the pause,
+  *Take over and record* again or *Give back to the policy*. Only the
   corrections are recorded, one episode each, tagged `intervention`.
   This is LeRobot's DAgger strategy (`--strategy.type=dagger`,
-  corrections only), driven from the page instead of its keyboard.
+  corrections only), driven from the page instead of its keyboard; the
+  data worker chains its two steps (`takeover`, `giveback`).
+
+  The model runs exactly as in a task: ACT with 20-action chunks, or
+  SmolVLA on the shared TensorRT runtime with guided RTC (needs
+  `smolvla_backend: tensorrt` and its engines, docs/SMOLVLA_TENSORRT.md;
+  SmolVLA on the torch backend is refused, `DAGGER_NEEDS_TENSORRT`).
+  Opening the session unloads the task policy first, so the TensorRT
+  engines fit in the GPU memory.
 
 ## How it fits together
 

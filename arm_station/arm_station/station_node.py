@@ -102,7 +102,7 @@ MOVE_WAIT_S = 120.0  # a move to the stow pose, at most
 PRELOAD_EVERY_S = 5.0  # how often to try to preload when not loaded
 OVERRUN_S = 10.0     # a run this far past its duration is stopped here
 DATA_COMMANDS = ('start', 'pause', 'resume', 'correct', 'save', 'discard',
-                 'stop')
+                 'takeover', 'giveback', 'stop')
 DATASETS_EVERY_S = 5.0  # how often to list the datasets on disk
 
 
@@ -1027,10 +1027,11 @@ class ArmStation(Node):
                 str(command.get('model', '')))
             if not kind:
                 return 'NO_POLICY'
-            if kind != 'act':
-                # The data worker runs ACT as the policy worker does; other
-                # kinds' inference settings are not carried over.
-                return 'DAGGER_ACT_ONLY'
+            if not self._dagger_kind(kind):
+                # The data worker runs a model as the policy worker does:
+                # ACT, or SmolVLA on TensorRT (guided RTC).
+                return ('DAGGER_NEEDS_TENSORRT' if kind == 'smolvla'
+                        else 'DAGGER_ACT_ONLY')
         if self.estop_latched:
             return 'ESTOP_LATCHED'
         if self.stop_active:
@@ -1045,6 +1046,11 @@ class ArmStation(Node):
         if not (found['left_wrist'] and found['right_wrist']):
             return 'WRIST_CAMERA_MISSING'
         return ''
+
+    def _dagger_kind(self, kind):
+        """Return whether a ready model of ``kind`` can act in DAgger."""
+        return kind == 'act' or (kind == 'smolvla'
+                                 and self.config.smolvla_backend == 'tensorrt')
 
     def _open_data(self, command):
         """Unload the policy, wake, start the data worker (own thread)."""
@@ -1068,6 +1074,8 @@ class ArmStation(Node):
                 if mode == 'dagger':
                     env['ACTION_TRACE_PATH'] = str(
                         self.log_dir / f'{stamp}_action_trace.jsonl')
+                    # SmolVLA: the TensorRT backend, as the policy worker.
+                    env.update(settings.inference_env(self.config))
                 self.data = DataWorker(
                     settings.data_command(self.config, mode, name, task,
                                           model),
@@ -1179,7 +1187,8 @@ class ArmStation(Node):
             'leader': {'host': self.config.leader_host,
                        'port': self.config.leader_state_port},
             'models': {name: {'type': ready.get(name, ''),
-                              'instruction': policy.instruction}
+                              'instruction': policy.instruction,
+                              'dagger': self._dagger_kind(ready.get(name, ''))}
                        for name, policy in table.items()},
             'episode_s': self.config.data_episode_s,
             'gripper_torque': self.config.data_gripper_torque,

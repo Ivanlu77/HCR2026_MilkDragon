@@ -23,13 +23,19 @@ go, so nothing jumps (``ALIGNING``).
 (``PAUSED``: the followers hold, the leaders are moved to them); ``correct``
 lets the person take over with the leaders (``CORRECTING``, recorded);
 ``save`` ends the correction and keeps it as one episode, ``discard``
-throws it away; ``resume`` gives the arms back to the policy. ``stop``
+throws it away; ``resume`` gives the arms back to the policy.
+Two commands do it in one click each: ``takeover`` pauses and, once the
+leaders are at the followers, starts the correction; ``giveback`` saves
+the correction and, once it is written, gives the arms back. A SmolVLA
+model runs as the policy worker runs it (TensorRT, guided RTC) when
+``ARM_STATION_SMOLVLA_BACKEND=tensorrt``. ``stop``
 ends the run (the arms go back to where they were at opening). LeRobot's
 DAgger strategy (``lerobot.rollout.strategies.dagger``) does the work;
 these commands replace its keyboard.
 
 Commands, one JSON object per line on stdin: ``{"cmd": "start"}``,
-``pause``, ``resume``, ``correct``, ``save``, ``discard``, ``stop``,
+``pause``, ``resume``, ``correct``, ``save``, ``discard``, ``takeover``,
+``giveback``, ``stop``,
 ``halt`` (the soft stop: stop moving, keep nothing unfinished) and
 ``close`` (finish the dataset, arms back, torque off, exit). End of stdin
 closes too.
@@ -415,6 +421,7 @@ class DaggerControl:
         self.events, self.dataset, self.teleop = events, dataset, teleop
         self.running = False
         self.discard_next = False
+        self.then = None    # (phase, command): sent once the phase is reached
         self.saved = self.discarded = 0
         self.correction_started = None
         original = dataset.save_episode
@@ -448,6 +455,21 @@ class DaggerControl:
     def handle(self, command):
         """Carry out one command (not start / close); return ``(ok, error)``."""
         name, phase = command.get('cmd'), self.phase()
+        if name in ('takeover', 'giveback'):
+            # One click each: the second half waits for the first (LeRobot
+            # takes one transition at a time, valid in the phase it is in).
+            first, then = {
+                ('takeover', 'AUTONOMOUS'): ('pause', ('PAUSED', 'correct')),
+                ('takeover', 'PAUSED'): ('correct', None),
+                ('giveback', 'CORRECTING'): ('save', ('PAUSED', 'resume')),
+                ('giveback', 'PAUSED'): ('resume', None),
+            }.get((name, phase), (None, None))
+            if first is None:
+                return False, f'DAGGER_CANNOT_{name.upper()}_IN_{phase}'
+            ok, error = self.handle({'cmd': first})
+            self.then = then if ok else None
+            return ok, error
+        self.then = None    # any other command replaces a pending step
         wanted = {
             'pause': ('AUTONOMOUS', 'pause_resume'),
             'resume': ('PAUSED', 'pause_resume'),
@@ -478,6 +500,27 @@ class DaggerControl:
             return True, ''
         return False, 'UNKNOWN_COMMAND'
 
+    def follow_up(self):
+        """
+        Send the second half of a one-click command once its phase is reached.
+
+        Returns the ``ack`` event to report, or None. LeRobot changes the
+        phase when it takes a transition, then moves the leaders or saves
+        the episode before it takes the next one, so the step sent here
+        runs after that work.
+        """
+        if self.then is None:
+            return None
+        phase, name = self.then
+        now = self.phase()
+        if now == phase:
+            self.then = None
+            ok, error = self.handle({'cmd': name})
+            return {'cmd': name, 'ok': ok, 'error': error, 'phase': self.phase()}
+        if now not in ('AUTONOMOUS', 'PAUSED', 'CORRECTING'):
+            self.then = None    # the run ended meanwhile
+        return None
+
     def watch_leader(self):
         """In a correction, silent leaders throw it away (followers hold)."""
         if self.phase() == 'CORRECTING' and getattr(self.teleop, 'stale', False):
@@ -487,7 +530,8 @@ class DaggerControl:
 
     def status(self):
         age = getattr(self.teleop, 'age_s', lambda: None)()
-        return {'phase': self.phase(), 'episodes': self.dataset.num_episodes,
+        return {'phase': self.phase(), 'next': self.then[1] if self.then else '',
+                'episodes': self.dataset.num_episodes,
                 'frames': self.buffered(), 'saved': self.saved,
                 'discarded': self.discarded,
                 'leader_age_s': None if age is None else round(age, 3),
@@ -496,7 +540,7 @@ class DaggerControl:
 
 def run_dagger(cfg, commands):
     """Run the dagger mode: load the policy, run DAgger on request, close."""
-    from commands.policy_worker import install_hooks, Meter, time_policy_calls
+    from commands.policy_worker import Meter, setup_smolvla_tensorrt
     from lerobot.rollout import build_rollout_context, create_strategy, LinkedEvent
     import lerobot.rollout.context as rollout_context
     from lerobot.rollout.strategies import dagger
@@ -507,6 +551,24 @@ def run_dagger(cfg, commands):
     dagger._init_dagger_keyboard = lambda events, config: None
     signals = ProcessSignalHandler(use_threads=True, display_pid=False)
     meter = Meter()
+    original_loader = rollout_context._load_pretrained_policy
+    original_factory = rollout_context.create_inference_engine
+    # SmolVLA on TensorRT with guided RTC, exactly as the policy worker runs it.
+    trt_owner = setup_smolvla_tensorrt(cfg, rollout_context)
+    try:
+        _run_dagger(cfg, commands, signals, meter, rollout_context, LinkedEvent,
+                    build_rollout_context, create_strategy, dagger)
+    finally:
+        rollout_context._load_pretrained_policy = original_loader
+        rollout_context.create_inference_engine = original_factory
+        if trt_owner is not None:
+            trt_owner.close()
+
+
+def _run_dagger(cfg, commands, signals, meter, rollout_context, LinkedEvent,
+                build_rollout_context, create_strategy, dagger):
+    """Run the DAgger session itself (see :func:`run_dagger`)."""
+    from commands.policy_worker import install_hooks, time_policy_calls
     install_hooks(rollout_context, meter)   # state clamp, ACT chunks, finite actions
     ctx = build_rollout_context(cfg, LinkedEvent(signals.shutdown_event))
     time_policy_calls(ctx.policy.policy, meter)
@@ -522,6 +584,7 @@ def run_dagger(cfg, commands):
     def report():
         while not quit_status.wait(0.5):
             control.watch_leader()
+            follow_up()
             _, sends_hz, inference_ms = meter.rates()
             emit('status', mode='dagger', control_hz=round(sends_hz, 1),
                  inference_ms=None if inference_ms is None else round(inference_ms, 1),
@@ -530,6 +593,7 @@ def run_dagger(cfg, commands):
     def serve():
         """Commands while a run goes on (the main thread is in it)."""
         while control.running:
+            follow_up()
             try:
                 command = commands.get(timeout=0.1)
             except queue.Empty:
@@ -545,6 +609,13 @@ def run_dagger(cfg, commands):
             emit('ack', cmd=command.get('cmd'), ok=ok, error=error,
                  phase=control.phase())
 
+    def follow_up():
+        with follow_lock:
+            done = control.follow_up()
+        if done is not None:
+            emit('ack', **done)
+
+    follow_lock = threading.Lock()
     threading.Thread(target=report, daemon=True).start()
     try:
         while True:
