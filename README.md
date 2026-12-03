@@ -355,6 +355,8 @@ and opens the console at <http://127.0.0.1:8090>. See
 | [voice/README.md](voice/README.md) | Wake word, speech-to-text and direction calibration |
 | [sound_localization/README.md](sound_localization/README.md) | The reSpeaker microphone server |
 | [docs/GAZE.md](docs/GAZE.md) | Which table the user looks at while asking, and how the camera is shared |
+| [docs/DATA_COLLECTION.md](docs/DATA_COLLECTION.md) | Record training data by hand or with DAgger, and copy it to the laptop |
+| [docs/LESSONS_LEARNED.md](docs/LESSONS_LEARNED.md) | 踩过的坑：problems met so far, their causes and fixes |
 
 ## Architecture
 
