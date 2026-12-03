@@ -81,7 +81,7 @@ export const ERROR_TEXT = {
   DATA_MODE: ['Recording data: the data worker owns the arms. Close the session on the Data page first', '正在采集数据，机械臂被数据进程占用。先在数据采集页关闭会话'],
   DATA_WORKER_GONE: ['The data worker is gone: see its log', '数据进程已退出：看它的日志'],
   BAD_DATASET_NAME: ['The dataset name must be owner/name (letters, digits, _ - .)', '数据集名要写成 owner/name（字母、数字、_ - .）'],
-  NO_TASK: ['Write the task sentence first', '先填任务描述'], UNKNOWN_MODE: ['Unknown recording mode', '未知的采集模式'],
+  NO_TASK: ['Choose the task first', '先选择任务'], UNKNOWN_MODE: ['Unknown recording mode', '未知的采集模式'],
   UNKNOWN_DATASET: ['No such dataset on the arm Jetson', '机械臂 Jetson 上没有这个数据集'], SYNC_RUNNING: ['A copy is already running', '已经在复制了'],
   NOT_FOLLOWING: ['Wait until the followers follow the leaders', '等从臂开始跟随主臂再操作'], NOT_RECORDING: ['Not recording', '没有在录制'],
   NOT_HALTED: ['Not halted', '没有暂停'], EMPTY_EPISODE: ['Nothing was recorded: discarded', '什么都没录到，已丢弃'],

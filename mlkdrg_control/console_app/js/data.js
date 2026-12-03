@@ -20,6 +20,17 @@ try { Object.assign(form, JSON.parse(localStorage.getItem(KEY) || '{}')); } catc
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify(form)); } catch (e) { /* private mode */ } };
 let sending = false;
 
+// The four tasks and their sentences, word for word as in the training
+// datasets (data_1202/recording_dual_so101_<task>/meta/tasks.parquet).
+const TASKS = [
+  ['table', 'Pick from the table', '从桌上取药瓶', 'Pick and place the vial from the table to the platform.'],
+  ['box', 'Pick from the box', '从盒子里取药瓶', 'Open the box and move the vial from box to platform.'],
+  ['light', 'Switch off the light', '关灯', 'Reach and switch off the light.'],
+  ['bin', 'Throw the trash', '扔垃圾', 'Throw the trash from the platform to the bin.'],
+];
+const SENTENCES = TASKS.map(t => t[3]);
+if (!SENTENCES.includes(form.task)) form.task = '';
+
 // What each phase is called, its colour and what to do in it.
 const PHASES = {
   ALIGNING: ['Aligning the leaders', '主臂对齐中', 'busy', ['The leader arms move to where the followers are, then go limp. Let them move.', '主臂正在移动到从臂的位置，之后会松开。让它动，不要用力扳。']],
@@ -50,7 +61,7 @@ export function build() {
           <div class="arm-form">
             <label class="field" id="d-model-field">${T('Model that acts', '执行的模型')}<select id="d-model"></select></label>
             <label class="field">${T('Dataset (owner/name; an existing one is added to)', '数据集（owner/name；已有的会接着往里加）')}<input type="text" id="d-name" list="d-names" spellcheck="false" autocomplete="off"><datalist id="d-names"></datalist></label>
-            <label class="field">${T('Task sentence (stored with every frame: the same as the training data)', '任务描述（每一帧都会存：要和训练数据一致）')}<input type="text" id="d-task" spellcheck="false" autocomplete="off"></label>
+            <label class="field">${T('Task sentence (stored with every frame: the same as the training data)', '任务描述（每一帧都会存：要和训练数据一致）')}<select id="d-task"><option value="">${T('Choose the task', '选择任务')}</option>${TASKS.map(([, en, zh, sentence]) => `<option value="${esc(sentence)}">${T(en, zh)}: ${esc(sentence)}</option>`).join('')}</select></label>
           </div>
         </div>
         <div id="d-session"></div>
@@ -101,7 +112,7 @@ export function build() {
   });
   $('d-model').addEventListener('change', e => { form.model = e.target.value; form.taskEdited = false; save(); fillTask(); });
   $('d-name').addEventListener('input', e => { form.name = e.target.value.trim(); save(); });
-  $('d-task').addEventListener('input', e => { form.task = e.target.value; form.taskEdited = true; save(); });
+  $('d-task').addEventListener('change', e => { form.task = e.target.value; form.taskEdited = true; save(); });
   $('d-name').value = form.name;
   $('d-task').value = form.task;
   $('d-open').addEventListener('click', open);
@@ -135,13 +146,16 @@ function fillTask() {
   const {station} = data();
   if (form.taskEdited || !station) return;
   if (form.mode === 'dagger') {
+    // The model's task from its name (table, light_2, smolvla_bin ...), else its own sentence.
+    const task = TASKS.find(([key]) => form.model.split(/[^a-z]+/).includes(key));
     const m = (station.models || {})[form.model];
-    if (m && m.instruction) { form.task = m.instruction; $('d-task').value = form.task; }
+    const sentence = task ? task[3] : (m && SENTENCES.includes(m.instruction) ? m.instruction : '');
+    if (sentence) { form.task = sentence; $('d-task').value = sentence; save(); }
   }
 }
 
 async function open() {
-  if (!form.task.trim()) { notice(T('Write the task sentence first.', '先填任务描述。'), true); return; }
+  if (!form.task.trim()) { notice(T('Choose the task first.', '先选择任务。'), true); return; }
   if (form.mode === 'dagger' && !confirm(T('Open DAgger? The policy is unloaded, then the model is loaded with both arms and the leaders (about a minute). It acts only when you press "Run policy".', '开启 DAgger？会先卸载当前模型，再加载这个模型并连上两条机械臂和主臂（约一分钟）。只有点“运行策略”后它才会动。'))) return;
   await command('open', {mode: form.mode, name: form.name, task: form.task.trim(), model: form.mode === 'dagger' ? form.model : ''});
 }
