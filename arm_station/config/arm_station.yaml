@@ -15,6 +15,10 @@ right_wrist_camera: /dev/v4l/by-path/CHANGE-ME-right-wrist-video-index0
 # The Python that has LeRobot (and its PyTorch with CUDA).
 lerobot_python: ~/lerobot/.venv/bin/python
 device: cuda
+# TensorRT SmolVLA uses CPU processors and shared CUDA engines. Model paths
+# must point to <smolvla_trt_root>/onnx/<task>/assets for that backend.
+smolvla_backend: torch            # torch or tensorrt; ACT is unaffected
+smolvla_trt_root: ~/HCR_ws/deployment/smolvla
 fps: 30                          # the policy's control rate
 camera_width: 640                # all three cameras, as in training
 camera_height: 480

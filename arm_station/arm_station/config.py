@@ -57,6 +57,8 @@ class Config:
     # calibration. Set, every process of the station uses these files only.
     calibration_dir: str = ''
     device: str = 'cuda'
+    smolvla_backend: str = 'torch'  # torch or tensorrt; ACT keeps device above
+    smolvla_trt_root: str = '~/HCR_ws/deployment/smolvla'
     fps: int = 30
     camera_width: int = 640
     camera_height: int = 480
@@ -154,7 +156,10 @@ def load(path):
     if unknown:
         raise ValueError(f'{path}: unknown settings {sorted(unknown)}')
     config = Config(**data)
-    for name in ('lerobot_python', 'stow_file', 'log_dir', 'data_dir'):
+    if config.smolvla_backend not in ('torch', 'tensorrt'):
+        raise ValueError('smolvla_backend must be torch or tensorrt')
+    for name in ('lerobot_python', 'stow_file', 'log_dir', 'data_dir',
+                 'smolvla_trt_root'):
         setattr(config, name, expand(getattr(config, name)))
     if config.calibration_dir:
         # The file may be an installed symlink: relative to the real one.
@@ -239,6 +244,15 @@ def ready_models(config):
     ready = {}
     for name, policy in model_table(config).items():
         kind = policy_type(policy.path) if policy.path else ''
+        if kind == 'smolvla' and config.smolvla_backend == 'tensorrt':
+            root = Path(config.smolvla_trt_root).expanduser().resolve()
+            assets = Path(policy.path).resolve()
+            task = assets.parent.name
+            if (assets != root/'onnx'/task/'assets'
+                    or not all((root/'engines/fp32'/part).is_file() for part in (
+                        'shared/vision.engine', 'shared/prefill.engine',
+                        f'{task}/state_proj.engine', f'{task}/expert_step.engine'))):
+                continue
         if kind:
             ready[name] = kind
     return ready
@@ -349,15 +363,34 @@ ACT_WORKER_ARGS = (
 )
 
 
-def _with_act_args(command, path):
-    """ACT runs as the policy worker runs it: async 20-action chunks."""
+def _with_act_args(command, path, config=None):
+    """
+    Run the model as the policy worker runs it.
+
+    ACT: async 20-action chunks. SmolVLA on the TensorRT backend: CPU
+    processors, guided RTC over whole chunks (docs/SMOLVLA_TENSORRT.md).
+    """
     with open(os.path.join(path, 'config.json'), encoding='utf-8') as f:
-        policy_type = json.load(f).get('type')
-    if policy_type != 'act':
-        return command
-    command = [arg for arg in command
-               if not arg.startswith('--policy.n_action_steps=')]
-    return [*command, *ACT_WORKER_ARGS]
+        policy_config = json.load(f)
+    policy_type = policy_config.get('type')
+    if policy_type == 'act':
+        command = [arg for arg in command
+                   if not arg.startswith('--policy.n_action_steps=')]
+        return [*command, *ACT_WORKER_ARGS]
+    if (policy_type == 'smolvla' and config is not None
+            and config.smolvla_backend == 'tensorrt'):
+        controlled = ('--device=', '--inference.type=', '--inference.rtc.enabled=',
+                      '--inference.rtc.mode=', '--inference.rtc.execution_horizon=',
+                      '--inference.queue_threshold=', '--use_torch_compile=',
+                      '--policy.n_action_steps=')
+        command = [arg for arg in command if not arg.startswith(controlled)]
+        return [*command, '--device=cpu', '--inference.type=rtc',
+                '--inference.rtc.enabled=true', '--inference.rtc.mode=guided',
+                f'--inference.rtc.execution_horizon={config.smolvla_rtc_horizon}',
+                f'--inference.queue_threshold={config.smolvla_rtc_queue_threshold}',
+                '--use_torch_compile=false',
+                f'--policy.n_action_steps={policy_config["chunk_size"]}']
+    return command
 
 
 def worker_command(config, model, instruction=''):
@@ -371,7 +404,7 @@ def worker_command(config, model, instruction=''):
     command = rollout_command(config, model, instruction, 0.0,
                               module='commands.policy_worker')
     policy = model_table(config)[model_of(config, model)]
-    return _with_act_args(command, policy.path)
+    return _with_act_args(command, policy.path, config)
 
 
 def dataset_name(mode, name):
@@ -446,7 +479,17 @@ def data_command(config, mode, name, task, model=''):
         f'--device={config.device}',
         *policy.extra_args,
     ]
-    return _with_act_args(command, policy.path)
+    return _with_act_args(command, policy.path, config)
+
+
+def inference_env(config):
+    """Backend settings for every worker, including non-preloaded ones."""
+    return {'ARM_STATION_SMOLVLA_BACKEND': config.smolvla_backend,
+            'ARM_STATION_SMOLVLA_TRT_ROOT': expand(config.smolvla_trt_root)}
+
+
+def _preloadable(config, kind):
+    return kind == 'act' or (kind == 'smolvla' and config.smolvla_backend == 'tensorrt')
 
 
 def preload_order(config, first):
@@ -454,13 +497,13 @@ def preload_order(config, first):
     Return the names of the models one preloading worker holds.
 
     ``first`` (the one of the worker's command) and then the other ready
-    ACT models, in the settings' order. Models of another type keep their
-    own worker and are not preloaded.
+    compatible ACT or TensorRT SmolVLA models, in the settings' order.
+    Models of another type keep their own worker.
     """
     ready = ready_models(config)
     names = [first] + [name for name, kind in ready.items()
-                       if name != first and kind == 'act'
-                       and ready.get(first) == 'act']
+                       if name != first and kind == ready.get(first)
+                       and _preloadable(config, kind)]
     return [name for name in names if name in ready]
 
 
@@ -469,9 +512,9 @@ def preload_first(config):
     ready = ready_models(config)
     for operation in OPERATIONS:
         model = model_of(config, operation)
-        if ready.get(model) == 'act':
+        if _preloadable(config, ready.get(model)):
             return model
-    return next((name for name, kind in ready.items() if kind == 'act'), '')
+    return next((name for name, kind in ready.items() if _preloadable(config, kind)), '')
 
 
 def calibration_files(config):

@@ -483,3 +483,9 @@ drives: set it to false to keep the base still until they are there).
 launch): it takes no images until `object_approach` starts a fine
 positioning.
 
+### SmolVLA TensorRT
+
+The default Jetson task mappings now select the shared-VLM TensorRT SmolVLA
+backend; the original ACT models remain available by name. See
+[SmolVLA TensorRT deployment](SMOLVLA_TENSORRT.md) for configuration, the
+40-step aligned asynchronous queue, and offline verification commands.

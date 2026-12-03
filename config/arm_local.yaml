@@ -23,6 +23,8 @@ right_wrist_camera: /dev/v4l/by-path/platform-3610000.usb-usbv2-0:2.3:1.0-video-
 # The Python that has LeRobot (and its PyTorch with CUDA).
 lerobot_python: ~/venvs/lerobot/bin/python   # torch cu130 here; LeRobot: the fork Shad0wSAMA/lerobot, pip install -e ~/lerobot
 device: cuda
+smolvla_backend: tensorrt        # CPU processors, shared FP32 TensorRT VLM on CUDA
+smolvla_trt_root: ~/HCR_ws/deployment/smolvla
 fps: 30                          # the policy's control rate
 camera_width: 640                # all three cameras, as in training
 camera_height: 480
@@ -41,52 +43,58 @@ sleep_when_idle: true             # no head pictures or arm reads until a task n
 preload_models: true             # every ACT model on the GPU from the start: any run starts at once
 log_dir: ~/.ros/arm_station_logs
 
-# Recording training data (the console's Data page; commands/data_worker.py).
-# The leader arms are plugged into the laptop; its leader_bridge sends them
-# over the cable. Datasets go to <data_dir>/<owner>/<name>.
-leader_host: 192.168.50.1        # the laptop's end of the cable
-leader_state_port: 5571
-leader_command_port: 5572
-leader_stale_s: 0.25             # leaders silent this long: hold, discard the episode
-data_dir: ~/HCR_ws/data
-data_gripper_torque: 200            # 0.1 % (0-1000); the training data was recorded with 200
-data_episode_s: 120              # an episode longer than this is saved there
-
 # The models (checkpoints) by name: each one's pretrained_model folder, with
 # its config.json (act / smolvla). The console's Arm page loads any of
 # them. The checkpoints/ folder of this repository is not in git: copy
 # them in. duration_s: how long it acts; instruction: the task text when
 # none is given (ACT ignores it); extra_args: more LeRobot options.
 models:
-  # table (act_1120_01, step 40000: the vial, table -> platform) is left
-  # out for now: it was trained on 256x256 pictures, the others on
-  # 640x480, so it cannot share their preloading worker. Put it back here
-  # and in PICK_TO_TRAY below to use it again.
-  # table:
-  #   path: ~/HCR_ws/src/HCR2026_MilkDragon/checkpoints/act_1120_01/040000/pretrained_model
-  #   duration_s: 60
-  #   instruction: "Pick and place the vial from the table to the platform."
-  light:                         # act_data1126_h200, recording_dual_so101_light
-    path: ~/HCR_ws/src/HCR2026_MilkDragon/checkpoints/light
+  # Release 20261202: all four ACTs accept the same three 640x480 cameras
+  # and 12 joints. Each checkpoint's own preprocessor resizes to 256x256.
+  table:
+    path: ~/HCR_ws/src/HCR2026_MilkDragon/checkpoints/table/pretrained_model
+    duration_s: 60
+    instruction: "Pick and place the vial from the table to the platform."
+  light:
+    path: ~/HCR_ws/src/HCR2026_MilkDragon/checkpoints/light/pretrained_model
     duration_s: 30
     instruction: "Reach and switch off the light."
-  bin:                           # act_data1126_h200, recording_dual_so101_bin
-    path: ~/HCR_ws/src/HCR2026_MilkDragon/checkpoints/bin
+  bin:
+    path: ~/HCR_ws/src/HCR2026_MilkDragon/checkpoints/bin/pretrained_model
     duration_s: 40
     instruction: "Throw the trash from the platform to the bin."
-  box:                           # act_data1126_h200, recording_dual_so101_box
-    path: ~/HCR_ws/src/HCR2026_MilkDragon/checkpoints/box
+  box:
+    path: ~/HCR_ws/src/HCR2026_MilkDragon/checkpoints/box/pretrained_model
+    duration_s: 60
+    instruction: "Open the box and move the vial from box to platform."
+  # SmolVLA exports include each task's tokenizer and normalization assets.
+  # The original ACT entries above remain available for manual selection.
+  smolvla_table:
+    path: ~/HCR_ws/deployment/smolvla/onnx/table/assets
+    duration_s: 60
+    instruction: "Pick and place the vial from the table to the platform."
+  smolvla_light:
+    path: ~/HCR_ws/deployment/smolvla/onnx/light/assets
+    duration_s: 30
+    instruction: "Reach and switch off the light."
+  smolvla_bin:
+    path: ~/HCR_ws/deployment/smolvla/onnx/bin/assets
+    duration_s: 40
+    instruction: "Throw the trash from the platform to the bin."
+  smolvla_box:
+    path: ~/HCR_ws/deployment/smolvla/onnx/box/assets
     duration_s: 60
     instruction: "Open the box and move the vial from box to platform."
 
 # The model each arm operation of a task uses ("" : none, refused with
 # NO_POLICY).
 policies:
-  PICK_TO_TRAY: ""                # table is left out for now (models: above)
-  TURN_OFF_LIGHT: light
-  DROP_TRASH: bin
+  PICK_TO_TRAY: smolvla_table
+  TURN_OFF_LIGHT: smolvla_light
+  DROP_TRASH: smolvla_bin
 
 # A task goal's place (its waypoint) -> the model used there, before
 # policies: FETCH_BOX and FETCH_TABLE are both PICK_TO_TRAY.
 target_models:
-  box: box                        # FETCH_BOX: take it from the box
+  box: smolvla_box                 # FETCH_BOX: take it from the box
+  table: smolvla_table             # FETCH_TABLE: take it from the table
