@@ -229,6 +229,9 @@ def generate_launch_description():
             # arm_station runs on the arm Jetson. head_always_on:=true for
             # an arm Jetson whose arm_station never says so.
             'always_on': flag('head_always_on'),
+            # crop (default), pad or stretch: how the 640x400 navigation
+            # picture becomes the policy's 640x480 (docs/ARM_JETSON.md).
+            'fit': LaunchConfiguration('head_fit'),
         }],
     )
     robot_state = Node(
@@ -404,6 +407,8 @@ def generate_launch_description():
                 "' == 'local' else 'false'"]),
         ),
         DeclareLaunchArgument('head_always_on', default_value='false'),
+        DeclareLaunchArgument('head_fit', default_value='crop',
+                              choices=['crop', 'pad', 'stretch']),
         # The base may drive while the policy loads from the stow pose
         # (the arms do not move) ...
         DeclareLaunchArgument('load_while_driving', default_value='true'),

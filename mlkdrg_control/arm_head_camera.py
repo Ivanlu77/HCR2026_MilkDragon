@@ -73,10 +73,45 @@ def crop_box(width, height, out_width, out_height):
     return (0, (height - h) // 2, width, h)
 
 
-def prepare(picture, out_width, out_height, crop=True):
-    """Return a BGR picture cut (if ``crop``) and scaled to the output."""
+def pad_box(width, height, out_width, out_height):
+    """
+    Return ``(x, y, w, h)``: where the whole picture goes, scaled to fit the
+    output without changing its ratio; the rest of the output stays black.
+    """
+    scale = min(out_width / width, out_height / height)
+    w, h = round(width * scale), round(height * scale)
+    return ((out_width - w) // 2, (out_height - h) // 2, w, h)
+
+
+FITS = ('crop', 'pad', 'stretch')
+
+
+def prepare(picture, out_width, out_height, crop=True, fit=None):
+    """
+    Return a BGR picture fitted to the output size.
+
+    ``fit``: ``crop`` cuts the middle at the output's ratio, then scales;
+    ``pad`` scales the whole picture and fills the rest with black (the
+    scene keeps its scale and field of view); ``stretch`` scales to the
+    output whatever the ratio. Without ``fit``, ``crop`` chooses between
+    ``crop`` and ``stretch``.
+    """
     import cv2
-    if crop:
+    import numpy as np
+    fit = fit or ('crop' if crop else 'stretch')
+    if fit not in FITS:
+        raise ValueError(f'fit must be one of {FITS}, not {fit!r}')
+    if fit == 'pad':
+        x, y, w, h = pad_box(picture.shape[1], picture.shape[0],
+                             out_width, out_height)
+        if (w, h) != (picture.shape[1], picture.shape[0]):
+            picture = cv2.resize(picture, (w, h),
+                                 interpolation=cv2.INTER_AREA)
+        out = np.zeros((out_height, out_width) + picture.shape[2:],
+                       dtype=picture.dtype)
+        out[y:y + h, x:x + w] = picture
+        return out
+    if fit == 'crop':
         x, y, w, h = crop_box(picture.shape[1], picture.shape[0],
                               out_width, out_height)
         picture = picture[y:y + h, x:x + w]
@@ -97,6 +132,7 @@ class ArmHeadCamera(Node):
         declare('width', 640)
         declare('height', 480)
         declare('crop', True)
+        declare('fit', '')                  # crop, pad or stretch; '': crop
         declare('max_hz', 30.0)
         declare('jpeg_quality', 90)
         declare('enable_topic', '/arm/head/enable')
@@ -107,6 +143,9 @@ class ArmHeadCamera(Node):
 
         self.size = (int(value('width')), int(value('height')))
         self.crop = bool(value('crop'))
+        self.fit = str(value('fit')) or ('crop' if self.crop else 'stretch')
+        if self.fit not in FITS:
+            raise ValueError(f'fit must be one of {FITS}, not {self.fit!r}')
         self.period = 1.0 / max(float(value('max_hz')), 0.1)
         self.quality = int(value('jpeg_quality'))
         self.last_sent = 0.0
@@ -125,7 +164,7 @@ class ArmHeadCamera(Node):
         self.get_logger().info(
             f'Arm head camera: {value("input_topic")} -> '
             f'{value("output_topic")}, {self.size[0]}x{self.size[1]}, '
-            f'at most {1.0 / self.period:.0f} Hz')
+            f'{self.fit}, at most {1.0 / self.period:.0f} Hz')
         if bool(value('always_on')):
             self._enable(True)
         else:
@@ -176,7 +215,7 @@ class ArmHeadCamera(Node):
                 self.get_logger().error(
                     f'Cannot use {kind} pictures (or no OpenCV)')
             return
-        picture = prepare(picture, *self.size, crop=self.crop)
+        picture = prepare(picture, *self.size, fit=self.fit)
         done, encoded = cv2.imencode(
             '.jpg', picture, [cv2.IMWRITE_JPEG_QUALITY, self.quality])
         if not done:

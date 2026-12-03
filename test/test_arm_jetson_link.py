@@ -236,6 +236,20 @@ def test_head_camera_picture_has_the_output_size():
         wide, 640, 480, crop=False).shape == (480, 640, 3)
 
 
+def test_head_camera_pad_keeps_scale_and_field_of_view():
+    np = pytest.importorskip('numpy')
+    pytest.importorskip('cv2')
+    assert arm_head_camera.pad_box(640, 400, 640, 480) == (0, 40, 640, 400)
+    assert arm_head_camera.pad_box(1280, 800, 640, 480) == (0, 40, 640, 400)
+    picture = np.full((400, 640, 3), 200, dtype=np.uint8)
+    out = arm_head_camera.prepare(picture, 640, 480, fit='pad')
+    assert out.shape == (480, 640, 3)
+    assert out[:40].max() == 0 and out[440:].max() == 0
+    assert (out[40:440] == 200).all()
+    with pytest.raises(ValueError):
+        arm_head_camera.prepare(picture, 640, 480, fit='zoom')
+
+
 # ---- console_arm -------------------------------------------------------
 
 def statuses(rows):
