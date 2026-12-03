@@ -54,6 +54,8 @@ import sys
 import threading
 import time
 
+from commands import orphan
+
 logger = logging.getLogger(__name__)
 _emit_lock = threading.Lock()
 MODES = ('record', 'dagger')
@@ -98,6 +100,8 @@ def read_commands(lines, commands):
             emit('ack', cmd='?', ok=False, error='BAD_COMMAND', line=line)
             continue
         commands.put(command)
+    # End of stdin: arm_station has gone. Close, and if that hangs, exit.
+    orphan.exit_if_stuck()
     commands.put({'cmd': 'close'})
 
 

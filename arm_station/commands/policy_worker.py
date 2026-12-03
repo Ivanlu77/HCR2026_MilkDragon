@@ -484,6 +484,8 @@ def serve_commands(controller, ctx, state):
             return
         else:
             emit('ack', cmd=name, ok=False, error='UNKNOWN_COMMAND')
+    from commands.orphan import exit_if_stuck
+    exit_if_stuck()
     controller.stop()     # end of stdin: arm_station has gone
 
 

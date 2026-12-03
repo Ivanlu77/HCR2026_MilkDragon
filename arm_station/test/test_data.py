@@ -6,6 +6,7 @@ from commands.leader_link import (
     state_message, torque_message,
 )
 import json
+from pathlib import Path
 import sys
 import textwrap
 import time
@@ -353,7 +354,10 @@ def test_another_button_or_the_end_of_the_run_drops_a_pending_step():
     assert control.follow_up() is None and control.then is None
 
 
-def test_the_mode_comes_first_and_commands_end_with_close():
+def test_the_mode_comes_first_and_commands_end_with_close(monkeypatch):
+    from commands import orphan
+    ends = []
+    monkeypatch.setattr(orphan, 'exit_if_stuck', lambda: ends.append(1))
     assert data_worker.split_mode(['--mode=dagger', '--a=1']) == ('dagger', ['--a=1'])
     with pytest.raises(ValueError):
         data_worker.split_mode(['--a=1'])
@@ -361,6 +365,17 @@ def test_the_mode_comes_first_and_commands_end_with_close():
     commands = queue.Queue()
     data_worker.read_commands(['{"cmd": "start"}\n', '\n'], commands)
     assert [commands.get(), commands.get()] == [{'cmd': 'start'}, {'cmd': 'close'}]
+    assert ends == [1]      # stdin closed: arm_station has gone
+
+
+def test_a_worker_whose_close_hangs_exits_by_itself():
+    import subprocess
+    code = ('import threading, sys; sys.path.insert(0, %r)\n'
+            'from commands import orphan\n'
+            'orphan.exit_if_stuck(0.2)\n'
+            'threading.Event().wait(30)\n') % str(Path(data_worker.__file__).parents[1])
+    done = subprocess.run([sys.executable, '-c', code], timeout=20)
+    assert done.returncode == 3
 
 
 # ---- the settings and the command --------------------------------------------------
