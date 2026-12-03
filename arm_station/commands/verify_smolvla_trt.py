@@ -95,7 +95,7 @@ def prepare(preprocessor, fixture):
     return preprocessor(batch)
 
 
-def fixture(preprocessor, task):
+def fixture(preprocessor, task, chunk_size, action_dim):
     normalizer = next(step for step in preprocessor.steps if type(step).__name__ == 'NormalizerProcessorStep')
     stats = normalizer._tensor_stats['observation.state']
     mean, std = stats['mean'].cpu().numpy(), stats['std'].cpu().numpy()
@@ -105,7 +105,7 @@ def fixture(preprocessor, task):
     return {'head': image, 'left_wrist': np.roll(image, 100, axis=1).copy(),
             'right_wrist': image[:, ::-1].copy(), 'state': state,
             'task': np.array(INSTRUCTIONS[task]),
-            'noise': np.random.default_rng(20261202).standard_normal((1, 40, 32)).astype(np.float32)}
+            'noise': np.random.default_rng(20261202).standard_normal((1, chunk_size, action_dim)).astype(np.float32)}
 
 
 def check_async(policy, pre, post, data):
@@ -208,7 +208,7 @@ def main():
                     resident_ids = current_ids
                 assert current_ids == resident_ids, 'Task switching replaced resident engines'
             path = args.fixtures/(task+'.npz')
-            data = fixture(pre, task) if args.generate else dict(np.load(path))
+            data = fixture(pre, task, policy.config.chunk_size, policy.config.max_action_dim) if args.generate else dict(np.load(path))
             prepared = prepare(pre, data)
             assert prepared['observation.state'].device.type == 'cpu'
             # The existing clamp round-trips through float32 raw joint units;
