@@ -278,15 +278,11 @@ class RecordSession:
         }
 
 
-def open_dataset(cfg, robot, features):
-    """Open the dataset at ``cfg.dataset.root``: resume it, or create it."""
-    from pathlib import Path
-
-    from lerobot.datasets import LeRobotDataset
-
+def writer_args(cfg, robot):
+    """Return the dataset writer settings of ``--dataset.*`` (create and resume)."""
     data = cfg.dataset
     cameras = len(getattr(robot, 'cameras', {}) or {})
-    common = {
+    return {
         'batch_encoding_size': data.video_encoding_batch_size,
         'rgb_encoder': data.rgb_encoder, 'depth_encoder': data.depth_encoder,
         'streaming_encoding': data.streaming_encoding,
@@ -295,6 +291,30 @@ def open_dataset(cfg, robot, features):
         'image_writer_processes': data.num_image_writer_processes,
         'image_writer_threads': data.num_image_writer_threads_per_camera * cameras,
     }
+
+
+def reopen_dataset(cfg, robot, dataset):
+    """
+    Return ``dataset`` ready to record again.
+
+    A run's end finalizes it (LeRobot's ``VideoEncodingManager``), after
+    which it takes no frames: resume it on disk instead.
+    """
+    if not getattr(dataset, '_is_finalized', False):
+        return dataset
+    from lerobot.datasets import LeRobotDataset
+    return LeRobotDataset.resume(dataset.repo_id, root=dataset.root,
+                                 **writer_args(cfg, robot))
+
+
+def open_dataset(cfg, robot, features):
+    """Open the dataset at ``cfg.dataset.root``: resume it, or create it."""
+    from pathlib import Path
+
+    from lerobot.datasets import LeRobotDataset
+
+    data = cfg.dataset
+    common = writer_args(cfg, robot)
     if (Path(data.root) / 'meta' / 'info.json').is_file():
         from lerobot.common.control_utils import (
             sanity_check_dataset_robot_compatibility,
@@ -418,12 +438,17 @@ class DaggerControl:
     """
 
     def __init__(self, events, dataset, teleop):
-        self.events, self.dataset, self.teleop = events, dataset, teleop
+        self.events, self.teleop = events, teleop
         self.running = False
         self.discard_next = False
         self.then = None    # (phase, command): sent once the phase is reached
         self.saved = self.discarded = 0
         self.correction_started = None
+        self.attach(dataset)
+
+    def attach(self, dataset):
+        """Record into ``dataset`` (again after a run finalized the last one)."""
+        self.dataset = dataset
         original = dataset.save_episode
 
         def save_episode(*args, **kwargs):
@@ -445,8 +470,9 @@ class DaggerControl:
         dataset.save_episode = save_episode
 
     def buffered(self):
-        """Frames waiting in the episode buffer."""
-        buffer = getattr(self.dataset, 'episode_buffer', None) or {}
+        """Frames waiting in the episode buffer (the writer holds it now)."""
+        holder = getattr(self.dataset, 'writer', None) or self.dataset
+        buffer = getattr(holder, 'episode_buffer', None) or {}
         return int(buffer.get('size') or 0)
 
     def phase(self):
@@ -628,6 +654,15 @@ def _run_dagger(cfg, commands, signals, meter, rollout_context, LinkedEvent,
                 ok, error = control.handle(command)
                 emit('ack', cmd=name, ok=ok, error=error, phase=control.phase())
                 continue
+            try:    # the last run finalized it
+                ctx.data.dataset = reopen_dataset(cfg, ctx.hardware.robot_wrapper.inner,
+                                                  ctx.data.dataset)
+            except Exception as exc:    # noqa: BLE001 - the page shows it
+                logger.exception('Reopening the dataset failed')
+                emit('ack', cmd='start', ok=False, error=f'DATASET: {exc}')
+                continue
+            if ctx.data.dataset is not control.dataset:
+                control.attach(ctx.data.dataset)
             strategy._events.stop_recording.clear()
             control.discard_next = False
             control.running = True

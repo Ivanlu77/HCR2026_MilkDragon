@@ -225,16 +225,18 @@ class FakeEvents:
 
 def make_control():
     events, dataset, teleop = FakeEvents(), FakeDataset(), FakeTeleop(POSE)
-    dataset.episode_buffer = {'size': 0}
+    # As in LeRobot: the writer holds the episode buffer, not the dataset.
+    dataset.writer = SimpleNamespace(episode_buffer={'size': 0})
+    buffer = dataset.writer.episode_buffer
 
     def add(frame):
-        dataset.episode_buffer['size'] += 1
+        buffer['size'] += 1
 
     def clear():
-        dataset.episode_buffer['size'] = 0
+        buffer['size'] = 0
 
     def save():
-        dataset.saved.append(dataset.episode_buffer['size'])
+        dataset.saved.append(buffer['size'])
         dataset.num_episodes += 1
         clear()
 
@@ -505,3 +507,45 @@ def test_dagger_takes_act_and_smolvla_on_tensorrt_only():
     station.config.smolvla_backend = 'torch'
     assert kind(station, 'act') and not kind(station, 'smolvla')
     assert {'takeover', 'giveback'} <= set(station_node.DATA_COMMANDS)
+
+
+def test_a_correction_is_saved_from_the_writers_buffer():
+    control, events, dataset, teleop = make_control()
+    for _ in range(4):
+        dataset.add_frame({})
+    assert control.status()['frames'] == 4
+    dataset.save_episode()
+    assert dataset.saved == [4] and control.saved == 1
+    dataset.save_episode()      # the run's last save: nothing buffered
+    assert dataset.saved == [4] and control.saved == 1
+
+
+def test_a_finalized_dataset_is_reopened_for_the_next_run(monkeypatch):
+    import sys
+    import types
+
+    calls = []
+
+    class Resumed:
+        def __init__(self, repo_id, root, **kwargs):
+            calls.append((repo_id, root, kwargs))
+            self.save_episode = lambda: None
+
+    fake = types.ModuleType('lerobot.datasets')
+    fake.LeRobotDataset = SimpleNamespace(resume=Resumed)
+    monkeypatch.setitem(sys.modules, 'lerobot', types.ModuleType('lerobot'))
+    monkeypatch.setitem(sys.modules, 'lerobot.datasets', fake)
+    data = SimpleNamespace(
+        video_encoding_batch_size=1, rgb_encoder=None, depth_encoder=None,
+        streaming_encoding=True, encoder_queue_maxsize=30, encoder_threads=2,
+        num_image_writer_processes=0, num_image_writer_threads_per_camera=4)
+    cfg = SimpleNamespace(dataset=data)
+    robot = SimpleNamespace(cameras={'head': 0, 'left_wrist': 1, 'right_wrist': 2})
+    open_one = SimpleNamespace(_is_finalized=False, repo_id='u/r', root='/d')
+    assert data_worker.reopen_dataset(cfg, robot, open_one) is open_one
+    done = SimpleNamespace(_is_finalized=True, repo_id='u/r', root='/d')
+    again = data_worker.reopen_dataset(cfg, robot, done)
+    assert isinstance(again, Resumed)
+    assert calls[0][:2] == ('u/r', '/d')
+    assert calls[0][2]['image_writer_threads'] == 12
+    assert calls[0][2]['streaming_encoding'] is True
