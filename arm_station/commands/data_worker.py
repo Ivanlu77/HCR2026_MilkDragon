@@ -462,6 +462,10 @@ class DaggerControl:
                 return None
             if not frames:
                 return None     # nothing recorded (the run's last save)
+            # Encode the cameras one after another in this process: forked
+            # encoder processes deadlock here (CUDA/TensorRT and camera
+            # threads), and the save then never returns.
+            kwargs['parallel_encoding'] = False
             result = original(*args, **kwargs)
             self.saved += 1
             emit('saved', episodes=dataset.num_episodes, frames=frames)

@@ -235,7 +235,8 @@ def make_control():
     def clear():
         buffer['size'] = 0
 
-    def save():
+    def save(parallel_encoding=True):
+        assert parallel_encoding is False   # forked encoders deadlock
         dataset.saved.append(buffer['size'])
         dataset.num_episodes += 1
         clear()
