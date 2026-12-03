@@ -195,3 +195,147 @@ class PolicyWorker:
     def tail(self, count=5):
         """Its last log lines, for an error message."""
         return self.lines[-count:]
+
+
+DATA_LIVE = ('LOADING', 'OPEN', 'CLOSING')
+
+
+class DataWorker:
+    """
+    One data worker process (commands/data_worker.py) and what it reported.
+
+        LOADING -> OPEN -> CLOSING -> CLOSED      (FAILED: it failed or died)
+
+    ``status`` is its last ``status`` event (phase, episodes, ...);
+    ``events`` its last few saved / discarded / warning / ack events, for
+    the page.
+    """
+
+    def __init__(self, command, cwd, log_path, mode, name, task, model='',
+                 env=None, popen=subprocess.Popen, clock=time.monotonic):
+        self.mode, self.name, self.task, self.model = mode, name, task, model
+        self.clock = clock
+        self.cond = threading.Condition()
+        self.state = 'LOADING'
+        self.error = ''
+        self.status = {}
+        self.info = {}           # the ready event: repo_id, root, episodes
+        self.events = []
+        self.count = 0
+        self.killed = False
+        self.started = clock()
+        self.lines = []
+        self.log_path = str(log_path)
+        self.log = open(log_path, 'a', encoding='utf-8', buffering=1)
+        self.log.write('$ ' + ' '.join(command) + '\n')
+        self.process = popen(
+            command, cwd=cwd, env={**os.environ, **(env or {})},
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT, text=True, bufsize=1,
+            start_new_session=True,
+        )
+        self.reader = threading.Thread(target=self._read, daemon=True)
+        self.reader.start()
+
+    def _read(self):
+        for line in self.process.stdout:
+            self.log.write(line)
+            if line.startswith('@@ '):
+                try:
+                    self._on_event(json.loads(line[3:]))
+                except ValueError:
+                    pass
+            else:
+                self.lines.append(line.rstrip('\n'))
+                del self.lines[:-50]
+        code = self.process.wait()
+        with self.cond:
+            if self.state not in ('CLOSED', 'FAILED'):
+                if self.killed or (code == 0 and self.state == 'CLOSING'):
+                    self.state = 'CLOSED'
+                else:
+                    self.state = 'FAILED'
+                    self.error = self.error or f'data worker exited ({code})'
+            self.count += 1
+            self.cond.notify_all()
+        self.log.close()
+
+    def _on_event(self, event):
+        name = event.get('event')
+        with self.cond:
+            if name == 'ready':
+                self.state = 'OPEN'
+                self.info = {key: event.get(key) for key in
+                             ('repo_id', 'root', 'episodes', 'task')}
+            elif name == 'status':
+                self.status = {k: v for k, v in event.items()
+                               if k not in ('event', 'time')}
+            elif name == 'failed':
+                self.state = 'FAILED'
+                self.error = str(event.get('error') or 'failed')
+            elif name == 'closed':
+                self.state = 'FAILED' if event.get('failed') else 'CLOSED'
+            if name in ('saved', 'discarded', 'warning', 'ack', 'saving',
+                        'returning', 'run_done', 'failed'):
+                self.events.append(event)
+                del self.events[:-20]
+            self.count += 1
+            self.cond.notify_all()
+
+    def send(self, **command):
+        """Send one command; return whether it could be written."""
+        try:
+            self.process.stdin.write(json.dumps(command) + '\n')
+            self.process.stdin.flush()
+            return True
+        except (OSError, ValueError):
+            return False
+
+    def close(self):
+        """Finish the dataset, arms back, torque off, exit."""
+        with self.cond:
+            if self.state in ('LOADING', 'OPEN'):
+                self.state = 'CLOSING'
+        return self.send(cmd='close')
+
+    def kill(self):
+        """SIGKILL at once: the servos keep holding where they are."""
+        if self.alive():
+            self.killed = True
+            try:
+                os.killpg(self.process.pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                pass
+
+    def interrupt(self):
+        """SIGINT, for a worker that does not close."""
+        try:
+            os.killpg(self.process.pid, signal.SIGINT)
+        except (ProcessLookupError, PermissionError):
+            pass
+
+    def alive(self):
+        return self.process.poll() is None
+
+    def live(self):
+        """Return whether it holds the arms (loading, open or closing)."""
+        return self.state in DATA_LIVE and self.alive()
+
+    def wait_for(self, predicate, timeout_s):
+        with self.cond:
+            return self.cond.wait_for(lambda: predicate(self), timeout_s)
+
+    def tail(self, count=5):
+        return self.lines[-count:]
+
+    def summary(self):
+        """What the page shows, JSON-ready."""
+        with self.cond:
+            return {
+                'state': self.state, 'mode': self.mode, 'name': self.name,
+                'task': self.task, 'model': self.model, 'error': self.error,
+                'info': dict(self.info), 'status': dict(self.status),
+                'events': list(self.events), 'log': self.log_path,
+                'open_s': round(self.clock() - self.started, 1),
+                'tail': self.tail(3) if self.state == 'FAILED' else [],
+            }

@@ -33,6 +33,17 @@ sleep_when_idle: true             # no head pictures or arm reads until a task n
 preload_models: false            # true: every ACT model on the GPU from the start (docs/ARM_JETSON.md)
 log_dir: ~/.ros/arm_station_logs
 
+# Recording training data (the console's Data page; commands/data_worker.py).
+# The leader arms are plugged into the laptop; its leader_bridge sends them
+# over the cable. Datasets go to <data_dir>/<owner>/<name>.
+leader_host: 192.168.50.1        # the laptop's end of the cable
+leader_state_port: 5571
+leader_command_port: 5572
+leader_stale_s: 0.25             # leaders silent this long: hold, discard the episode
+data_dir: ~/HCR_ws/data
+data_gripper_torque: 200            # 0.1 % (0-1000); the training data was recorded with 200
+data_episode_s: 120              # an episode longer than this is saved there
+
 # The models (checkpoints) by name: each one's pretrained_model folder
 # (with its config.json, which says act or smolvla). The console's Arm page
 # loads any of them. duration_s: how long it acts. instruction: the task

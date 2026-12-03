@@ -97,6 +97,7 @@ from mlkdrg_control import (
     console_app,
     console_arm,
     console_camera,
+    console_data,
     console_load,
     console_prereq,
     console_probe,
@@ -532,6 +533,15 @@ class DebugConsole(Node):
         # (arm_station's jetson_monitor): (arrival, reading).
         self.jetson = None
         self._watch('/arm_jetson/system', String, self._on_jetson)
+        # Recording data (console_data): the station's side, the leader
+        # arms here, copying datasets.
+        self.data_status = None     # (arrival, decoded JSON)
+        self._watch('/arm_station/data/status', String, self._on_data_status)
+        self.data_pub = self.create_publisher(
+            String, '/arm_station/data/command', 10)
+        self.data_count = 0
+        self.leader = console_data.LeaderBridge()
+        self.sync = console_data.Sync()
         # Whether the arm station wants the head pictures (latched): with
         # every model preloaded it is READY yet asks for none while idle.
         self.head_wanted = None
@@ -604,6 +614,23 @@ class DebugConsole(Node):
         # A recording script (the DataCollection branch's
         # commands/record.sh); empty: recording is not offered.
         declare('record_script', '')
+        # Recording on the arm Jetson (the Data page): the leader arms are
+        # plugged in here and leader_bridge sends them over the cable.
+        # leader_python: the LeRobot Python here ('': the DataCollection
+        # checkout's, ~/HCR2026_MilkDragon/lerobot/.venv).
+        declare('leader_python', '')
+        declare('leader_left_port',
+                '/dev/serial/by-id/usb-1a86_USB_Single_Serial_58FA092587-if00')
+        declare('leader_right_port',
+                '/dev/serial/by-id/usb-1a86_USB_Single_Serial_5A46084459-if00')
+        declare('leader_id', 'leader_arm')
+        # This laptop's end of the cable (arm_station's leader_host);
+        # 127.0.0.1 with arm:=local.
+        declare('leader_bind', '192.168.50.1')
+        # Datasets copied from the arm Jetson go here, by rsync over ssh.
+        declare('data_local_dir', str(Path.home() / 'HCR_ws' / 'data'))
+        declare('arm_ssh', 'milk-dragon@192.168.50.2')
+        declare('arm_ssh_key', str(Path.home() / '.ssh' / 'id_ed25519_jetson'))
         self.instructions = None    # the arm's sentences, read once
         self.arm_job = None         # an arm operation asked from the page
         self.arm_count = 0
@@ -738,6 +765,12 @@ class DebugConsole(Node):
                  + message.header.stamp.nanosec * 1e-9)
         self.station = (message, time.monotonic(),
                         console_arm.clock_skew(stamp, console_arm.now_s()))
+
+    def _on_data_status(self, message):
+        try:
+            self.data_status = (time.monotonic(), json.loads(message.data))
+        except ValueError:
+            pass
 
     def _on_jetson(self, message):
         try:
@@ -2388,6 +2421,105 @@ class DebugConsole(Node):
             self._note('WARN', f'Restarting {service} from the console')
         return {'ok': True}
 
+    # ---- recording data (the Data page, console_data) -------------------
+
+    def data_state(self):
+        """Return the Data page's state: the station's side, the leaders."""
+        found = self.data_status
+        station = (console_data.data_summary(found[1], time.monotonic() - found[0])
+                   if found else None)
+        ports = {side: str(self.get_parameter(f'leader_{side}_port').value)
+                 for side in ('left', 'right')}
+        return {
+            'station': station,
+            'leader': dict(self.leader.summary(), ports={
+                side: {'path': path, 'there': os.path.exists(path)}
+                for side, path in ports.items()},
+                python=self._leader_python()),
+            'sync': self.sync.summary(),
+            'local_dir': str(self.get_parameter('data_local_dir').value),
+        }
+
+    def _leader_python(self):
+        python = str(self.get_parameter('leader_python').value)
+        if python:
+            return python
+        found = Path.home() / 'HCR2026_MilkDragon' / 'lerobot' / '.venv' / 'bin' / 'python'
+        return str(found) if found.exists() else ''
+
+    def data_command(self, body):
+        """Send a command to the station's data worker; wait for its answer."""
+        name = str(body.get('cmd', ''))
+        if not name:
+            return {'ok': False, 'error': 'UNKNOWN_COMMAND'}
+        if self.data_pub.get_subscription_count() == 0:
+            return {'ok': False, 'error': 'ARM_STATION_UNAVAILABLE'}
+        if name == 'open' and not self.leader.running():
+            return {'ok': False, 'error': 'LEADER_BRIDGE_OFF'}
+        with self.lock:
+            self.data_count += 1
+            command_id = f'console_data_{self.data_count:04d}'
+        command = {key: body[key] for key in ('mode', 'name', 'task', 'model')
+                   if key in body}
+        command.update(cmd=name, id=command_id)
+        self.data_pub.publish(String(data=json.dumps(command)))
+        deadline = time.monotonic() + 3.0
+        while time.monotonic() < deadline:
+            found = self.data_status
+            reply = (found[1].get('reply') or {}) if found else {}
+            if reply.get('id') == command_id:
+                if not reply.get('ok'):
+                    self._note('WARN', f'Data {name}: {reply.get("error")}')
+                return {'ok': bool(reply.get('ok')),
+                        'error': reply.get('error', ''),
+                        'message': reply.get('message', '')}
+            time.sleep(0.05)
+        return {'ok': False, 'error': 'ARM_STATION_TIMEOUT'}
+
+    def data_leader(self, body):
+        """Switch leader_bridge (the leader arms here) on or off."""
+        if not body.get('on'):
+            threading.Thread(target=self.leader.stop, daemon=True).start()
+            self._note('INFO', 'Leader arms: bridge stopped')
+            return {'ok': True}
+        python = self._leader_python()
+        if not python:
+            return {'ok': False, 'error': 'NO_LEROBOT_PYTHON'}
+        try:
+            cwd = get_package_share_directory('arm_station')
+        except Exception:   # noqa: BLE001 - PackageNotFoundError
+            return {'ok': False, 'error': 'ARM_STATION_NOT_INSTALLED'}
+        ports = [str(self.get_parameter(f'leader_{side}_port').value)
+                 for side in ('left', 'right')]
+        if not all(os.path.exists(port) for port in ports):
+            return {'ok': False, 'error': 'LEADER_NOT_CONNECTED'}
+        calibration = default_repo_dir() / 'extra_dependnecies' / 'calibration'
+        error = self.leader.start(
+            console_data.bridge_command(
+                python, *ports, str(self.get_parameter('leader_bind').value),
+                str(self.get_parameter('leader_id').value)),
+            cwd, env={'HF_LEROBOT_CALIBRATION': str(calibration)})
+        if not error:
+            self._note('INFO', 'Leader arms: bridge started')
+        return {'ok': not error, 'error': error}
+
+    def data_sync(self, body):
+        """Copy a dataset from the arm Jetson to this laptop."""
+        name = str(body.get('name', ''))
+        found = self.data_status
+        station = found[1] if found else {}
+        known = {d['name'] for d in station.get('datasets', [])}
+        if name not in known:
+            return {'ok': False, 'error': 'UNKNOWN_DATASET'}
+        error = self.sync.start(
+            str(self.get_parameter('arm_ssh').value),
+            str(self.get_parameter('arm_ssh_key').value),
+            station.get('data_dir', ''), name,
+            str(self.get_parameter('data_local_dir').value))
+        if not error:
+            self._note('INFO', f'Copying {name} from the arm Jetson')
+        return {'ok': not error, 'error': error}
+
     def arm_station_state(self):
         """Return the arm Jetson's side for the page (console_arm)."""
         now = time.monotonic()
@@ -2715,6 +2847,7 @@ class DebugConsole(Node):
             'config': self.config_state(),
             'arm_station': self.arm_station_state(),
             'jetson': self.jetson_state(),
+            'data': self.data_state(),
             'modules': self.modules_state(checks),
             'events': events,
         }
@@ -2907,6 +3040,9 @@ def make_handler(console):
         '/api/config': console.config,
         '/api/module/action': console.module_action,
         '/api/voice_test': console.voice_test,
+        '/api/data/command': console.data_command,
+        '/api/data/leader': console.data_leader,
+        '/api/data/sync': console.data_sync,
     }
 
     class Handler(BaseHTTPRequestHandler):
@@ -3043,6 +3179,7 @@ def main(args=None):
         if rclpy.ok():
             console.stop_driving()
         console.stop_children()
+        console.leader.stop()
         console.tools.stop()
         console.destroy_node()
         if rclpy.ok():

@@ -7,6 +7,7 @@ import * as map from './map.js';
 import * as manual from './manual.js';
 import * as policy from './policy.js';
 import * as jetson from './jetson.js';
+import * as data from './data.js';
 import * as debug from './debug.js';
 import * as system from './system.js';
 import * as camera from './camera.js';
@@ -14,9 +15,9 @@ import * as tools from './tools.js';
 import * as drive from './drive.js';
 import {ICONS} from './icons.js';
 
-const VIEWS = {run, tasks, map, manual, policy, jetson, debug, system};
+const VIEWS = {run, tasks, map, manual, policy, jetson, data, debug, system};
 const TAB_NAMES = {
-  run: ['Run', '运行'], tasks: ['Tasks', '任务调试'], map: ['Map', '地图'], manual: ['Manual', '手动与示教'], policy: ['Arm', '机械臂'], jetson: ['Jetson', 'Jetson'], debug: ['Debug', '模块调试'], system: ['System', '系统'],
+  run: ['Run', '运行'], tasks: ['Tasks', '任务调试'], map: ['Map', '地图'], manual: ['Manual', '手动与示教'], policy: ['Arm', '机械臂'], jetson: ['Jetson', 'Jetson'], data: ['Data', '数据采集'], debug: ['Debug', '模块调试'], system: ['System', '系统'],
 };
 // What each workspace is for, under its title.
 const TAB_SUBS = {
@@ -24,6 +25,7 @@ const TAB_SUBS = {
   map: ['Map sets, places, driving there, driving by hand', '地图集、路点、开过去、手动开车'], manual: ['Drive by hand, line up with an object, try an arm operation', '手动开底盘、对准物体、试跑机械臂动作'],
   policy: ['The arm Jetson: link, arms, wrist cameras, policies', '机械臂 Jetson：链路、机械臂、腕部相机、策略'],
   jetson: ['The arm Jetson itself: CPU, memory, GPU, temperatures, power, models', '机械臂 Jetson 本身：CPU、内存、GPU、温度、功耗、模型'],
+  data: ['Record training data: by hand with the leader arms, or DAgger', '采集训练数据：主臂示教，或 DAgger 边推理边纠正'],
   debug: ['One module at a time: its nodes, topics, parameters and log', '一次看一个模块：节点、话题、参数和日志'], system: ['What is running, launch settings, calibration, log', '运行状态、启动配置、校准、日志'],
 };
 let current = '', lastEvent = 0, adopted = false;

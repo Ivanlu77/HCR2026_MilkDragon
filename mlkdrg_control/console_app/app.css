@@ -467,3 +467,11 @@ pre.msg { margin: 0 0 8px 20px; max-height: 320px; overflow: auto; padding: 10px
 .j-gap { margin-top: 12px; }
 .chip-label { font-weight: 600; }
 .chip.stale { opacity: .55; }
+
+/* ---- Data workspace ---- */
+.d-phase { margin-top: 0; }
+.d-phase.error { background: var(--error-tint); border: 2px solid var(--error); }
+.d-phase.error > b { color: var(--error-text); }
+.d-phase > b { font-size: 18px; }
+#d-mode { margin-bottom: 4px; }
+#d-stats { margin-top: 14px; }

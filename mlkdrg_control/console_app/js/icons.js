@@ -1,6 +1,7 @@
 // The page's few icons: 20 px line drawings, coloured by the text.
 const svg = body => `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
 export const ICONS = {
+  data: svg('<ellipse cx="12" cy="6" rx="7" ry="2.800"/><path d="M5 6v6c0 1.500 3.100 2.800 7 2.800s7-1.300 7-2.800V6M5 12v6c0 1.500 3.100 2.800 7 2.800s7-1.300 7-2.800v-6"/>'),
   run: svg('<circle cx="12" cy="12" r="9"/><path d="M10 8.5v7l6-3.500z"/>'),
   tasks: svg('<path d="M9 6h11M9 12h11M9 18h11"/><circle cx="4.500" cy="6" r="1.300"/><circle cx="4.500" cy="12" r="1.300"/><circle cx="4.500" cy="18" r="1.300"/>'),
   map: svg('<path d="M9 4 3.500 6.500v13.500L9 17.500l6 2.500 5.500-2.500V4L15 6.500z"/><path d="M9 4v13.500M15 6.500V20"/>'),

@@ -97,6 +97,21 @@ class Config:
     # -> the model to use there, before policies: (FETCH_BOX and
     # FETCH_TABLE are both PICK_TO_TRAY, at different places).
     target_models: dict = field(default_factory=dict)
+    # Recording data (commands/data_worker.py, the console's Data page).
+    # The leader arms are on the laptop, read by its leader_bridge.
+    leader_host: str = '192.168.50.1'
+    leader_state_port: int = 5571
+    leader_command_port: int = 5572
+    leader_stale_s: float = 0.25    # leaders silent this long: hold, discard
+    data_dir: str = '~/HCR_ws/data'  # datasets: <data_dir>/<owner>/<name>
+    # The grippers' torque limit while recording (0.1 %, 0-1000; 0: the
+    # LeRobot default). The training data was recorded with 200.
+    data_gripper_torque: int = 0
+    data_episode_s: float = 120.0   # an episode longer than this is saved
+
+
+DATASET_NAME = re.compile(r'^[A-Za-z0-9_-]{1,40}/[A-Za-z0-9_.-]{1,80}$')
+DATA_MODES = ('record', 'dagger')
 
 
 def expand(path):
@@ -139,7 +154,7 @@ def load(path):
     if unknown:
         raise ValueError(f'{path}: unknown settings {sorted(unknown)}')
     config = Config(**data)
-    for name in ('lerobot_python', 'stow_file', 'log_dir'):
+    for name in ('lerobot_python', 'stow_file', 'log_dir', 'data_dir'):
         setattr(config, name, expand(getattr(config, name)))
     if config.calibration_dir:
         # The file may be an installed symlink: relative to the real one.
@@ -274,16 +289,13 @@ def _camera_source(path):
     return str(path) if str(path).isdigit() else f"'{path}'"
 
 
-def rollout_command(config, model, instruction, seconds,
-                    module='commands.mixed_rollout'):
+def robot_args(config):
     """
-    Return the command that runs one model with LeRobot.
+    Return LeRobot's options for both arms and the three cameras.
 
-    It uses both arms, a wrist camera on each, and the head camera from the
-    ZMQ feed this station serves on localhost. ``instruction`` is the task
-    given to the policy (SmolVLA uses it; ACT ignores it).
+    A wrist camera on each arm, and the head camera from the ZMQ feed this
+    station serves on localhost.
     """
-    policy = model_table(config)[model_of(config, model)]
     camera = (f'width: {config.camera_width}, '
               f'height: {config.camera_height}, fps: {config.camera_fps}')
 
@@ -292,8 +304,6 @@ def rollout_command(config, model, instruction, seconds,
                 f'{_camera_source(path)}, {camera}, fourcc: MJPG}}}}')
 
     return [
-        config.lerobot_python, '-m', module,
-        '--strategy.type=base',
         '--robot.type=mixed_so_follower',
         f'--robot.left_arm_config.port={config.left_port}',
         f'--robot.right_arm_config.port={config.right_port}',
@@ -303,6 +313,23 @@ def rollout_command(config, model, instruction, seconds,
         f'{wrist(config.right_wrist_camera)}',
         f"--robot.cameras={{head: {{type: zmq, server_address: '127.0.0.1', "
         f'port: {config.head_zmq_port}, camera_name: head, {camera}}}}}',
+    ]
+
+
+def rollout_command(config, model, instruction, seconds,
+                    module='commands.mixed_rollout'):
+    """
+    Return the command that runs one model with LeRobot.
+
+    It uses both arms and the three cameras (:func:`robot_args`).
+    ``instruction`` is the task given to the policy (SmolVLA uses it; ACT
+    ignores it).
+    """
+    policy = model_table(config)[model_of(config, model)]
+    return [
+        config.lerobot_python, '-m', module,
+        '--strategy.type=base',
+        *robot_args(config),
         f'--policy.path={policy.path}',
         f'--task={instruction or policy.instruction}',
         f'--duration={seconds:.1f}',
@@ -312,6 +339,25 @@ def rollout_command(config, model, instruction, seconds,
         '--play_sounds=false',
         *policy.extra_args,
     ]
+
+
+ACT_WORKER_ARGS = (
+    '--inference.type=rtc',
+    '--inference.rtc.enabled=false',
+    '--inference.queue_threshold=10',
+    '--policy.n_action_steps=20',
+)
+
+
+def _with_act_args(command, path):
+    """ACT runs as the policy worker runs it: async 20-action chunks."""
+    with open(os.path.join(path, 'config.json'), encoding='utf-8') as f:
+        policy_type = json.load(f).get('type')
+    if policy_type != 'act':
+        return command
+    command = [arg for arg in command
+               if not arg.startswith('--policy.n_action_steps=')]
+    return [*command, *ACT_WORKER_ARGS]
 
 
 def worker_command(config, model, instruction=''):
@@ -325,18 +371,82 @@ def worker_command(config, model, instruction=''):
     command = rollout_command(config, model, instruction, 0.0,
                               module='commands.policy_worker')
     policy = model_table(config)[model_of(config, model)]
-    with open(os.path.join(policy.path, 'config.json'), encoding='utf-8') as f:
-        policy_type = json.load(f).get('type')
-    if policy_type == 'act':
-        command = [arg for arg in command
-                   if not arg.startswith('--policy.n_action_steps=')]
-        command.extend((
-            '--inference.type=rtc',
-            '--inference.rtc.enabled=false',
-            '--inference.queue_threshold=10',
-            '--policy.n_action_steps=20',
-        ))
-    return command
+    return _with_act_args(command, policy.path)
+
+
+def dataset_name(mode, name):
+    """
+    Return the dataset's ``owner/name`` for a mode, or raise ValueError.
+
+    LeRobot wants a DAgger dataset's name to start with ``rollout_``: it
+    is added when missing.
+    """
+    name = str(name or '').strip()
+    if not DATASET_NAME.match(name) or '..' in name:
+        raise ValueError(f'bad dataset name {name!r}: owner/name, letters, '
+                         'digits, _ - .')
+    owner, short = name.split('/', 1)
+    if mode == 'dagger' and not short.startswith('rollout_'):
+        short = 'rollout_' + short
+    return f'{owner}/{short}'
+
+
+def dataset_root(config, name):
+    """Return the folder of the dataset ``owner/name``."""
+    return os.path.join(config.data_dir, name)
+
+
+def data_command(config, mode, name, task, model=''):
+    """
+    Return the command of the data worker (commands/data_worker.py).
+
+    ``mode`` is ``record`` (by hand) or ``dagger`` (``model`` acts, the
+    person corrects). ``name`` is the dataset's ``owner/name`` (see
+    :func:`dataset_name`), kept under ``data_dir``; one that exists is
+    added to. ``task`` is the sentence stored with every frame: keep it
+    the same as the recordings the model was trained on.
+    """
+    if mode not in DATA_MODES:
+        raise ValueError(f'unknown data mode {mode!r}')
+    name = dataset_name(mode, name)
+    root = dataset_root(config, name)
+    torque = ([f'--robot.{side}_arm_config.max_gripper_torque='
+               f'{config.data_gripper_torque}' for side in SIDES]
+              if config.data_gripper_torque else [])
+    command = [
+        config.lerobot_python, '-m', 'commands.data_worker', f'--mode={mode}',
+        *robot_args(config), *torque,
+        '--teleop.type=remote_so_leader',
+        f'--teleop.host={config.leader_host}',
+        f'--teleop.state_port={config.leader_state_port}',
+        f'--teleop.command_port={config.leader_command_port}',
+        f'--teleop.stale_s={config.leader_stale_s}',
+        f'--dataset.repo_id={name}',
+        f'--dataset.root={root}',
+        f'--dataset.single_task={task}',
+        f'--dataset.fps={config.fps}',
+        f'--dataset.episode_time_s={config.data_episode_s:g}',
+        '--dataset.num_episodes=1000',
+        '--dataset.push_to_hub=false',
+        '--dataset.no_stamp=true',
+        '--display_data=false',
+        '--play_sounds=false',
+    ]
+    if mode == 'record':
+        return command
+    policy = model_table(config)[model_of(config, model)]
+    command += [
+        '--strategy.type=dagger',
+        '--strategy.record_autonomous=false',
+        f'--resume={str(os.path.isfile(os.path.join(root, "meta", "info.json"))).lower()}',
+        f'--policy.path={policy.path}',
+        f'--task={task}',
+        '--duration=0',
+        f'--fps={config.fps}',
+        f'--device={config.device}',
+        *policy.extra_args,
+    ]
+    return _with_act_args(command, policy.path)
 
 
 def preload_order(config, first):

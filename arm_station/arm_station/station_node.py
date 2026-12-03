@@ -23,6 +23,12 @@ a policy. See README.md for the checks and the reasons to stop.
   soft stop ends a run (arms go back), the hard stop kills the worker
   (arms hold where they are, the policy is gone).
 * ``/arm_station/status`` (``ArmStationStatus.msg``) out, at 2 Hz.
+* ``/arm_station/data/command`` (``std_msgs/String``, JSON) in and
+  ``/arm_station/data/status`` (JSON, 2 Hz) out: recording training data
+  (the console's Data page, commands/data_worker.py): by hand with the
+  leader arms on the laptop, or DAgger (a model acts, the person corrects).
+  Opening it unloads the policy (the data worker owns the arms); while it
+  is open no policy loads and the state is DATA. See :meth:`_on_data`.
 * ``/arm_station/check``, ``/arm_station/release``,
   ``/arm_station/teach_stow``, ``/arm_station/go_stow``
   (``std_srvs/Trigger``): read the arms now; turn their torque off; save
@@ -70,7 +76,7 @@ from arm_station.head_relay import HeadRelay, Rate
 from arm_station.supervisor import (
     check_problem, Inputs, load_problem, run_json, run_problem, stop_reason,
 )
-from arm_station.worker import PolicyWorker
+from arm_station.worker import DataWorker, PolicyWorker
 import rclpy
 from rclpy.action import ActionServer, CancelResponse, GoalResponse
 from rclpy.callback_groups import ReentrantCallbackGroup
@@ -80,7 +86,7 @@ from rclpy.qos import (
     DurabilityPolicy, qos_profile_sensor_data, QoSProfile, ReliabilityPolicy,
 )
 from sensor_msgs.msg import CompressedImage
-from std_msgs.msg import Bool
+from std_msgs.msg import Bool, String
 from std_srvs.srv import Trigger
 from xlerobot_interfaces.action import ArmTask
 from xlerobot_interfaces.msg import ArmStationStatus, RobotState
@@ -95,6 +101,9 @@ BUSY_WORKER = ('LOADING', 'RUNNING', 'RETURNING', 'UNLOADING')
 MOVE_WAIT_S = 120.0  # a move to the stow pose, at most
 PRELOAD_EVERY_S = 5.0  # how often to try to preload when not loaded
 OVERRUN_S = 10.0     # a run this far past its duration is stopped here
+DATA_COMMANDS = ('start', 'pause', 'resume', 'correct', 'save', 'discard',
+                 'stop')
+DATASETS_EVERY_S = 5.0  # how often to list the datasets on disk
 
 
 class ArmStation(Node):
@@ -154,6 +163,11 @@ class ArmStation(Node):
         # by hand, until a LOAD, PREPARE or goal).
         self.want_loaded = self.config.preload_models
         self.preload_note = ''
+        self.data = None            # DataWorker, or None
+        self.data_opening = False   # an open on its way (unloading first)
+        self.data_halted = False    # halt sent for the stop now in force
+        self.data_reply = {}        # the answer to the last data command
+        self.datasets = (0.0, [])   # (when listed, [...])
         self.create_subscription(
             RobotState, '/robot/state', self._on_robot_state, 10,
             callback_group=group)
@@ -165,6 +179,11 @@ class ArmStation(Node):
             callback_group=group)
         self.status_pub = self.create_publisher(
             ArmStationStatus, '/arm_station/status', 10)
+        self.data_pub = self.create_publisher(
+            String, '/arm_station/data/status', 10)
+        self.create_subscription(
+            String, '/arm_station/data/command', self._on_data, 10,
+            callback_group=group)
         self.create_timer(0.5, self._publish_status, callback_group=group)
         self.create_timer(1.0, self._idle_check, callback_group=group)
         self.create_timer(0.1, self._watch, callback_group=group)
@@ -242,6 +261,7 @@ class ArmStation(Node):
         with self.wake_lock:
             loaded = self._loaded()
             if (not self.awake or self.goal_active or self.holding
+                    or self._data_busy()
                     or (loaded is not None and not (
                         self.config.preload_models
                         and loaded.state == 'READY'))
@@ -285,7 +305,7 @@ class ArmStation(Node):
             time.sleep(PRELOAD_EVERY_S)
             if (not self.want_loaded or self._loaded() is not None
                     or self.goal_active or self.holding or self._moving()
-                    or self.estop_latched):
+                    or self.estop_latched or self._data_busy()):
                 continue
             prep = self.prep_thread
             if prep is not None and prep.is_alive():
@@ -334,6 +354,8 @@ class ArmStation(Node):
     def _keep_head_open(self):
         """While a loaded policy does not run, repeat the last head picture."""
         worker = self._loaded()
+        if self._data_busy():
+            return      # recording: an old picture must not be recorded
         if worker is not None and worker.state not in ('RUNNING', 'LOADING'):
             age = self.relay.received.age()
             if age is None or age > 1.0:
@@ -385,10 +407,19 @@ class ArmStation(Node):
         worker = self.worker
         return worker if worker is not None and worker.loaded() else None
 
+    def _data_live(self):
+        """Return the data worker if it holds the arms now, else None."""
+        data = self.data
+        return data if data is not None and data.live() else None
+
+    def _data_busy(self):
+        """Return whether recording data has the arms, or is about to."""
+        return self.data_opening or self._data_live() is not None
+
     def _inputs(self):
         worker = self._loaded()
         return Inputs(
-            busy=self.holding or self._moving() or (
+            busy=self.holding or self._moving() or self._data_busy() or (
                 worker is not None and worker.state in BUSY_WORKER),
             estop_latched=self.estop_latched,
             stop_active=self.stop_active,
@@ -404,7 +435,7 @@ class ArmStation(Node):
 
     def _check(self):
         """Read both arms (no torque change); return the reading."""
-        if self._loaded():
+        if self._loaded() or self._data_live():
             return self.reading
         with self.serial:
             reading = run_json(settings.tool_command(self.config, 'read'),
@@ -427,7 +458,7 @@ class ArmStation(Node):
     def _idle_check(self):
         every = self.config.idle_check_s
         if every <= 0 or not self.awake or self.goal_active or self.holding or self._loaded() \
-                or self._moving():
+                or self._moving() or self._data_busy():
             return
         if self.reading_at is None or (
                 time.monotonic() - self.reading_at >= every):
@@ -439,6 +470,11 @@ class ArmStation(Node):
         return mover is not None and mover.poll() is None
 
     def _refuse_if_loaded(self, response):
+        if self._data_busy():
+            response.success = False
+            response.message = ('recording data: the data worker owns the '
+                                'arms (close it on the Data page)')
+            return True
         if self._moving():
             response.success = False
             response.message = 'the arms are moving to the stow pose'
@@ -496,6 +532,8 @@ class ArmStation(Node):
 
     def _load(self, model, canceled=lambda: False):
         """Start loading a model (by its name); return an error or ''."""
+        if self._data_busy():
+            return 'DATA_MODE'
         with self.control:
             worker = self._loaded()
             if worker is not None and (
@@ -720,6 +758,8 @@ class ArmStation(Node):
             return 'SAFETY_STOP'
         if self.holding or self._moving():
             return 'ARM_BUSY'
+        if self._data_busy():
+            return 'DATA_MODE'
         if self._loaded() is not None or (
                 self.goal_active and not for_goal):
             return 'POLICY_LOADED'
@@ -812,6 +852,10 @@ class ArmStation(Node):
 
     def _watch(self):
         """Every 0.1 s: stop a run for the reasons of supervisor.stop_reason."""
+        data = self._data_live()
+        if data is not None:
+            self._watch_data(data)
+            return
         if self._moving():
             if self.estop_latched and self._stop_move(hard=True):
                 with self.lock:
@@ -914,6 +958,225 @@ class ArmStation(Node):
         self.get_logger().info(f'Command {command} {operation}: '
                                f'{error or message}')
         return response
+
+    # ---- recording data (the console's Data page) ----------------------
+
+    def _on_data(self, message):
+        """
+        One command for recording data, JSON in a ``std_msgs/String``.
+
+        ``{"cmd": "open", "mode": "record" | "dagger", "name": "owner/name",
+        "task": "...", "model": "box", "id": "..."}`` unloads the policy
+        and starts the data worker; ``close`` ends it (dataset finished,
+        arms back, torque off); ``start``, ``pause``, ``resume``,
+        ``correct``, ``save``, ``discard`` and ``stop`` go to it (see
+        commands/data_worker.py). The answer is ``reply`` in the next
+        ``/arm_station/data/status``, with the command's ``id``.
+        """
+        try:
+            command = json.loads(message.data)
+            name = str(command['cmd'])
+        except (ValueError, KeyError, TypeError):
+            return
+        error, text = '', ''
+        if name == 'open':
+            error = self._open_data_problem(command)
+            if not error:
+                self.data_opening = True
+                threading.Thread(target=self._open_data, args=(command,),
+                                 daemon=True).start()
+                text = 'opening: unloading the policy, then the data worker'
+        elif name == 'close':
+            if self._data_live() is None:
+                text = 'nothing was open'
+            else:
+                threading.Thread(target=self._close_data, daemon=True).start()
+                text = 'closing: dataset finished, arms back, torque off'
+        elif name in DATA_COMMANDS:
+            data = self._data_live()
+            if data is None or data.state != 'OPEN':
+                error = 'DATA_NOT_OPEN'
+            elif not data.send(cmd=name):
+                error = 'DATA_WORKER_GONE'
+        else:
+            error = 'UNKNOWN_COMMAND'
+        self.data_reply = {'id': str(command.get('id', '')), 'cmd': name,
+                           'ok': not error, 'error': error,
+                           'message': text or error}
+        if name not in DATA_COMMANDS or error:
+            self.get_logger().info(f'Data {name}: {error or text}')
+        self._publish_data()
+
+    def _open_data_problem(self, command):
+        """Return why recording cannot open now, or ''."""
+        mode = str(command.get('mode', ''))
+        if self._data_busy():
+            return 'DATA_OPEN'
+        if mode not in settings.DATA_MODES:
+            return 'UNKNOWN_MODE'
+        try:
+            settings.dataset_name(mode, command.get('name'))
+        except ValueError:
+            return 'BAD_DATASET_NAME'
+        if not str(command.get('task', '')).strip():
+            return 'NO_TASK'
+        if mode == 'dagger' and str(command.get('model', '')) not in (
+                settings.ready_models(self.config)):
+            return 'NO_POLICY'
+        if self.estop_latched:
+            return 'ESTOP_LATCHED'
+        if self.stop_active:
+            return 'SAFETY_STOP'
+        worker = self._loaded()
+        if (self.goal_active or self.holding or self._moving()
+                or (worker is not None and worker.state in BUSY_WORKER)):
+            return 'ARM_BUSY'
+        found = settings.devices(self.config)
+        if not (found['left_arm'] and found['right_arm']):
+            return 'ARM_NOT_CONNECTED'
+        if not (found['left_wrist'] and found['right_wrist']):
+            return 'WRIST_CAMERA_MISSING'
+        return ''
+
+    def _open_data(self, command):
+        """Unload the policy, wake, start the data worker (own thread)."""
+        mode = str(command['mode'])
+        name = settings.dataset_name(mode, command['name'])
+        task = str(command['task']).strip()
+        model = str(command.get('model', '')) if mode == 'dagger' else ''
+        problem = ''
+        try:
+            self.want_loaded = False    # no preloading while recording
+            with self.control:
+                if self._loaded() is not None:
+                    self._unload_locked()
+            self._wake(max(5.0, 3.0 * self.config.head_timeout_s))
+            age = self.relay.received.age()
+            if age is None or age > self.config.head_timeout_s:
+                problem = 'NO_HEAD_IMAGES'
+            else:
+                stamp = f'{datetime.now():%Y%m%d_%H%M%S}_data_{mode}'
+                env = {}
+                if mode == 'dagger':
+                    env['ACTION_TRACE_PATH'] = str(
+                        self.log_dir / f'{stamp}_action_trace.jsonl')
+                self.data = DataWorker(
+                    settings.data_command(self.config, mode, name, task,
+                                          model),
+                    self.cwd, self.log_dir / f'{stamp}.log', mode, name, task,
+                    model, env=env)
+                self.data_halted = False
+                self.get_logger().info(
+                    f'Recording data ({mode}) into {name}'
+                    + (f' with {model}' if model else '')
+                    + f'; log {self.log_dir / stamp}.log')
+        except (OSError, ValueError) as error:
+            problem = f'OPEN_FAILED: {error}'
+        finally:
+            self.data_opening = False
+        if problem:
+            self.data_reply = {'id': str(command.get('id', '')),
+                               'cmd': 'open', 'ok': False, 'error': problem,
+                               'message': problem}
+            self.get_logger().error(f'Recording data: {problem}')
+            self._after_data()
+
+    def _close_data(self):
+        """Close the data worker, at worst kill it; then as before."""
+        data = self.data
+        if data is None:
+            return
+        data.close()
+        # Saving an episode, finishing the videos, the arms going back.
+        if not data.wait_for(lambda d: not d.alive(), 60.0):
+            self.get_logger().warn('The data worker did not close: SIGINT')
+            data.interrupt()
+            if not data.wait_for(lambda d: not d.alive(), 15.0):
+                self.get_logger().error('The data worker did not end: killed')
+                data.kill()
+                data.wait_for(lambda d: not d.alive(), 5.0)
+        self.get_logger().info(f'Recording data closed ({data.state})')
+        self._after_data()
+
+    def _after_data(self):
+        """Free the arms again: read them, preload as before, sleep."""
+        with self.lock:
+            self.is_stowed, self.reading_at = None, None    # read again
+        self.want_loaded = self.config.preload_models
+        threading.Thread(target=self._check_and_sleep, daemon=True).start()
+
+    def _check_and_sleep(self):
+        self._check()
+        self._sleep()
+
+    def _watch_data(self, data):
+        """Every 0.1 s while recording: the stops, and the head pictures."""
+        if self.estop_latched:
+            data.kill()
+            with self.lock:
+                self.holding, self.is_stowed = True, False
+                self.detail = ('hard stop: arms hold where they stopped; '
+                               'recording ended')
+            self.get_logger().error('Hard stop: data worker killed, arms hold')
+            return
+        age = self.relay.received.age()
+        head_lost = (data.state == 'OPEN' and data.status.get('phase') in (
+            'RECORDING', 'CORRECTING', 'AUTONOMOUS')
+            and (age is None or age > self.config.head_timeout_s))
+        if self.stop_active or head_lost:
+            if not self.data_halted and data.state == 'OPEN':
+                self.data_halted = True
+                data.send(cmd='halt')
+                self.get_logger().warn(
+                    'Recording halted: ' + ('stop in force' if self.stop_active
+                                            else 'no head pictures'))
+        else:
+            self.data_halted = False
+
+    def _list_datasets(self):
+        """Return the datasets under data_dir (every few seconds)."""
+        at, found = self.datasets
+        if time.monotonic() - at < DATASETS_EVERY_S:
+            return found
+        found = []
+        root = Path(self.config.data_dir)
+        for info in sorted(root.glob('*/*/meta/info.json')):
+            try:
+                meta = json.loads(info.read_text(encoding='utf-8'))
+            except (OSError, ValueError):
+                continue
+            folder = info.parent.parent
+            found.append({
+                'name': f'{folder.parent.name}/{folder.name}',
+                'episodes': int(meta.get('total_episodes') or 0),
+                'frames': int(meta.get('total_frames') or 0),
+                'fps': meta.get('fps'),
+                'intervention': 'intervention' in (meta.get('features') or {}),
+            })
+        self.datasets = (time.monotonic(), found)
+        return found
+
+    def _publish_data(self):
+        data = self.data
+        table = settings.model_table(self.config)
+        ready = settings.ready_models(self.config)
+        status = {
+            'state': ('OPENING' if self.data_opening else
+                      data.state if data is not None else 'CLOSED'),
+            'session': data.summary() if data is not None else None,
+            'reply': self.data_reply,
+            'halted': self.data_halted,
+            'data_dir': self.config.data_dir,
+            'datasets': self._list_datasets(),
+            'leader': {'host': self.config.leader_host,
+                       'port': self.config.leader_state_port},
+            'models': {name: {'type': ready.get(name, ''),
+                              'instruction': policy.instruction}
+                       for name, policy in table.items()},
+            'episode_s': self.config.data_episode_s,
+            'gripper_torque': self.config.data_gripper_torque,
+        }
+        self.data_pub.publish(String(data=json.dumps(status, default=str)))
 
     # ---- a task's operation ----------------------------------------------
 
@@ -1082,6 +1345,10 @@ class ArmStation(Node):
             detail = self.detail
         if self.holding:
             message.state = 'HOLDING'
+        elif self._data_busy():
+            message.state = 'DATA'
+            detail = detail or ('recording data: ' + (
+                self.data.mode if self._data_live() else 'opening'))
         elif self._moving():
             message.state = 'MOVING'
         elif state in STATION_STATE:
@@ -1175,10 +1442,13 @@ class ArmStation(Node):
                 inputs if self.awake else replace(inputs, head_age_s=0.0),
                 self.config)
         self.status_pub.publish(message)
+        self._publish_data()
 
     def shutdown(self):
         """Unload the policy (arms back, torque off) before exiting."""
         self._stop_move(hard=False)
+        if self._data_live() is not None:
+            self._close_data()
         if self._loaded() is not None:
             self._unload()
         if rclpy.ok():      # after Ctrl+C the context is already gone
