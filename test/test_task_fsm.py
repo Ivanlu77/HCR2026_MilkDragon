@@ -767,6 +767,43 @@ def test_one_arm_is_good_for_one_task(gated):
     assert fsm.wake(False) == (False, False, 'NOT_STARTED')
 
 
+def _looping():
+    io, clock = FakeIo(), FakeClock()
+    config = FsmConfig(wake_needs_start=True, keep_running=True, back_off_m=0.0)
+    return TaskFsm(io, config, clock), io, clock
+
+
+def test_keep_running_takes_the_next_wake_word_after_a_task():
+    fsm, io, _ = _looping()
+    fsm.control('', 'ARM')
+    for _ in range(2):          # two tasks, one Start
+        fsm.wake(False)
+        assert fsm.submit('TURN_OFF_LIGHT')[0]
+        for _ in range(3):      # to the switch, switch off, home
+            finish(fsm, io)
+        assert fsm.state == 'WAIT_WAKE'
+        assert fsm.wake(False) == (True, False, '')
+        fsm.control('', 'LISTEN_END')
+
+
+def test_keep_running_still_stops_after_a_failure_or_cancel():
+    fsm, io, _ = _looping()
+    fsm.control('', 'ARM')
+    fsm.wake(False)
+    fsm.submit('TURN_OFF_LIGHT')
+    finish(fsm, io, success=False, error='BLOCKED')
+    assert fsm.state == 'FAILED'
+    fsm.control('', 'RESET')
+    assert fsm.wake(False) == (False, False, 'NOT_STARTED')
+    fsm.control('', 'ARM')
+    fsm.wake(False)
+    fsm.submit('TURN_OFF_LIGHT')
+    fsm.control('', 'CANCEL')
+    finish(fsm, io, success=False, error='CANCELED')
+    assert fsm.state == 'IDLE'
+    assert fsm.wake(False) == (False, False, 'NOT_STARTED')
+
+
 def test_interaction_without_a_task_waits_for_the_wake_word_again(gated):
     """Nothing understood, or silence: the run is still to come."""
     fsm, _, clock = gated

@@ -165,6 +165,11 @@ class VoiceNode(Node):
         # 0: use the sign saved by direction_calibrate.
         declare('doa_sign', 0)
         declare('min_doa_confidence', 0.5)
+        # Nonzero: every wake word turns the robot by this many degrees,
+        # whatever direction the microphone heard (0: turn to the voice).
+        # Only from a robot that is not already listening, so a second
+        # wake word does not turn it again.
+        declare('fixed_turn_deg', 0.0)
         # A direction reading counts only while the microphone measures
         # at least this much sound energy.
         declare('min_doa_energy', direction_calibration.MIN_SPEECH_ENERGY)
@@ -639,6 +644,10 @@ class VoiceNode(Node):
 
     def _on_wake(self, event, turn_to, score=None, samples=0, by=None):
         """Report a wake word. Returns 'ignore' if it starts nothing."""
+        fixed = float(self.get_parameter('fixed_turn_deg').value)
+        if fixed:
+            turn_to = (None if self.state in ('LISTENING', 'TURNING_TO_USER')
+                       else math.radians(fixed))
         heard = {
             'time': time.time(), 'word': event.get('wake_word', '?'),
             'score': score,

@@ -11,6 +11,7 @@ from std_msgs.msg import String
 PARAMS = {'use_gaze': True, 'gaze_wake_words': ['hey_nailong'],
           'look_only': True, 'gaze_hold_s': 15.0, 'gaze_max_s': 28.0,
           'wake_wiggle': False, 'min_doa_confidence': 0.5, 'wake_test': False,
+          'fixed_turn_deg': 0.0,
           'gaze_tasks': ['left:TURN_OFF_LIGHT', 'right:THROW_TRASH',
                          'table:FETCH_TABLE', 'box:FETCH_BOX']}
 
@@ -276,3 +277,43 @@ def test_gaze_py_gets_warm_camera_only_when_warm():
             in source)
     assert "declare('warm_camera', True)" in inspect.getsource(
         GazeNode.__init__)
+
+
+def _wake_request(node, turn_to):
+    """Run a wake word heard from turn_to (radians); return the Wake request."""
+    sent = []
+    call = node._call
+
+    def record(client, request, timeout=3.0):
+        if client == 'wake':
+            sent.append(request)
+        return call(client, request, timeout)
+    node._call = record
+    node._on_wake({'wake_word': 'MilkDragon'}, turn_to)
+    return sent[0]
+
+
+def test_fixed_turn_ignores_the_microphone_direction():
+    node = _node(fixed_turn_deg=180.0)
+    node.state = 'WAIT_WAKE'
+    request = _wake_request(node, 0.5)
+    assert request.has_direction
+    assert abs(request.yaw_degrees - 180.0) < 1e-6
+    # Also without a reliable direction.
+    node = _node(fixed_turn_deg=180.0)
+    node.state = 'WAIT_WAKE'
+    assert abs(_wake_request(node, None).yaw_degrees - 180.0) < 1e-6
+
+
+def test_fixed_turn_does_not_turn_again_while_listening():
+    node = _node(fixed_turn_deg=180.0)
+    node.state = 'LISTENING'
+    assert not _wake_request(node, 0.5).has_direction
+
+
+def test_no_fixed_turn_turns_to_the_voice():
+    node = _node()
+    node.state = 'WAIT_WAKE'
+    request = _wake_request(node, 0.5)
+    assert request.has_direction
+    assert abs(request.yaw_degrees - 28.6479) < 1e-3

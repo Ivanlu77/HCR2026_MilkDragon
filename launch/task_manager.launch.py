@@ -178,6 +178,7 @@ def generate_launch_description():
             'prepare_arm': flag('prepare_arm'),
             'quiet_during_arm': flag('quiet_during_arm'),
             'wake_needs_start': flag('wait_for_start'),
+            'keep_running': flag('keep_running'),
             'realign_min_deg': ParameterValue(
                 LaunchConfiguration('realign_min_deg'), value_type=float
             ),
@@ -298,6 +299,9 @@ def generate_launch_description():
             'speaker': LaunchConfiguration('speaker'),
             'cmd_vel_topic': LaunchConfiguration('cmd_vel_topic'),
             'llm': LaunchConfiguration('llm'),
+            'fixed_turn_deg': ParameterValue(
+                LaunchConfiguration('fixed_turn_deg'), value_type=float
+            ),
             'mic_service': LaunchConfiguration('mic_service'),
             'use_gaze': flag('gaze'),
             'wake_clip': ParameterValue(
@@ -418,6 +422,12 @@ def generate_launch_description():
         # A second wake word from further off straight ahead than this
         # (degrees) turns the robot again. 0 switches that off.
         DeclareLaunchArgument('realign_min_deg', default_value='20.0'),
+        # One Start keeps the robot taking commands: after each completed
+        # task (back home) it waits for the next wake word.
+        DeclareLaunchArgument('keep_running', default_value='true'),
+        # Every wake word turns the robot this many degrees, whatever the
+        # microphone heard (0: turn to the voice).
+        DeclareLaunchArgument('fixed_turn_deg', default_value='0.0'),
         DeclareLaunchArgument('voice', default_value='false'),
         DeclareLaunchArgument('speaker', default_value=''),
         # The provider whose API key is set (.env): DeepSeek, else Gemini.

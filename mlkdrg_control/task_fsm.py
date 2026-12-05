@@ -162,6 +162,10 @@ class FsmConfig:
     # has put the state machine in WAIT_WAKE. False: any wake word heard
     # while IDLE starts the interaction.
     wake_needs_start: bool = False
+    # True: a run does not end with its task. A task that completes (it
+    # ends back home) re-arms: the next wake word is taken without a new
+    # Start. A failed or canceled task still ends the run.
+    keep_running: bool = False
     # Extra time for a result to arrive after a step's own timeout.
     result_margin_s: float = 5.0
     # Time for a cancelled step to confirm that it stopped.
@@ -851,7 +855,11 @@ class TaskFsm:
         self._sleep_arm(self.task)
         self.task = None
         self._set_state(state)
-        self._set_state('IDLE')
+        if state == 'COMPLETED' and self.config.keep_running:
+            # Back home: the run goes on, the next wake word is taken.
+            self.armed = True
+            self.io.log('armed', reason='keep_running')
+        self._rest()
 
     def _fail(self, error):
         task, self.task = self.task, None
