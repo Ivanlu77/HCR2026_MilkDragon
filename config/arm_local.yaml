@@ -46,6 +46,17 @@ preload_models: true             # every ACT model on the GPU from the start: an
 preload_stow_at_start: true      # at start, move the arms to the stow pose so preloading need not wait
 log_dir: ~/.ros/arm_station_logs
 
+# Recording training data (the console's Data page; commands/data_worker.py).
+# The leader arms are plugged into the laptop; its leader_bridge sends them
+# over the cable. Datasets go to <data_dir>/<owner>/<name>.
+leader_host: 192.168.50.1        # the laptop's end of the cable
+leader_state_port: 5571
+leader_command_port: 5572
+leader_stale_s: 0.25             # leaders silent this long: hold, discard the episode
+data_dir: ~/HCR_ws/data
+data_gripper_torque: 200            # 0.1 % (0-1000); the training data was recorded with 200
+data_episode_s: 120              # an episode longer than this is saved there
+
 # The models (checkpoints) by name: each one's pretrained_model folder, with
 # its config.json (act / smolvla). The console's Arm page loads any of
 # them. The checkpoints/ folder of this repository is not in git: copy
@@ -56,7 +67,7 @@ models:
   # and 12 joints. Each checkpoint's own preprocessor resizes to 256x256.
   table:
     path: ~/HCR_ws/src/HCR2026_MilkDragon/checkpoints/table/pretrained_model
-    duration_s: 60
+    duration_s: 20
     instruction: "Pick and place the vial from the table to the platform."
   light:
     path: ~/HCR_ws/src/HCR2026_MilkDragon/checkpoints/light/pretrained_model
@@ -68,13 +79,14 @@ models:
     instruction: "Throw the trash from the platform to the bin."
   box:
     path: ~/HCR_ws/src/HCR2026_MilkDragon/checkpoints/box/pretrained_model
-    duration_s: 60
+    duration_s: 35
     instruction: "Open the box and move the vial from box to platform."
+
   # SmolVLA exports include each task's tokenizer and normalization assets.
   # The original ACT entries above remain available for manual selection.
   smolvla_table:
     path: ~/HCR_ws/deployment/smolvla/onnx/table/assets
-    duration_s: 60
+    duration_s: 20
     instruction: "Pick and place the vial from the table to the platform."
   smolvla_light:
     path: ~/HCR_ws/deployment/smolvla/onnx/light/assets
@@ -86,13 +98,13 @@ models:
     instruction: "Throw the trash from the platform to the bin."
   smolvla_box:
     path: ~/HCR_ws/deployment/smolvla/onnx/box/assets
-    duration_s: 60
+    duration_s: 35
     instruction: "Open the box and move the vial from box to platform."
   # The same SmolVLA models on the all-FP32 engines (slower, the earlier
   # deployment). Choosing one of another precision reloads the worker.
   smolvla_table_fp32:
     path: ~/HCR_ws/deployment/smolvla/onnx/table/assets
-    duration_s: 60
+    duration_s: 20
     instruction: "Pick and place the vial from the table to the platform."
     precision: fp32
   smolvla_light_fp32:
@@ -107,7 +119,7 @@ models:
     precision: fp32
   smolvla_box_fp32:
     path: ~/HCR_ws/deployment/smolvla/onnx/box/assets
-    duration_s: 60
+    duration_s: 35
     instruction: "Open the box and move the vial from box to platform."
     precision: fp32
 
