@@ -100,6 +100,8 @@ STATION_STATE = {
 BUSY_WORKER = ('LOADING', 'RUNNING', 'RETURNING', 'UNLOADING')
 MOVE_WAIT_S = 120.0  # a move to the stow pose, at most
 PRELOAD_EVERY_S = 5.0  # how often to try to preload when not loaded
+DURATIONS_FILE = '~/.ros/arm_station_durations.json'
+DURATION_RANGE_S = (1.0, 600.0)  # what SET_DURATION accepts
 OVERRUN_S = 10.0     # a run this far past its duration is stopped here
 DATA_COMMANDS = ('start', 'pause', 'resume', 'correct', 'save', 'discard',
                  'takeover', 'giveback', 'stop')
@@ -116,6 +118,10 @@ class ArmStation(Node):
             'config_file', str(share / 'config' / 'arm_station.yaml'))
         path = str(self.get_parameter('config_file').value)
         self.config = settings.load(path)
+        # Run durations set from the console (SET_DURATION), over the
+        # settings' duration_s; kept across restarts.
+        self.durations_file = Path(DURATIONS_FILE).expanduser()
+        self._load_durations()
         # Every LeRobot process started from here (the policy worker,
         # arm_tool) inherits this: one calibration, the repository's.
         calibration = settings.calibration_env(self.config)
@@ -901,6 +907,12 @@ class ArmStation(Node):
             else:
                 message = ('stopping: the arms go back'
                            if self._stop('STOPPED') else 'nothing was running')
+        elif command == 'DURATIONS':
+            message = self._durations_json()
+        elif command == 'SET_DURATION':
+            # Not refused during a task: the next run uses it.
+            error = self._set_duration(model, float(request.duration_s))
+            message = '' if error else self._durations_json()
         elif self.goal_active:
             error = 'ARM_BUSY'
             message = "a task's arm operation is running"
@@ -960,6 +972,76 @@ class ArmStation(Node):
         self.get_logger().info(f'Command {command} {operation}: '
                                f'{error or message}')
         return response
+
+    # ---- run durations (the console's Arm page) -------------------------
+
+    def _load_durations(self):
+        """Apply the durations saved by SET_DURATION, if any."""
+        try:
+            saved = json.loads(self.durations_file.read_text())
+        except FileNotFoundError:
+            return
+        except (OSError, ValueError) as problem:
+            self.get_logger().warning(
+                f'Run durations in {self.durations_file} ignored: {problem}')
+            return
+        table = settings.model_table(self.config)
+        applied = []
+        for name, seconds in (saved.items() if isinstance(saved, dict)
+                              else ()):
+            try:
+                seconds = float(seconds)
+            except (TypeError, ValueError):
+                continue
+            low, high = DURATION_RANGE_S
+            if name in table and low <= seconds <= high:
+                table[name].duration_s = seconds
+                applied.append(f'{name} {seconds:g} s')
+        if applied:
+            self.get_logger().info(
+                f'Run durations from {self.durations_file}: '
+                + ', '.join(applied))
+
+    def _durations_json(self):
+        """
+        Every model's run duration, as JSON: durations {name: s},
+        with targets (place -> model) and operations (arm
+        operation -> model), so the console can list them by task.
+        """
+        return json.dumps({
+            'durations': {
+                name: float(policy.duration_s) for name, policy
+                in settings.model_table(self.config).items()},
+            'targets': dict(self.config.target_models or {}),
+            'operations': dict(self.config.operation_models or {}),
+        })
+
+    def _set_duration(self, model, seconds):
+        """Set and save one model's run duration; return an error or ''."""
+        table = settings.model_table(self.config)
+        if model not in table:
+            return 'UNKNOWN_MODEL'
+        low, high = DURATION_RANGE_S
+        if not low <= seconds <= high:
+            return 'BAD_DURATION'
+        table[model].duration_s = seconds
+        try:
+            saved = json.loads(self.durations_file.read_text())
+            if not isinstance(saved, dict):
+                saved = {}
+        except (OSError, ValueError):
+            saved = {}
+        saved[model] = seconds
+        try:
+            self.durations_file.parent.mkdir(parents=True, exist_ok=True)
+            temporary = self.durations_file.with_suffix('.tmp')
+            temporary.write_text(json.dumps(saved, indent=2) + '\n')
+            temporary.replace(self.durations_file)
+        except OSError as problem:
+            self.get_logger().warning(
+                f'{model}: {seconds:g} s set but not saved: {problem}')
+        self.get_logger().info(f'{model}: runs for {seconds:g} s')
+        return ''
 
     # ---- recording data (the console's Data page) ----------------------
 

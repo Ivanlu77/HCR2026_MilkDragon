@@ -11,7 +11,7 @@
 //   Stop   end the run: the arms go back to where they were at Load
 //   Unload go back, torque off, free the GPU
 // A task's arm step does the same by itself (loading when needed).
-import {$, T, draw, errorText, esc, explain, modelName, modelStateName, notice, OPERATION_NAMES, operationName, post, store} from './core.js';
+import {$, T, draw, errorText, esc, explain, modelName, modelStateName, notice, OPERATION_NAMES, operationName, post, store, taskName} from './core.js';
 import * as camera from './camera.js';
 
 // Where the model is, as a line of steps; the run loops back to READY.
@@ -44,6 +44,11 @@ export function build() {
         <div id="p-why"></div>
         <div id="p-run"></div>
         <p class="fine">${T('Loading connects both arms and holds them with torque on; they must be in the stow pose, as every run ends where they were at loading. Stop brings them back there and keeps the model in memory; Unload also lets go of them (torque off). The emergency stop kills the policy: the arms hold where they are.', '加载会连上两条机械臂并上力矩保持；加载时机械臂必须在收起姿态，因为每次推理结束都会回到加载时的位置。“结束推理”让机械臂回到那里，模型留在显存里；“卸载模型”还会松开机械臂（断力矩）。急停会直接杀掉策略进程，机械臂停在原位保持。')}</p>
+      </div>
+      <div class="card">
+        <div class="card-head"><h2>${T('Run duration per task', '各任务推理时长')}</h2><button class="btn" id="p-dur-reload">${T('Reload', '刷新')}</button></div>
+        <div id="p-durs"><p class="fine">${T('Asking the arm station…', '正在向 arm_station 读取……')}</p></div>
+        <p class="fine">${T('How long the arms act in each task, in seconds (each task has its own model; a Start with 0 above uses the model\'s too). Saved on the arm Jetson; the next run uses it. A task step is cut short to fit its 240 s limit (loading and going back included).', '每个任务里机械臂动作多少秒（每个任务用自己的模型；上面运行时长填 0 的“开始推理”也用模型的这个时长）。保存在机械臂 Jetson 上，下一次推理就生效。任务步骤总共限时 240 秒（含加载和回位），超出会被截短。')}</p>
       </div>
       <div class="card">
         <div class="card-head"><h2>${T('Head camera for the policy', '策略看到的头部相机')}</h2></div>
@@ -100,6 +105,9 @@ export function build() {
     if (confirm(T('Save where both arms are now as the stow pose?', '把两条臂现在的位置保存为收起姿态？'))) armAction('arm_teach_stow');
   });
   $('p-start').addEventListener('click', start);
+  $('p-dur-reload').addEventListener('click', loadDurations);
+  $('p-durs').addEventListener('click', e => { const b = e.target.closest('button[data-model]'); if (b) saveDuration(b.dataset.model); });
+  $('p-durs').addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.dataset.model) saveDuration(e.target.dataset.model); });
   $('p-stop').addEventListener('click', () => send({command: 'STOP'}));
   $('p-unload').addEventListener('click', () => {
     if (confirm(T('Unload the model? The arms go back, then their torque is turned off: they must rest on their own.', '卸载模型？机械臂会先回位，然后断力矩：它们要能自己放稳。'))) send({command: 'UNLOAD'});
@@ -133,6 +141,68 @@ function start() {
   send({command: 'START', operation: chosen, instruction: $('p-instr').value.trim(), duration_s: seconds});
 }
 
+// ---- run durations, by task. The arm station answers DURATIONS with
+// {durations: {model: s}, targets: {place: model}, operations: {arm
+// operation: model}}. Drawn only when read or saved, not on every
+// update, so typing is not overwritten.
+// Each task's arm step: the place it goes to (target_models) first, else
+// its arm operation (policies), as task_fsm.py and the arm station do.
+const TASK_ARMS = [
+  ['FETCH_TABLE', 'table', 'PICK_TO_TRAY'],
+  ['FETCH_BOX', 'box', 'PICK_TO_TRAY'],
+  ['TURN_OFF_LIGHT', '', 'TURN_OFF_LIGHT'],
+  ['THROW_TRASH', '', 'DROP_TRASH'],
+];
+let durations = null, durAsked = false;
+
+async function loadDurations() {
+  durAsked = true;
+  const r = await post('/api/arm/model', {command: 'DURATIONS'});
+  if (r.ok) {
+    try { durations = JSON.parse(r.message); } catch (e) { durations = null; }
+  }
+  drawDurations(r.ok ? '' : errorText(r.error || 'FAILED'));
+}
+
+async function saveDuration(name) {
+  const input = $('p-durs').querySelector(`input[data-model="${CSS.escape(name)}"]`);
+  const seconds = Number(input && input.value);
+  if (!(seconds >= 1 && seconds <= 600)) { notice(T('Between 1 and 600 s.', '时长要在 1 到 600 秒之间。'), true); return; }
+  const r = await post('/api/arm/model', {command: 'SET_DURATION', operation: name, duration_s: seconds});
+  if (r.ok) {
+    try { durations = JSON.parse(r.message); } catch (e) { /* keep */ }
+    notice(T(`${modelName(name)}: ${seconds} s from the next run.`, `${modelName(name)}：下一次推理起运行 ${seconds} 秒。`));
+    drawDurations('');
+  } else explain(r);
+}
+
+function durationRow(title, sub, name, seconds) {
+  return `<div class="ready-row"><div>${title}<span>${sub}</span></div>
+    <input type="number" min="1" max="600" step="1" value="${Number(seconds)}" data-model="${esc(name)}" style="width:6em"> <span>${T('s', '秒')}</span>
+    <button class="btn" data-model="${esc(name)}">${T('Save', '保存')}</button></div>`;
+}
+
+function drawDurations(problem) {
+  const d = durations && durations.durations;
+  if (problem || !d) {
+    $('p-durs').innerHTML = `<p class="fine">${problem ? T('Could not read them: ', '读取失败：') + esc(problem) : T('No answer.', '没有回应。')}</p>`;
+    return;
+  }
+  const targets = durations.targets || {}, operations = durations.operations || {};
+  const tasks = TASK_ARMS.map(([task, place, op]) => [task, (place && targets[place]) || operations[op] || '']);
+  const used = new Set(tasks.map(([, name]) => name).filter(Boolean));
+  const rows = tasks.map(([task, name]) => {
+    if (!name || !(name in d)) return `<div class="ready-row"><div>${esc(taskName(task))}<span>${T('no model', '没有模型')}</span></div></div>`;
+    const shared = tasks.filter(([other, n]) => n === name && other !== task).map(([other]) => taskName(other));
+    const sub = T('model ', '模型 ') + `<code>${esc(name)}</code>` + (shared.length ? T(` · shared with ${shared.join(', ')}`, ` · 和${shared.join('、')}共用`) : '');
+    return durationRow(esc(taskName(task)), sub, name, d[name]);
+  });
+  const others = Object.keys(d).filter(name => !used.has(name));
+  $('p-durs').innerHTML = rows.join('')
+    + (others.length ? `<details><summary class="fine">${T(`Other models (${others.length}, no task uses them)`, `其他模型（${others.length} 个，任务里不用）`)}</summary>`
+      + others.map(name => durationRow(esc(modelName(name)), `<code>${esc(name)}</code>`, name, d[name])).join('') + '</details>' : '');
+}
+
 // The sentence of the first operation that uses the model ('' : the
 // model's own, from the arm station's settings).
 function fillInstruction(force) {
@@ -163,6 +233,7 @@ export function update() {
   const a = store.snap && store.snap.arm_station;
   if (!a || !$('p-op')) return;
   const s = a.station, fresh = s && s.fresh, local = a.mode === 'local';
+  if (fresh && !durAsked) loadDurations();
   const m = (fresh && s.model) || {state: ''};
   const worker = Boolean(m.state);               // a station with the policy worker
   const state = m.state || 'UNLOADED';

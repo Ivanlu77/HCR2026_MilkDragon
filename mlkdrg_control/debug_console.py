@@ -2154,12 +2154,16 @@ class DebugConsole(Node):
     def arm_model(self, body):
         """Load, start, stop or unload the arm's policy (ArmCommand)."""
         command = str(body.get('command', '')).upper()
-        if command not in ('LOAD', 'START', 'STOP', 'UNLOAD'):
+        # DURATIONS: every model's run duration ({name: s} in `message`);
+        # SET_DURATION: set one model's (kept by the arm station).
+        if command not in ('LOAD', 'START', 'STOP', 'UNLOAD',
+                           'DURATIONS', 'SET_DURATION'):
             return {'ok': False, 'error': 'UNKNOWN_COMMAND'}
         # A model's name (table, light, ...: the arm station's models) or
         # an operation (its model); the arm station checks it.
         operation = str(body.get('operation', '')).strip()
-        if command == 'LOAD' and not ARM_MODEL_NAME.match(operation):
+        if command in ('LOAD', 'SET_DURATION') \
+                and not ARM_MODEL_NAME.match(operation):
             return {'ok': False, 'error': 'UNKNOWN_MODEL'}
         if command in ('LOAD', 'START') and self._task_running():
             return {'ok': False, 'error': 'BUSY'}
@@ -2175,7 +2179,11 @@ class DebugConsole(Node):
             request.duration_s = max(float(body.get('duration_s') or 0), 0.0)
         except (TypeError, ValueError):
             return {'ok': False, 'error': 'BAD_DURATION'}
-        self._note('INFO', f'Arm policy: {command} {operation}'.strip())
+        if command == 'SET_DURATION':
+            self._note('INFO', f'Arm run duration: {operation} '
+                       f'{request.duration_s:g} s')
+        elif command != 'DURATIONS':
+            self._note('INFO', f'Arm policy: {command} {operation}'.strip())
         # LOAD reads both arms first (a few seconds); the rest answer at once.
         reply = self._call(self.arm_command, request, 60.0)
         if reply is None:
