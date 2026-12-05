@@ -17,7 +17,7 @@
 # the object the base should stand (see the docs).
 #
 # A slot may name its own `model:` if one object ever needs a separate one.
-model: four_classes_best.pt
+model: pill_bottle-cardboard_box-dragon_drawing-trash_bin_best.pt
 slots:
   box:                    # FETCH_BOX: pick from the box (front table, right half)
     target: cardboard_box
@@ -26,6 +26,6 @@ slots:
   light_switch:           # TURN_OFF_LIGHT: the 奶龙 drawing stands in for the switch
     target: dragon_drawing
   rubbish_bin:            # THROW_TRASH: drop into the bin
-    target: trash_bin
+    target: trash_bin      # since 2026-12-04: the blue recycling label on the bin
   home:                   # every task ends here: line up on the cardboard box
     target: cardboard_box  # so the robot comes back to the same spot
