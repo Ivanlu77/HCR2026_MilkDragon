@@ -167,8 +167,10 @@ class Field:
         """Horizontal distance (m) from field point p to the robot's actual (turned) footprint, 0 inside it."""
         q = np.asarray(p, float)[:2]
         c = self.robot_corners
-        inside = all(np.cross(b - a, q - a) <= 0 for a, b in zip(c, np.roll(c, -1, 0))) or \
-            all(np.cross(b - a, q - a) >= 0 for a, b in zip(c, np.roll(c, -1, 0)))
+        # 2-D cross product by hand: numpy 2 refuses np.cross on 2-vectors.
+        sides = [(b[0] - a[0]) * (q[1] - a[1]) - (b[1] - a[1]) * (q[0] - a[0])
+                 for a, b in zip(c, np.roll(c, -1, 0))]
+        inside = all(s <= 0 for s in sides) or all(s >= 0 for s in sides)
         if inside:
             return 0.0
         d = np.inf
