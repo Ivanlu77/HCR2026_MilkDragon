@@ -8,6 +8,7 @@ import urllib.request
 
 from mlkdrg_control.phone_bridge import (
     Events,
+    gaze_opened,
     is_new,
     make_handler,
     motion_summary,
@@ -91,3 +92,12 @@ def test_is_new_skips_messages_from_before_the_start():
     assert is_new(99.8, 100.0)            # clocks a little apart
     assert not is_new(90.0, 100.0)
     assert is_new(None, 100.0) and is_new(0, 100.0)
+
+
+def test_gaze_opened_only_on_the_start_of_a_session():
+    assert gaze_opened('acquiring', 'running')
+    assert gaze_opened('idle', 'running')
+    assert not gaze_opened('running', 'running')      # still the same one
+    assert not gaze_opened(None, 'running')           # running before we came
+    assert not gaze_opened('idle', 'acquiring')
+    assert not gaze_opened('running', 'releasing')

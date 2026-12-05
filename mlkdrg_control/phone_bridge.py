@@ -8,7 +8,9 @@ the phone, on the same network, asks every fraction of a second
   ``/odometry/filtered``), the task (``/task/status``), whether a safety
   stop is on (``/safety/stop_active``) and the events after ``seq``:
   ``wake`` (a wake word, ``/voice/wake_heard``), ``task`` (the task state
-  changed), ``stop`` / ``go`` (a safety stop began / ended).
+  changed), ``stop`` / ``go`` (a safety stop began / ended), ``gaze`` (a
+  gaze session started running, from ``/gaze/state``: the 奶娃 fires his
+  laser eyes).
 * ``GET /tts?text=<words>``: the words spoken by a Piper voice, as WAV, so
   the 奶娃 says them aloud (404 when no voice is installed: the app then
   only shows them). The voice is ``tts_model`` (a Piper ``.onnx`` with its
@@ -92,6 +94,15 @@ def is_new(stamp, since):
     except (TypeError, ValueError):
         return True
     return stamp <= 0 or stamp >= since - 0.5
+
+
+def gaze_opened(was, now):
+    """Return True if a gaze session just started running.
+
+    ``was`` is the session seen before (None: nothing seen yet). A session
+    already running when the bridge first hears of it is not an event.
+    """
+    return now == 'running' and was is not None and was != 'running'
 
 
 def wav_bytes(samples, rate):
@@ -220,6 +231,7 @@ def main(args=None):
             self.motion_at = 0.0
             self.task = {'state': '', 'type': '', 'step': '', 'error': ''}
             self.stop_active = False
+            self.gaze_session = None
             self.started_wall = time.time()
             self.create_subscription(Odometry, '/odometry/filtered',
                                      self.on_odom, 10)
@@ -234,6 +246,7 @@ def main(args=None):
                 String, '/voice/wake_heard', self.on_wake,
                 QoSProfile(depth=20, reliability=ReliabilityPolicy.RELIABLE,
                            durability=DurabilityPolicy.TRANSIENT_LOCAL))
+            self.create_subscription(String, '/gaze/state', self.on_gaze, 10)
             host = self.get_parameter('host').value
             port = int(self.get_parameter('port').value)
             self.server = ThreadingHTTPServer((host, port),
@@ -275,6 +288,16 @@ def main(args=None):
             if changed:
                 self.events.add('stop' if active else 'go')
 
+        def on_gaze(self, msg):
+            try:
+                session = json.loads(msg.data).get('session')
+            except (ValueError, AttributeError):
+                return
+            with self.lock:
+                was, self.gaze_session = self.gaze_session, session
+            if gaze_opened(was, session):
+                self.events.add('gaze', session=session)
+
         def on_wake(self, msg):
             # The topic keeps old wake words for late subscribers: skip
             # those from before we started.
@@ -296,6 +319,7 @@ def main(args=None):
                 return {'ok': True, 'time': round(time.time(), 3),
                         'motion': motion, 'odom': fresh,
                         'task': dict(self.task), 'stop': self.stop_active,
+                        'gaze': self.gaze_session or '',
                         'seq': seq, 'events': events,
                         'tts': self.speech.available()}
 
