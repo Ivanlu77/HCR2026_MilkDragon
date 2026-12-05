@@ -162,7 +162,10 @@ def test_worker_installs_trt_before_loading_and_restores_hooks_on_failure(polici
     original_loader = context._load_pretrained_policy
     original_factory = context.create_inference_engine
     monkeypatch.setenv('ARM_STATION_SMOLVLA_BACKEND', 'tensorrt')
-    monkeypatch.setattr(smolvla_trt, 'SharedSmolVLA', lambda root: owner)
+    chosen = []
+    monkeypatch.setenv('ARM_STATION_SMOLVLA_TRT_PRECISION', 'mixed')
+    monkeypatch.setattr(smolvla_trt, 'SharedSmolVLA',
+                        lambda root, precision='fp32': chosen.append(precision) or owner)
     cfg = SimpleNamespace(policy=policy.config, device='cuda', use_torch_compile=True,
                           inference=RTCInferenceConfig(), rename_map={})
 
@@ -182,6 +185,7 @@ def test_worker_installs_trt_before_loading_and_restores_hooks_on_failure(polici
     monkeypatch.setattr(policy_worker, '_run', fake_run)
     with pytest.raises(RuntimeError, match='Synthetic failure'):
         policy_worker.run(cfg)
+    assert chosen == ['mixed']
     assert owner._runtime is None
     assert context._load_pretrained_policy is original_loader
     assert context.create_inference_engine is original_factory

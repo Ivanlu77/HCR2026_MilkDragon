@@ -495,7 +495,8 @@ def setup_smolvla_tensorrt(cfg, rollout_context):
 
     With ``ARM_STATION_SMOLVLA_BACKEND=tensorrt`` and a SmolVLA policy:
     CPU processors, guided RTC over whole chunks (horizon and queue
-    threshold from ``ARM_STATION_SMOLVLA_RTC_*``), the checkpoint's camera
+    threshold from ``ARM_STATION_SMOLVLA_RTC_*``), the engine precision
+    profile from ``ARM_STATION_SMOLVLA_TRT_PRECISION``, the checkpoint's camera
     renaming, and LeRobot's policy loader replaced so that the policy runs
     on TensorRT. Call before ``build_rollout_context``. Returns the runtime
     owner (close it when done), or None for any other policy or backend.
@@ -527,7 +528,8 @@ def setup_smolvla_tensorrt(cfg, rollout_context):
     cfg.policy.n_action_steps = cfg.policy.chunk_size
     cfg.rename_map = {**saved_camera_map(cfg.policy), **cfg.rename_map}
     root = os.environ.get('ARM_STATION_SMOLVLA_TRT_ROOT', '~/HCR_ws/deployment/smolvla')
-    owner, _ = install_loader(rollout_context, root)
+    precision = os.environ.get('ARM_STATION_SMOLVLA_TRT_PRECISION', 'fp32')
+    owner, _ = install_loader(rollout_context, root, precision)
     return owner
 
 

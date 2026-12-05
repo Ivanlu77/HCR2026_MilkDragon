@@ -17,8 +17,9 @@ from lerobot.utils.constants import OBS_LANGUAGE_ATTENTION_MASK, OBS_LANGUAGE_TO
 
 
 class SharedSmolVLA:
-    def __init__(self, root, runtime_factory=None):
+    def __init__(self, root, runtime_factory=None, precision='fp32'):
         self.root = Path(root).expanduser().resolve()
+        self.precision = precision
         self.manifest = json.loads((self.root/'onnx/manifest.json').read_text())
         if runtime_factory is None:
             from commands.smolvla_trt_runtime import SmolVLARuntime
@@ -40,7 +41,7 @@ class SharedSmolVLA:
 
     def _get_runtime(self):
         if self._runtime is None:
-            self._runtime = self._factory(self.root, 'fp32')
+            self._runtime = self._factory(self.root, self.precision)
         return self._runtime
 
     def activate(self, task):
@@ -55,7 +56,8 @@ class SharedSmolVLA:
         from commands.smolvla_trt_runtime import check, cuda
         with self._lock:
             free, total = check(cuda.cudaMemGetInfo())
-            return {'gpu_device_used_mb': (total-free)/2**20,
+            return {'trt_precision': self.precision,
+                    'gpu_device_used_mb': (total-free)/2**20,
                     'gpu_device_free_mb': free/2**20,
                     'trt_resident_experts': list(self._runtime.experts) if self._runtime else [],
                     'trt_active_expert': self._runtime.task if self._runtime else None}
@@ -176,9 +178,9 @@ def saved_camera_map(config):
                  if step.get('registry_name') == 'rename_observations_processor'), {})
 
 
-def install_loader(rollout_context, root):
+def install_loader(rollout_context, root, precision='fp32'):
     """Install before build_rollout_context, so no duplicate VLM is loaded."""
-    owner = SharedSmolVLA(root)
+    owner = SharedSmolVLA(root, precision=precision)
     original = rollout_context._load_pretrained_policy
 
     def load(config):

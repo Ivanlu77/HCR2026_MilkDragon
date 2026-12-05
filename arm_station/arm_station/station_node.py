@@ -583,7 +583,7 @@ class ArmStation(Node):
             env = {'ACTION_TRACE_PATH': str(
                 self.log_dir / f'{stamp}_action_trace.jsonl'),
                    'ARM_STATION_MODEL': model}
-            env.update(settings.inference_env(self.config))
+            env.update(settings.inference_env(self.config, model))
             names = [model]
             if self.config.preload_models:
                 env.update(settings.preload_env(self.config, model))
@@ -1075,7 +1075,7 @@ class ArmStation(Node):
                     env['ACTION_TRACE_PATH'] = str(
                         self.log_dir / f'{stamp}_action_trace.jsonl')
                     # SmolVLA: the TensorRT backend, as the policy worker.
-                    env.update(settings.inference_env(self.config))
+                    env.update(settings.inference_env(self.config, model))
                 self.data = DataWorker(
                     settings.data_command(self.config, mode, name, task,
                                           model),

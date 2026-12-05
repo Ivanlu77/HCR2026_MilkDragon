@@ -23,8 +23,10 @@ right_wrist_camera: /dev/v4l/by-path/platform-3610000.usb-usbv2-0:2.3:1.0-video-
 # The Python that has LeRobot (and its PyTorch with CUDA).
 lerobot_python: ~/venvs/lerobot/bin/python   # torch cu130 here; LeRobot: the fork Shad0wSAMA/lerobot, pip install -e ~/lerobot
 device: cuda
-smolvla_backend: tensorrt        # CPU processors, shared FP32 TensorRT VLM on CUDA
+smolvla_backend: tensorrt        # CPU processors, shared TensorRT VLM on CUDA
 smolvla_trt_root: ~/HCR_ws/deployment/smolvla
+smolvla_trt_precision: mixed      # mixed: FP16 vision+expert, FP32 prefill (~180 ms/chunk);
+                                 # fp32: all FP32 (~460 ms). A model's precision: overrides.
 fps: 30                          # the policy's control rate
 camera_width: 640                # all three cameras, as in training
 camera_height: 480
@@ -85,6 +87,28 @@ models:
     path: ~/HCR_ws/deployment/smolvla/onnx/box/assets
     duration_s: 60
     instruction: "Open the box and move the vial from box to platform."
+  # The same SmolVLA models on the all-FP32 engines (slower, the earlier
+  # deployment). Choosing one of another precision reloads the worker.
+  smolvla_table_fp32:
+    path: ~/HCR_ws/deployment/smolvla/onnx/table/assets
+    duration_s: 60
+    instruction: "Pick and place the vial from the table to the platform."
+    precision: fp32
+  smolvla_light_fp32:
+    path: ~/HCR_ws/deployment/smolvla/onnx/light/assets
+    duration_s: 30
+    instruction: "Reach and switch off the light."
+    precision: fp32
+  smolvla_bin_fp32:
+    path: ~/HCR_ws/deployment/smolvla/onnx/bin/assets
+    duration_s: 40
+    instruction: "Throw the trash from the platform to the bin."
+    precision: fp32
+  smolvla_box_fp32:
+    path: ~/HCR_ws/deployment/smolvla/onnx/box/assets
+    duration_s: 60
+    instruction: "Open the box and move the vial from box to platform."
+    precision: fp32
 
 # The model each arm operation of a task uses ("" : none, refused with
 # NO_POLICY).

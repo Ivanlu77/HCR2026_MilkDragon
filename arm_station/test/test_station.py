@@ -155,8 +155,15 @@ def test_both_packaged_settings_have_their_models():
     local = Path(__file__).resolve().parents[2] / 'config' / 'arm_local.yaml'
     config = settings.load(local)
     assert list(config.models) == ['table', 'light', 'bin', 'box',
-                                   'smolvla_table', 'smolvla_light', 'smolvla_bin', 'smolvla_box']
+                                   'smolvla_table', 'smolvla_light', 'smolvla_bin', 'smolvla_box',
+                                   'smolvla_table_fp32', 'smolvla_light_fp32', 'smolvla_bin_fp32',
+                                   'smolvla_box_fp32']
     assert config.smolvla_backend == 'tensorrt'
+    assert config.smolvla_trt_precision == 'mixed'
+    assert {name: settings.trt_precision(config, name) for name in config.models
+            if name.startswith('smolvla_')} == {
+        f'smolvla_{task}{suffix}': precision for task in ('table', 'light', 'bin', 'box')
+        for suffix, precision in (('', 'mixed'), ('_fp32', 'fp32'))}
     assert config.operation_models == {
         'PICK_TO_TRAY': 'smolvla_table', 'TURN_OFF_LIGHT': 'smolvla_light', 'DROP_TRASH': 'smolvla_bin'}
     assert settings.model_for_goal(config, 'PICK_TO_TRAY', 'box') == 'smolvla_box'

@@ -39,6 +39,26 @@ class Policy:
     duration_s: float = 60.0
     instruction: str = ''           # used when the goal brings none
     extra_args: list = field(default_factory=list)
+    # TensorRT SmolVLA only: a key of TRT_PROFILES; '' = smolvla_trt_precision.
+    precision: str = ''
+
+
+# TensorRT SmolVLA precision profiles: each part's engines/<folder>.
+# Keep equal to commands/smolvla_trt_runtime.PROFILES (a test checks).
+# 'mixed' keeps prefill in FP32: its K/V cache is wrong in FP16.
+TRT_PROFILES = {
+    'fp32': {'vision': 'fp32', 'prefill': 'fp32', 'state': 'fp32', 'expert': 'fp32'},
+    'mixed': {'vision': 'fp16', 'prefill': 'fp32', 'state': 'fp32', 'expert': 'fp16'},
+}
+
+
+def trt_engine_files(precision, task):
+    """Return the engines (relative to engines/) one task needs."""
+    folder = TRT_PROFILES[precision]
+    return [f'{folder["vision"]}/shared/vision.engine',
+            f'{folder["prefill"]}/shared/prefill.engine',
+            f'{folder["state"]}/{task}/state_proj.engine',
+            f'{folder["expert"]}/{task}/expert_rtc_step.engine']
 
 
 @dataclass
@@ -59,6 +79,8 @@ class Config:
     device: str = 'cuda'
     smolvla_backend: str = 'torch'  # torch or tensorrt; ACT keeps device above
     smolvla_trt_root: str = '~/HCR_ws/deployment/smolvla'
+    # Default TensorRT profile (TRT_PROFILES); a model's precision overrides.
+    smolvla_trt_precision: str = 'fp32'
     smolvla_rtc_horizon: int = 20
     smolvla_rtc_queue_threshold: int = 20
     fps: int = 30
@@ -160,6 +182,9 @@ def load(path):
     config = Config(**data)
     if config.smolvla_backend not in ('torch', 'tensorrt'):
         raise ValueError('smolvla_backend must be torch or tensorrt')
+    if config.smolvla_trt_precision not in TRT_PROFILES:
+        raise ValueError('smolvla_trt_precision must be one of '
+                         + ', '.join(TRT_PROFILES))
     for name in ('lerobot_python', 'stow_file', 'log_dir', 'data_dir',
                  'smolvla_trt_root'):
         setattr(config, name, expand(getattr(config, name)))
@@ -174,6 +199,9 @@ def load(path):
         if not MODEL_NAME.match(name) or name in OPERATIONS:
             raise ValueError(f'{path}: bad model name {name!r}')
         config.models[name] = _policy(path, name, entry)
+        if config.models[name].precision not in ('', *TRT_PROFILES):
+            raise ValueError(f'{path}: {name}: precision must be one of '
+                             + ', '.join(TRT_PROFILES))
     for operation, entry in policies.items():
         if operation not in OPERATIONS:
             raise ValueError(f'{path}: unknown operation {operation!r}')
@@ -251,9 +279,8 @@ def ready_models(config):
             assets = Path(policy.path).resolve()
             task = assets.parent.name
             if (assets != root/'onnx'/task/'assets'
-                    or not all((root/'engines/fp32'/part).is_file() for part in (
-                        'shared/vision.engine', 'shared/prefill.engine',
-                        f'{task}/state_proj.engine', f'{task}/expert_rtc_step.engine'))):
+                    or not all((root/'engines'/part).is_file() for part in
+                               trt_engine_files(trt_precision(config, name), task))):
                 continue
         if kind:
             ready[name] = kind
@@ -484,10 +511,18 @@ def data_command(config, mode, name, task, model=''):
     return _with_act_args(command, policy.path, config)
 
 
-def inference_env(config):
-    """Backend settings for every worker, including non-preloaded ones."""
+def trt_precision(config, model):
+    """Return the TensorRT profile of a model (by its name)."""
+    policy = model_table(config).get(model)
+    return (policy.precision if policy is not None and policy.precision
+            else config.smolvla_trt_precision)
+
+
+def inference_env(config, model=''):
+    """Backend settings for the worker of ``model``, preloaded or not."""
     return {'ARM_STATION_SMOLVLA_BACKEND': config.smolvla_backend,
             'ARM_STATION_SMOLVLA_TRT_ROOT': expand(config.smolvla_trt_root),
+            'ARM_STATION_SMOLVLA_TRT_PRECISION': trt_precision(config, model),
             'ARM_STATION_SMOLVLA_RTC_HORIZON': str(config.smolvla_rtc_horizon),
             'ARM_STATION_SMOLVLA_RTC_QUEUE_THRESHOLD': str(config.smolvla_rtc_queue_threshold)}
 
@@ -502,12 +537,17 @@ def preload_order(config, first):
 
     ``first`` (the one of the worker's command) and then the other ready
     compatible ACT or TensorRT SmolVLA models, in the settings' order.
-    Models of another type keep their own worker.
+    Models of another type, or SmolVLA of another TensorRT precision,
+    keep their own worker: one profile's engines are resident at a time,
+    so choosing the other reloads.
     """
     ready = ready_models(config)
+    def same(name):
+        return ready.get(first) != 'smolvla' or (
+            trt_precision(config, name) == trt_precision(config, first))
     names = [first] + [name for name, kind in ready.items()
                        if name != first and kind == ready.get(first)
-                       and _preloadable(config, kind)]
+                       and _preloadable(config, kind) and same(name)]
     return [name for name in names if name in ready]
 
 

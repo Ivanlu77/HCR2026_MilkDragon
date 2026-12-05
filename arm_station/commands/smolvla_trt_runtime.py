@@ -2,6 +2,7 @@
 
 The frozen vision and prefill engines are shared. Every task's projection
 and expert are loaded at startup and stay resident. KV buffers stay on GPU.
+One precision profile is resident at a time; another needs a new runtime.
 """
 import json
 from pathlib import Path
@@ -9,6 +10,15 @@ from pathlib import Path
 import numpy as np
 import tensorrt as trt
 from cuda.bindings import runtime as cuda
+
+
+# Each part's engine folder under engines/. Keep equal to
+# arm_station.config.TRT_PROFILES (a test checks). 'mixed' keeps prefill in
+# FP32: its K/V cache is wrong in FP16; engine I/O stays FP32 in both.
+PROFILES = {
+    'fp32': {'vision': 'fp32', 'prefill': 'fp32', 'state': 'fp32', 'expert': 'fp32'},
+    'mixed': {'vision': 'fp16', 'prefill': 'fp32', 'state': 'fp32', 'expert': 'fp16'},
+}
 
 
 def check(result):
@@ -112,7 +122,10 @@ class SmolVLARuntime:
     def __init__(self, root, precision='fp32'):
         check(cuda.cudaSetDevice(0))
         self.root = Path(root)
-        self.folder = self.root/'engines'/precision
+        if precision not in PROFILES:
+            raise ValueError(f'Unknown TensorRT precision: {precision}')
+        self.precision = precision
+        folder = {part: self.root/'engines'/name for part, name in PROFILES[precision].items()}
         self.manifest = json.loads((self.root/'onnx/manifest.json').read_text())
         self.rtc_enabled = self.manifest.get('rtc_guidance', {}).get('kind') == 'exact_vjp'
         self.logger = trt.Logger(trt.Logger.WARNING)
@@ -124,12 +137,12 @@ class SmolVLARuntime:
         self.task = None
         self.state = self.expert = None
         try:
-            self.vision = Engine(self.folder/'shared/vision.engine', self.runtime, self.stream)
-            self.prefill = Engine(self.folder/'shared/prefill.engine', self.runtime, self.stream)
+            self.vision = Engine(folder['vision']/'shared/vision.engine', self.runtime, self.stream)
+            self.prefill = Engine(folder['prefill']/'shared/prefill.engine', self.runtime, self.stream)
             for task in self.manifest['tasks']:
-                self.states[task] = Engine(self.folder/task/'state_proj.engine', self.runtime, self.stream)
+                self.states[task] = Engine(folder['state']/task/'state_proj.engine', self.runtime, self.stream)
                 name = 'expert_rtc_step.engine' if self.rtc_enabled else 'expert_step.engine'
-                self.experts[task] = Engine(self.folder/task/name, self.runtime, self.stream)
+                self.experts[task] = Engine(folder['expert']/task/name, self.runtime, self.stream)
         except BaseException:
             self.close()
             raise
