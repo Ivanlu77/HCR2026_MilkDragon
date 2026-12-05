@@ -307,6 +307,8 @@ class ArmStation(Node):
 
     def _keep_loaded(self):
         """preload_models: load every model whenever they are not loaded."""
+        stowed_at_start = not (self.config.preload_stow_at_start
+                               and self.config.auto_stow)
         while rclpy.ok():
             time.sleep(PRELOAD_EVERY_S)
             if (not self.want_loaded or self._loaded() is not None
@@ -322,6 +324,17 @@ class ArmStation(Node):
                     self.reading_at is None or time.monotonic()
                     - self.reading_at >= max(self.config.idle_check_s, 10.0)):
                 self._check()
+            if self.is_stowed is False and not stowed_at_start:
+                # preload_stow_at_start: once, at start, move them.
+                stowed_at_start = True
+                self.get_logger().info(
+                    'Preloading at start: moving the arms to the stow pose')
+                self._wake()
+                problem = self._bring_to_stow()
+                if problem:
+                    self._preload_note(f'stow at start failed: {problem}')
+                    self._sleep()
+                    continue
             if self.is_stowed is not True:
                 # Not moved by itself: PREPARE, Go to stow or a task does.
                 self._preload_note(

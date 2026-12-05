@@ -114,6 +114,10 @@ class Config:
     # hold the stow pose with torque on meanwhile. UNLOAD by hand lets go;
     # LOAD, PREPARE or a task loads them all again.
     preload_models: bool = False
+    # preload_models: at start, when the arms are read out of the stow
+    # pose, move them there (auto_stow) so the models load at once
+    # instead of waiting for a task. Once only: never after a hard stop.
+    preload_stow_at_start: bool = False
     unload_s: float = 20.0          # going back + letting go, at most
     log_dir: str = '~/.ros/arm_station_logs'
     models: dict = field(default_factory=dict)      # name -> Policy
