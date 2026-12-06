@@ -1109,3 +1109,24 @@ def test_preparing_the_arm_can_be_switched_off():
         assert fsm.state == 'IDLE'
         # The arm goal woke it, so it is still put to sleep after it.
         assert io.arm_calls == ([('sleep',)] if config.use_arm else [])
+
+
+def test_a_task_whose_arm_steps_have_no_model_is_refused():
+    from mlkdrg_control.task_fsm import FsmConfig, TaskFsm
+    io = FakeIo()
+    asked = []
+    io.arm_model_problem = lambda operations: asked.append(operations) or 'NO_ARM_MODEL'
+    fsm = TaskFsm(io, FsmConfig(), clock=FakeClock())
+    accepted, task_id, error = fsm.submit('THROW_TRASH')
+    assert (accepted, error) == (False, 'NO_ARM_MODEL') and asked
+    assert fsm.state == 'IDLE' and not io.goals          # the base never set off
+    io.arm_model_problem = lambda operations: ''
+    assert fsm.submit('THROW_TRASH')[0]
+
+
+def test_without_the_arm_the_models_are_not_checked():
+    from mlkdrg_control.task_fsm import FsmConfig, TaskFsm
+    io = FakeIo()
+    io.arm_model_problem = lambda operations: 'NO_ARM_MODEL'
+    fsm = TaskFsm(io, FsmConfig(use_arm=False), clock=FakeClock())
+    assert fsm.submit('THROW_TRASH')[0]

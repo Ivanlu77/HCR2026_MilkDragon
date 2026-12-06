@@ -222,3 +222,13 @@ def test_wake_turn_lines_say_how_sure_the_robot_was(capsys):
     assert lines[1] == 'TURNED +45 of +45'
     assert lines[2].startswith('NODIR hey_nailong')
     assert 'confidence 0.33' in lines[2]
+
+
+def test_with_no_arm_model_loaded_a_task_lacks_one_model_not_each_motion():
+    arm = {'stow': True, 'error': '', 'loaded': False,
+           'operations': {'PICK_TO_TRAY': 0, 'TURN_OFF_LIGHT': 0, 'DROP_TRASH': 0}}
+    flow = TASK_FLOWS['FETCH_BOX']
+    assert console_prereq.task_gaps(flow, arm, []) == [('no_model', '')]
+    arm['loaded'] = True     # loaded, but without this task: name the motion
+    assert console_prereq.task_gaps(flow, arm, []) == [
+        ('motion', 'PICK_TO_TRAY')]

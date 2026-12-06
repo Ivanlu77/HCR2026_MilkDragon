@@ -46,12 +46,14 @@ from rclpy.parameter import Parameter
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 from std_srvs.srv import Trigger
 from xlerobot_interfaces.action import ApproachObject, ArmTask, MoveTo
-from xlerobot_interfaces.msg import RobotState, TaskStatus
+from xlerobot_interfaces.msg import ArmStationStatus, RobotState, TaskStatus
 from xlerobot_interfaces.srv import ArmCommand, SubmitTask, TaskControl, Wake
 
 # Tuple settings: ROS has no type for an empty list, so these are
 # declared without a default, and [''] clears one from the command line.
 LIST_SETTINGS = ('debug_pause_after', 'align_waypoints', 'table_waypoints')
+# /arm_station/status older than this: the arm Jetson is not answering.
+ARM_STATION_STALE_S = 5.0
 
 ROBOT_STATE_FIELDS = (
     'tray_state', 'empty_stable_seconds',
@@ -119,6 +121,13 @@ class TaskManager(Node):
         self.create_subscription(
             RobotState, '/robot/state', self._on_robot_state, 10
         )
+        # What the arm Jetson can run now (operations_ready), to refuse a
+        # task whose arm steps have no model before the base sets off.
+        self.station_message = None
+        self.station_received = None
+        self.create_subscription(
+            ArmStationStatus, '/arm_station/status', self._on_station, 10
+        )
         # Pause what the arm does not need while it works.
         self.declare_parameter('quiet_during_arm', True)
         self.quiet = QuietMode(
@@ -176,6 +185,26 @@ class TaskManager(Node):
     def align_ready(self):
         """Return whether the object approach server is up."""
         return self.align_client.server_is_ready()
+
+    def arm_model_problem(self, operations):
+        """
+        Return why the arm cannot do ``operations`` now, or ''.
+
+        From the arm station's status: NO_ARM_MODEL when one has no model
+        (nothing loaded on the console's Arm page, or a model without that
+        task), ARM_STATION_SILENT when the status stopped coming. No
+        status ever (no arm station, as with sim_robot): '' (not checked).
+        """
+        message = self.station_message
+        if message is None:
+            return ''
+        age = self.get_clock().now() - self.station_received
+        if age.nanoseconds * 1e-9 > ARM_STATION_STALE_S:
+            return 'ARM_STATION_SILENT'
+        ready = set(message.operations_ready)
+        if all(op in ready for op in operations):
+            return ''
+        return 'NO_ARM_MODEL'
 
     def robot_state(self):
         """Return the latest robot state as a dict, or None."""
@@ -446,6 +475,10 @@ class TaskManager(Node):
     def _on_robot_state(self, message):
         self.robot_state_message = message
         self.robot_state_received = self.get_clock().now()
+
+    def _on_station(self, message):
+        self.station_message = message
+        self.station_received = self.get_clock().now()
 
     def _on_wake(self, request, response):
         accepted, turning, error = self.fsm.wake(

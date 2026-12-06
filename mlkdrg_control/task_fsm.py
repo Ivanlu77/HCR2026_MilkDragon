@@ -291,6 +291,15 @@ class TaskFsm:
             if self.config.debug_start_at not in names:
                 return False, '', 'UNKNOWN_START_STEP'
             start = names.index(self.config.debug_start_at)
+        # The arm must be able to do every arm step before the base sets
+        # off (a model loaded on the arm Jetson for each), not fail there.
+        operations = [target for kind, target, _ in steps[start:]
+                      if kind == 'MANIPULATE']
+        check = getattr(self.io, 'arm_model_problem', None)
+        if self.config.use_arm and operations and check is not None:
+            problem = check(operations)
+            if problem:
+                return False, '', problem
 
         heard = self.listening is not None
         self.listening = None

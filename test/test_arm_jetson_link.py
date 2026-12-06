@@ -329,7 +329,7 @@ def test_console_reads_the_arm_prerequisites_from_the_station():
     assert console_arm.prerequisites(stale)['operations']['PICK_TO_TRAY'] == 0
     fresh = console_arm.station_summary(station(), 0.1)
     arm = console_arm.prerequisites(fresh)
-    assert arm == {'stow': True, 'error': '', 'operations': {
+    assert arm == {'stow': True, 'error': '', 'loaded': None, 'operations': {
         'PICK_TO_TRAY': 1, 'TURN_OFF_LIGHT': 0, 'DROP_TRASH': 0}}
     assert fresh['operations']['PICK_TO_TRAY'] == 'smolvla'
     assert task_gaps(TASK_FLOWS['FETCH_BOX'], arm, []) == []

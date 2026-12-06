@@ -247,3 +247,45 @@ def test_the_done_threshold_is_a_setting(tmp_path):
     path.write_text('act_multi_done_threshold: 1.5\n')
     with pytest.raises(ValueError):
         settings.load(str(path))
+
+
+# ---- tasks follow the model in use ------------------------------------------
+
+def follow_config(tmp_path):
+    """SmolVLA in the settings for every step; ACT, SmolVLA FP32 and ACT Multi too."""
+    config = multi_config(tmp_path)
+    for name in ('table', 'light'):
+        config.models[name].instruction = TASKS[name]
+    for suffix in ('', '_fp32'):
+        for task in ('table', 'light', 'box'):
+            config.models[f'vla_{task}{suffix}'] = settings.Policy(
+                path=str(checkpoint(tmp_path / f'vla_{task}{suffix}', 'act')),
+                instruction=TASKS[task])
+    config.operation_models = {'PICK_TO_TRAY': 'vla_table', 'TURN_OFF_LIGHT': 'vla_light'}
+    config.policies = {op: config.models[m] for op, m in config.operation_models.items()}
+    config.target_models = {'box': 'vla_box'}
+    return config
+
+
+def test_a_step_runs_its_task_in_the_family_in_use(tmp_path):
+    config = follow_config(tmp_path)
+    follow = lambda op, current, target='': settings.follow_model(
+        config, settings.model_for_goal(config, op, target), current)
+    # ACT Multi: the other tasks of the same checkpoint (not the other one).
+    assert follow('PICK_TO_TRAY', 'act_multi_1206_light') == 'act_multi_1206_table'
+    assert follow('PICK_TO_TRAY', 'act_multi_1206_light', 'box') == 'act_multi_1206_box'
+    assert follow('TURN_OFF_LIGHT', 'act_multi_1205_bin') == 'act_multi_1205_light'
+    # By name: one word apart.
+    assert follow('TURN_OFF_LIGHT', 'vla_table_fp32') == 'vla_light_fp32'
+    assert follow('TURN_OFF_LIGHT', 'table') == 'light'
+    # A family without the task, or nothing in use: no model (no fallback).
+    config.models.pop('vla_box_fp32')
+    assert follow('PICK_TO_TRAY', 'vla_table_fp32', 'box') == ''
+    assert follow('PICK_TO_TRAY', '') == ''
+    assert settings.goal_operations(config, '') == {}
+    assert settings.goal_operations(config, 'act_multi_1205_bin') == {
+        'PICK_TO_TRAY': 'act_multi', 'TURN_OFF_LIGHT': 'act_multi'}
+    # Following off: the settings, as before.
+    config.follow_loaded_model = False
+    assert follow('PICK_TO_TRAY', 'act_multi_1206_light') == 'vla_table'
+    assert follow('PICK_TO_TRAY', '') == 'vla_table'

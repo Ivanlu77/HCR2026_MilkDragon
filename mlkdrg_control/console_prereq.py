@@ -60,7 +60,9 @@ def task_gaps(steps, arm, slots):
     ``steps`` are ``(kind, target, name)`` as in ``task_fsm.TASK_FLOWS``.
     ``arm`` is ``console_arm.prerequisites``.
     Kinds: ``'stow'`` (no stow pose: the base will not move),
-    ``'motion'`` (arm operation with no policy), ``'reference'``
+    ``'motion'`` (arm operation with no policy), ``'no_model'`` (instead
+    of those when no arm model is loaded: tasks use the loaded one),
+    ``'reference'``
     (a place whose object the detector knows but with no saved
     distance: the run would fail there with NO_REFERENCE).
     A place whose object the detector does not know is not a gap: the
@@ -78,6 +80,10 @@ def task_gaps(steps, arm, slots):
             slot = by_slot.get(str(target))
             if slot and slot['ready'] and slot['depth_m'] is None:
                 gaps.append(('reference', str(target)))
+    if (arm.get('loaded') is False
+            and any(kind == 'motion' for kind, _ in gaps)):
+        gaps = [gap for gap in gaps if gap[0] != 'motion']
+        gaps.append(('no_model', ''))
     if uses_arm and not arm['stow']:
         gaps.insert(0, ('stow', ''))
     return gaps

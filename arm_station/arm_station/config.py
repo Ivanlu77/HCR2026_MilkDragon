@@ -93,6 +93,14 @@ class Config:
     # The act-infer branch uses 0.8; on our table runs the head peaked at
     # 0.72-0.88 for about 1.5 s around the placing, so 0.8 rarely latched.
     act_multi_done_threshold: float = 0.6
+    # A task's arm step uses the model of its task in the family of the
+    # model in use (loaded, else last loaded on the console's Arm page):
+    # with act_multi_1206_light loaded, the table step runs
+    # act_multi_1206_table. With none in use, or a family without the task,
+    # the step has no model: no task starts, nothing is preloaded until a
+    # model is loaded on the Arm page. false: always policies: /
+    # target_models:, and preload_models loads those.
+    follow_loaded_model: bool = True
     fps: int = 30
     camera_width: int = 640
     camera_height: int = 480
@@ -268,6 +276,57 @@ def model_for_goal(config, operation, target=''):
     """Return the model a task's goal uses: by its target, else its operation."""
     return config.target_models.get(str(target or '')) or model_of(
         config, operation)
+
+
+def _same_family(a, b):
+    """Whether two model names differ in one word at most (the task)."""
+    a, b = a.split('_'), b.split('_')
+    return len(a) == len(b) and sum(x != y for x, y in zip(a, b)) <= 1
+
+
+def follow_model(config, default, current):
+    """
+    Return the model a task's step uses when ``current`` is in use.
+
+    ``default`` is the step's model from the settings (model_for_goal).
+    The one with ``default``'s instruction (its task) among ``current``
+    itself, then the other tasks of its multi-task checkpoint, then the
+    models whose name differs from it in one word (``smolvla_table_fp32``
+    and ``smolvla_light_fp32``; ``table`` and ``light``). '' when there is
+    none or nothing is in use (``current`` '' or not ready): the step has
+    no model. Without follow_loaded_model, ``default``.
+    """
+    if not config.follow_loaded_model:
+        return default
+    ready = ready_models(config)
+    if not (default and current in ready):
+        return ''
+    table = model_table(config)
+    sentence = table[default].instruction if default in table else ''
+    if not sentence:
+        return ''
+    tasks = [name for name in ready if table[name].instruction == sentence]
+    for rule in (lambda name: name == current,
+                 lambda name: same_checkpoint(config, current, name),
+                 lambda name: _same_family(current, name)):
+        found = [name for name in tasks if rule(name)]
+        if found:
+            return found[0]
+    return ''
+
+
+def goal_operations(config, current):
+    """
+    Return ``{operation: policy type}`` for the operations a task can run
+    now: those whose model (follow_model) is ready.
+    """
+    ready = ready_models(config)
+    found = {}
+    for operation in OPERATIONS:
+        model = follow_model(config, model_of(config, operation), current)
+        if model in ready:
+            found[operation] = ready[model]
+    return found
 
 
 def operations_of(config, model):

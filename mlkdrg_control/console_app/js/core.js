@@ -53,6 +53,9 @@ export const ERROR_TEXT = {
   NOT_LOCALIZED_YET: ['Localize first, then call the robot: it has not matched the map yet. Turn the camera towards a mapped part of the room (Manual), wait for "Localized" at the top, then press Start.', '先定位再叫：机器人还没和地图匹配上。到“手动”页让相机对着建图时看过的地方慢慢转，等顶部显示“已定位”后再点开始。'],
   // The arm's policy (Arm workspace: load / start / stop / unload).
   NOT_LOADED: ['No policy is loaded: load one first', '还没有加载模型：先点“加载模型”'],
+  NO_ARM_MODEL: ['No arm model for this task: load one on the Arm page first (tasks use the loaded model)', '这个任务没有机械臂模型：先在“机械臂”页加载一个模型（任务用已加载的模型）'],
+  NO_MODEL_LOADED: ['No arm model loaded: load one on the Arm page first', '没有加载机械臂模型：先在“机械臂”页加载一个'],
+  ARM_STATION_SILENT: ['The arm Jetson stopped reporting (/arm_station/status)', '机械臂 Jetson 不再上报状态（/arm_station/status）'],
   OTHER_POLICY_LOADED: ['Another model is loaded: load this one first', '加载的是另一个模型：先加载这个'],
   UNKNOWN_MODEL: ['The arm station has no model of that name', '机械臂服务里没有这个名字的模型'],
   ESTOP_LATCHED: ['The emergency stop is latched: release it first', '急停已锁定：先解除'],
@@ -101,7 +104,8 @@ export const ERROR_TEXT = {
 const FAILURES = {
   NAV_SERVER_UNAVAILABLE: [['The navigation module did not answer', '导航模块没有应答'], ['Check that move_to_server is running (System).', '到“系统”里确认 move_to_server 在运行。']],
   ARM_SERVER_UNAVAILABLE: [['The arm station did not answer', '机械臂服务没有应答'], ['Start with arm:=local (this Jetson), or arm:=remote with arm_station on the arm Jetson (or arm:=sim). The Arm workspace shows where it breaks.', '启动时加 arm:=local（本机推理），或加 arm:=remote 并在机械臂 Jetson 上运行 arm_station（或用 arm:=sim）。“机械臂”页会显示断在哪里。']],
-  NO_POLICY: [['The arm Jetson has no policy for this operation', '机械臂 Jetson 没有这个动作的策略'], ['Set its checkpoint in config/arm_station.yaml on the arm Jetson.', '在机械臂 Jetson 的 config/arm_station.yaml 里设置它的模型。']],
+  NO_POLICY: [['The arm Jetson has no policy for this operation', '机械臂 Jetson 没有这个动作的策略'], ['The loaded model has no model for this task: load another on the Arm page, or set one in config/arm_local.yaml on the arm Jetson.', '已加载的模型没有这个任务：在“机械臂”页换一个，或在机械臂 Jetson 的 config/arm_local.yaml 里设置。']],
+  NO_MODEL_LOADED: [['No arm model was loaded', '没有加载机械臂模型'], ['Load one on the Arm page: the tasks use the loaded model.', '在“机械臂”页加载一个：任务会用已加载的模型。']],
   ARMS_NOT_STOWED: [['The arm finished without folding away', '机械臂做完后没有收起'], ['The base will not move with the arm out. Stow the arm, then reset.', '手臂伸着时底盘不会动。把手臂收好再复位。']],
   NOT_LOCALIZED: [['The robot could not find itself on the map', '机器人没能在地图里找到自己'], ['Turn it towards a part of the room it has seen, or check the map set.', '让它朝向建图时看过的地方，或检查地图集是否选对。']],
   NAV_UNAVAILABLE: [['Navigation (Nav2) is not running', '导航（Nav2）没有运行'], ['Start the robot in task mode.', '用任务模式启动。']],
@@ -306,6 +310,7 @@ export const modelName = name => MODEL_NAMES[name] ? T(name, `${name}（${MODEL_
 export function lacks(r) {
   return r.places.map(p => T(`place "${placeLabel(p)}" not marked`, `路点“${placeLabel(p)}”没标`))
     .concat(r.gaps.map(g => g.kind === 'stow' ? T('arm stow pose not set on the arm Jetson', '机械臂 Jetson 上没设置收起姿态')
+      : g.kind === 'no_model' ? T('no arm model loaded (Arm page)', '没有加载机械臂模型（“机械臂”页）')
       : g.kind === 'motion' ? T(`no arm policy for "${operationName(g.name)}"`, `机械臂动作“${operationName(g.name)}”没有策略`)
       : T(`no alignment distance saved at "${placeLabel(g.name)}"`, `“${placeLabel(g.name)}”处没存对准距离`)))
     .concat(r.modules.map(m => T(`${S(m)} not ready`, `${S(m)}未就绪`)));

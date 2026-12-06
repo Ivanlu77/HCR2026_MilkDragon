@@ -190,7 +190,7 @@ const TASK_ARMS = [
   ['TURN_OFF_LIGHT', '', 'TURN_OFF_LIGHT'],
   ['THROW_TRASH', '', 'DROP_TRASH'],
 ];
-let durations = null, durAsked = false;
+let durations = null, durAsked = false, durModel = null;
 
 async function loadDurations() {
   durAsked = true;
@@ -229,7 +229,8 @@ function drawDurations(problem) {
   const tasks = TASK_ARMS.map(([task, place, op]) => [task, (place && targets[place]) || operations[op] || '']);
   const used = new Set(tasks.map(([, name]) => name).filter(Boolean));
   const rows = tasks.map(([task, name]) => {
-    if (!name || !(name in d)) return `<div class="ready-row"><div>${esc(taskName(task))}<span>${T('no model', '没有模型')}</span></div></div>`;
+    if (!name || !(name in d)) return `<div class="ready-row"><div>${esc(taskName(task))}<span>${durations.following === '' && 'following' in durations
+      ? T('no model loaded: tasks use the loaded model', '没有加载模型：任务用已加载的模型') : T('no model', '没有模型')}</span></div></div>`;
     const shared = tasks.filter(([other, n]) => n === name && other !== task).map(([other]) => taskName(other));
     const sub = T('model ', '模型 ') + `<code>${esc(name)}</code>` + (shared.length ? T(` · shared with ${shared.join(', ')}`, ` · 和${shared.join('、')}共用`) : '');
     return durationRow(esc(taskName(task)), sub, name, d[name]);
@@ -270,8 +271,10 @@ export function update() {
   const a = store.snap && store.snap.arm_station;
   if (!a || !$('p-kind')) return;
   const s = a.station, fresh = s && s.fresh, local = a.mode === 'local';
-  if (fresh && !durAsked) loadDurations();
   const m = (fresh && s.model) || {state: ''};
+  // Tasks use the loaded model's family: read the list again when it changes.
+  const inUse = ['LOADING', 'READY', 'RUNNING', 'RETURNING'].includes(m.state) ? m.model : '';
+  if (fresh && (!durAsked || inUse !== durModel)) { durModel = inUse; loadDurations(); }
   const worker = Boolean(m.state);               // a station with the policy worker
   const state = m.state || 'UNLOADED';
   // Every model on the GPU (preload_models), else the one loaded.

@@ -139,6 +139,7 @@ class ArmStation(Node):
         self.serial = threading.Lock()      # one user of the arms at a time
         self.control = threading.Lock()     # one load / unload at a time
         self.worker = None                  # PolicyWorker, or None
+        self.chosen = ''                    # last model loaded on the Arm page
         self.goal_active = False
         self.run_reason = ''                # why the current run was stopped
         self.holding = False
@@ -222,8 +223,10 @@ class ArmStation(Node):
             + f'; stow pose {"set" if self._stow() else "NOT set"}'
             + ('; asleep until a task needs the arms'
                if self.config.sleep_when_idle else '')
-            + ('; preloading: ' + ', '.join(settings.preload_order(
-                self.config, settings.preload_first(self.config)))
+            + (('; preloading: the model loaded on the Arm page (tasks follow it)'
+                if self.config.follow_loaded_model else
+                '; preloading: ' + ', '.join(settings.preload_order(
+                    self.config, settings.preload_first(self.config))))
                if self.config.preload_models else ''))
         if self.config.sleep_when_idle:
             self.head_enable_pub.publish(Bool(data=False))
@@ -342,9 +345,12 @@ class ArmStation(Node):
                     if self.is_stowed is False else
                     'waiting to read the arms to preload')
                 continue
-            first = settings.preload_first(self.config)
+            first = self._preload_model()
             if not first:
-                self._preload_note('no supported model to preload')
+                self._preload_note(
+                    'no model chosen: load one on the Arm page'
+                    if self.config.follow_loaded_model
+                    else 'no supported model to preload')
                 continue
             problem = self._load(first)
             if problem:
@@ -420,6 +426,36 @@ class ArmStation(Node):
 
     def _stow(self):
         return settings.load_stow(self.config.stow_file)
+
+    def _in_use(self):
+        """The model in use: the loaded one, else the last one chosen."""
+        worker = self._loaded()
+        return worker.model if worker is not None else self.chosen
+
+    def _goal_model(self, operation, target=''):
+        """The model a task's step uses (follow_loaded_model)."""
+        return settings.follow_model(
+            self.config, settings.model_for_goal(self.config, operation, target),
+            self._in_use())
+
+    def _preload_model(self):
+        """
+        The model to preload: with follow_loaded_model the last one chosen
+        on the Arm page ('' before one is: nothing is loaded by itself),
+        else preload_first.
+        """
+        if not self.config.follow_loaded_model:
+            return settings.preload_first(self.config)
+        kind = settings.ready_models(self.config).get(self.chosen)
+        return self.chosen if kind and settings._preloadable(self.config, kind) else ''
+
+    def _goal_problem(self, model):
+        """Why a task's step has no model, or '' (it has ``model``)."""
+        if model:
+            return ''
+        if self.config.follow_loaded_model and not self._in_use():
+            return 'NO_MODEL_LOADED'
+        return 'NO_POLICY'
 
     def _loaded(self):
         """The worker if it holds a policy now, else None."""
@@ -936,12 +972,11 @@ class ArmStation(Node):
             message = "a task's arm operation is running"
         elif command == 'PREPARE':
             # instruction: where the base drives to (target_models).
-            model = settings.model_for_goal(
-                self.config, operation, request.instruction.strip())
+            model = self._goal_model(operation, request.instruction.strip())
             if operation not in settings.OPERATIONS:
                 error = 'UNKNOWN_OPERATION'
             elif model not in settings.ready_models(self.config):
-                error = 'NO_POLICY'
+                error = self._goal_problem(model) or 'NO_POLICY'
             else:
                 self.want_loaded = self.config.preload_models
                 self.prep_gen += 1
@@ -964,6 +999,8 @@ class ArmStation(Node):
                 self.want_loaded = self.config.preload_models
                 error = self._load(model)
                 message = '' if error else f'loading {model}'
+                if not error and operation in self.config.models:
+                    self.chosen = model     # picked by name: tasks follow it
         elif command == 'START':
             worker = self._loaded()
             if operation and not model:
@@ -974,8 +1011,11 @@ class ArmStation(Node):
                 error = self._start(request.instruction.strip(),
                                     float(request.duration_s), model)
                 message = '' if error else 'running'
+                if not error and operation in self.config.models:
+                    self.chosen = model
         elif command == 'UNLOAD':
             self.want_loaded = False    # until a LOAD, PREPARE or goal
+            self.chosen = ''            # and no task runs until a LOAD
             if self._loaded() is None:
                 message = 'nothing was loaded'
             else:
@@ -1030,8 +1070,14 @@ class ArmStation(Node):
             'durations': {
                 name: float(policy.duration_s) for name, policy
                 in settings.model_table(self.config).items()},
-            'targets': dict(self.config.target_models or {}),
-            'operations': dict(self.config.operation_models or {}),
+            # The models the tasks' steps use now (follow_loaded_model).
+            'targets': {target: settings.follow_model(self.config, name, self._in_use())
+                        for target, name in (self.config.target_models or {}).items()},
+            'operations': {op: settings.follow_model(self.config, name, self._in_use())
+                           for op, name in (self.config.operation_models or {}).items()},
+            # follow_loaded_model only: the model the tasks follow ('' none).
+            **({'following': self._in_use()}
+               if self.config.follow_loaded_model else {}),
         })
 
     def _set_duration(self, model, seconds):
@@ -1318,8 +1364,7 @@ class ArmStation(Node):
         operation = goal.operation
         if operation not in settings.OPERATIONS:
             return self._finish(handle, operation, 'UNKNOWN_OPERATION')
-        model = settings.model_for_goal(self.config, operation,
-                                        goal.target_id)
+        model = self._goal_model(operation, goal.target_id)
         started = time.monotonic()
         self.want_loaded = self.config.preload_models
         prep = self.prep_thread
@@ -1343,8 +1388,7 @@ class ArmStation(Node):
         if not problem and self._loaded() is None:
             problem = load_problem(inputs, model,
                                    self.config.head_timeout_s)
-        problem = problem or ('' if model else 'NO_POLICY') or self._load(
-            model)
+        problem = problem or self._goal_problem(model) or self._load(model)
         if not problem:
             problem = self._wait_loaded(self.config.startup_s)
         if problem:
@@ -1443,7 +1487,11 @@ class ArmStation(Node):
 
     def _publish_status(self):
         found = settings.devices(self.config)
-        ready = settings.ready_operations(self.config)
+        # What a task can run now: with follow_loaded_model only what the
+        # model in use can do (nothing before one is loaded).
+        ready = (settings.goal_operations(self.config, self._in_use())
+                 if self.config.follow_loaded_model
+                 else settings.ready_operations(self.config))
         models = settings.ready_models(self.config)
         inputs = self._inputs()
         worker = self.worker

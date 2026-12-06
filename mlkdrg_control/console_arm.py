@@ -170,22 +170,32 @@ def jetson_summary(reading, now, wall_now):
     }
 
 
+# Model states in which a model is (being) loaded.
+LOADED_STATES = ('LOADING', 'READY', 'RUNNING', 'RETURNING')
+
+
 def prerequisites(summary):
     """
     Return the arm's part of the console's task check.
 
     The same shape ``console_prereq.task_gaps`` takes: ``{'stow': bool,
-    'operations': {name: count}, 'error': str}``. An operation counts as
-    taught when the arm Jetson has a policy for it.
+    'operations': {name: count}, 'error': str, 'loaded': bool}``. An
+    operation counts as taught when the arm Jetson can run it now (with
+    follow_loaded_model: the loaded model has that task). ``loaded``:
+    a model is loaded or loading; None from an arm station without the
+    policy worker (not known).
     """
     if summary is None or not summary['fresh']:
         return {'stow': False, 'error': 'the arm Jetson is not reporting',
                 'operations': {name: 0 for name in OPERATIONS}}
+    model = summary.get('model') or {}
     return {
         'stow': summary['stow_pose_set'],
         'error': '',
         'operations': {name: 1 if summary['operations'][name] else 0
                        for name in OPERATIONS},
+        'loaded': (model.get('state') in LOADED_STATES
+                   if model.get('state') else None),
     }
 
 
