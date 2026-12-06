@@ -343,12 +343,15 @@ def install_hooks(rollout_context, meter, watches=None):
 
 def make_done_watch(policy, engine, kwargs):
     """The done check of an ACT Multi engine, or None without one."""
+    from commands.act_multi_completion import CompletionConfig
     from commands.act_multi_done import DoneWatch
     segment = kwargs.get('shutdown_event')   # the run's own stop (a LinkedEvent)
     try:
+        threshold = float(os.environ.get('ARM_STATION_ACT_MULTI_DONE_THRESHOLD') or 0.6)
         return DoneWatch(
             policy, engine, kwargs['ordered_action_keys'],
             kwargs['dataset_features']['observation.state']['names'],
+            config=CompletionConfig(threshold=threshold),
             stop_run=segment.set,
             report=lambda **fields: emit('done_check', **_jsonable(fields)))
     except (KeyError, ValueError, AttributeError) as exc:

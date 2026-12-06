@@ -88,6 +88,11 @@ class Config:
     smolvla_trt_precision: str = 'fp32'
     smolvla_rtc_horizon: int = 20
     smolvla_rtc_queue_threshold: int = 20
+    # ACT Multi's done check: the task-complete head must say this or more
+    # three times in a row (5 Hz) before the run waits for the end pose.
+    # The act-infer branch uses 0.8; on our table runs the head peaked at
+    # 0.72-0.88 for about 1.5 s around the placing, so 0.8 rarely latched.
+    act_multi_done_threshold: float = 0.6
     fps: int = 30
     camera_width: int = 640
     camera_height: int = 480
@@ -191,6 +196,8 @@ def load(path):
     config = Config(**data)
     if config.smolvla_backend not in ('torch', 'tensorrt'):
         raise ValueError('smolvla_backend must be torch or tensorrt')
+    if not 0 < float(config.act_multi_done_threshold) <= 1:
+        raise ValueError('act_multi_done_threshold must be in (0, 1]')
     if config.smolvla_trt_precision not in TRT_PROFILES:
         raise ValueError('smolvla_trt_precision must be one of '
                          + ', '.join(TRT_PROFILES))
@@ -545,7 +552,8 @@ def inference_env(config, model=''):
             'ARM_STATION_SMOLVLA_TRT_ROOT': expand(config.smolvla_trt_root),
             'ARM_STATION_SMOLVLA_TRT_PRECISION': trt_precision(config, model),
             'ARM_STATION_SMOLVLA_RTC_HORIZON': str(config.smolvla_rtc_horizon),
-            'ARM_STATION_SMOLVLA_RTC_QUEUE_THRESHOLD': str(config.smolvla_rtc_queue_threshold)}
+            'ARM_STATION_SMOLVLA_RTC_QUEUE_THRESHOLD': str(config.smolvla_rtc_queue_threshold),
+            'ARM_STATION_ACT_MULTI_DONE_THRESHOLD': str(float(config.act_multi_done_threshold))}
 
 
 def _preloadable(config, kind):

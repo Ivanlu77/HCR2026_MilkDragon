@@ -25,6 +25,7 @@ lerobot_python: ~/venvs/lerobot/bin/python   # torch cu130 here; LeRobot: the fo
 device: cuda
 smolvla_backend: tensorrt        # CPU processors, shared TensorRT VLM on CUDA
 smolvla_trt_root: ~/HCR_ws/deployment/smolvla
+act_multi_done_threshold: 0.6     # ACT Multi ends a run early: head >= this 3x in a row, then the end pose
 smolvla_trt_precision: mixed      # mixed: FP16 vision+expert, FP32 prefill (~180 ms/chunk);
                                  # fp32: all FP32 (~460 ms). A model's precision: overrides.
 fps: 30                          # the policy's control rate

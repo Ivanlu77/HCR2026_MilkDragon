@@ -235,3 +235,15 @@ def test_the_station_says_how_far_the_check_is():
     assert worker.done_note() == 'task done: the run ended early'
     worker.last_end = 'duration'
     assert worker.done_note() == ''
+
+
+def test_the_done_threshold_is_a_setting(tmp_path):
+    config = multi_config(tmp_path)
+    assert config.act_multi_done_threshold == 0.6       # 0.8 rarely latched on our table runs
+    assert settings.inference_env(config)['ARM_STATION_ACT_MULTI_DONE_THRESHOLD'] == '0.6'
+    path = tmp_path / 'arm.yaml'
+    path.write_text('act_multi_done_threshold: 0.7\n')
+    assert settings.load(str(path)).act_multi_done_threshold == 0.7
+    path.write_text('act_multi_done_threshold: 1.5\n')
+    with pytest.raises(ValueError):
+        settings.load(str(path))
