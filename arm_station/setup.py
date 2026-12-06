@@ -18,6 +18,11 @@ setup(
         # Run by the LeRobot Python, from the share folder
         # (python -m commands.mixed_rollout), not imported by the node.
         (join('share', package_name, 'commands'), glob('commands/*.py')),
+        # ACT Multi's policy package and its task end-state ranges.
+        (join('share', package_name, 'commands', 'act_multi'),
+            glob('commands/act_multi/*.py')),
+        (join('share', package_name, 'commands', 'end_state_ranges'),
+            glob('commands/end_state_ranges/*.json')),
     ],
     install_requires=['setuptools'],
     zip_safe=True,

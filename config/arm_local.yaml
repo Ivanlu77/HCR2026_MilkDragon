@@ -123,6 +123,44 @@ models:
     instruction: "Open the box and move the vial from box to platform."
     precision: fp32
 
+  # ACT Multi (act-infer branch): one checkpoint, an ACT expert per task on
+  # a shared DINOv2 backbone, picked by the exact task sentence (the
+  # checkpoint's task_names; any other is refused, so runs always get the
+  # instruction below). The four names of one folder share one load.
+  # 1205 and 1206: the same model trained on two versions of the data.
+  act_multi_1205_table:
+    path: ~/HCR_ws/src/HCR2026_MilkDragon/checkpoints/act_multi_1205/pretrained_model
+    duration_s: 20
+    instruction: "Pick and place the vial from the table to the platform."
+  act_multi_1205_light:
+    path: ~/HCR_ws/src/HCR2026_MilkDragon/checkpoints/act_multi_1205/pretrained_model
+    duration_s: 30
+    instruction: "Reach and switch off the light."
+  act_multi_1205_bin:
+    path: ~/HCR_ws/src/HCR2026_MilkDragon/checkpoints/act_multi_1205/pretrained_model
+    duration_s: 40
+    instruction: "Throw the trash from the platform to the bin."
+  act_multi_1205_box:
+    path: ~/HCR_ws/src/HCR2026_MilkDragon/checkpoints/act_multi_1205/pretrained_model
+    duration_s: 35
+    instruction: "Open the box and move the vial from box to platform."
+  act_multi_1206_table:
+    path: ~/HCR_ws/src/HCR2026_MilkDragon/checkpoints/act_multi_1206/pretrained_model
+    duration_s: 20
+    instruction: "Pick and place the vial from the table to the platform."
+  act_multi_1206_light:
+    path: ~/HCR_ws/src/HCR2026_MilkDragon/checkpoints/act_multi_1206/pretrained_model
+    duration_s: 30
+    instruction: "Reach and switch off the light."
+  act_multi_1206_bin:
+    path: ~/HCR_ws/src/HCR2026_MilkDragon/checkpoints/act_multi_1206/pretrained_model
+    duration_s: 40
+    instruction: "Throw the trash from the platform to the bin."
+  act_multi_1206_box:
+    path: ~/HCR_ws/src/HCR2026_MilkDragon/checkpoints/act_multi_1206/pretrained_model
+    duration_s: 35
+    instruction: "Open the box and move the vial from box to platform."
+
 # The model each arm operation of a task uses ("" : none, refused with
 # NO_POLICY).
 policies:

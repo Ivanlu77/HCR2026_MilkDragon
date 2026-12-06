@@ -11,7 +11,7 @@
 //   Stop   end the run: the arms go back to where they were at Load
 //   Unload go back, torque off, free the GPU
 // A task's arm step does the same by itself (loading when needed).
-import {$, T, draw, errorText, esc, explain, modelName, modelStateName, notice, OPERATION_NAMES, operationName, post, store, taskName} from './core.js';
+import {$, T, draw, errorText, esc, explain, MODEL_NAMES, modelName, modelStateName, notice, OPERATION_NAMES, operationName, post, store, taskName} from './core.js';
 import * as camera from './camera.js';
 
 // Where the model is, as a line of steps; the run loops back to READY.
@@ -23,6 +23,29 @@ let chosen = '', instruction = '', edited = false, sending = false;   // chosen:
 const models = s => (s && s.fresh && s.models) || {};
 const usedBy = (s, name) => Object.entries((s && s.operation_models) || {}).filter(([, model]) => model === name).map(([op]) => op);
 
+// The picker splits a model's name into its kind and its task: the task is
+// the word of MODEL_NAMES in it (table, light, bin, box), the kind the rest
+// (smolvla_table_fp32: kind smolvla_fp32, task table; plain table: kind '',
+// the original ACT models). A name with no task word is a kind of its own.
+const TASKS = Object.keys(MODEL_NAMES);
+function split(name) {
+  const words = name.split('_'), at = words.findIndex(w => TASKS.includes(w));
+  if (at < 0) return {kind: name, task: ''};
+  return {kind: words.filter((w, i) => i !== at).join('_'), task: words[at]};
+}
+const WORDS = {act: 'ACT', multi: 'Multi', smolvla: 'SmolVLA', fp32: 'FP32', fp16: 'FP16'};
+const words = text => text.split('_').map(w => WORDS[w] || w).join(' ');
+// A kind as words: smolvla_fp32 -> SmolVLA FP32, act_multi_1206 -> ACT
+// Multi 1206; '' -> its policy type. The type leads unless the kind starts with it.
+function kindName(kind, type) {
+  if (!kind) return type ? words(type) : T('Plain', '基础');
+  return type && kind !== type && !kind.startsWith(type + '_') ? `${words(type)} ${words(kind)}` : words(kind);
+}
+// One checkpoint for every task: its sentence picks the task, so runs
+// always get the model's own (the arm station sends it).
+const fixedSentence = type => type === 'act_multi';
+const taskLabel = task => task ? modelName(task) : T('this model', '这个模型');
+
 export function build() {
   $('view-policy').innerHTML = `
   <div class="cols">
@@ -31,7 +54,10 @@ export function build() {
         <div class="card-head"><h2>${T('Inference', '推理控制')}</h2><span class="state-tag" id="p-state"></span></div>
         <div class="track" id="p-flow"></div>
         <div class="arm-form">
-          <label class="field">${T('Model', '模型')}<select id="p-op"></select></label>
+          <div class="pick-cols">
+            <div class="field">${T('Model', '模型')}<div class="pick" id="p-kind" role="radiogroup"></div></div>
+            <div class="field">${T('Task', '任务')}<div class="pick" id="p-task" role="radiogroup"></div></div>
+          </div>
           <label class="field">${T('Instruction (language policies use it; ACT ignores it)', '指令（语言策略会用到；ACT 不看）')}<input type="text" id="p-instr" spellcheck="false" autocomplete="off" placeholder="${T('empty: the model\'s own sentence', '留空：用模型自己配置的句子')}"></label>
           <label class="field">${T('Run for (s, 0 = its own duration)', '运行时长（秒，0 = 用配置的时长）')}<input type="number" id="p-dur" min="0" max="600" step="5" value="0"></label>
         </div>
@@ -91,7 +117,16 @@ export function build() {
     </div>
   </div>`;
   camera.mount('p-cam', ['head']);
-  $('p-op').addEventListener('change', e => { chosen = e.target.value; edited = false; fillInstruction(true); update(); });
+  const choose = name => { if (name && name !== chosen) { chosen = name; edited = false; fillInstruction(true); update(); } };
+  // Another kind keeps the task when it has one, else its first with a checkpoint.
+  $('p-kind').addEventListener('click', e => {
+    const b = e.target.closest('button[data-kind]');
+    if (!b || b.disabled) return;
+    const s = store.snap && store.snap.arm_station && store.snap.arm_station.station, ops = models(s);
+    const names = Object.keys(ops).filter(name => split(name).kind === b.dataset.kind);
+    choose(names.find(name => split(name).task === split(chosen).task) || names.find(name => ops[name]) || names[0]);
+  });
+  $('p-task').addEventListener('click', e => { const b = e.target.closest('button[data-model]'); if (b && !b.disabled) choose(b.dataset.model); });
   $('p-instr').addEventListener('input', e => { instruction = e.target.value; edited = true; });
   $('p-load').addEventListener('click', load);
   $('p-release').addEventListener('click', () => {
@@ -138,7 +173,9 @@ function load() {
 function start() {
   const seconds = Number($('p-dur').value) || 0;
   if (!confirm(T(`The arms will move now ("${modelName(chosen)}"${seconds ? `, ${seconds} s` : ''}).\nKeep hands away and someone at the emergency stop.`, `机械臂马上开始动作（“${modelName(chosen)}”${seconds ? `，${seconds} 秒` : ''}）。\n手远离机械臂，并有人守在急停旁。`))) return;
-  send({command: 'START', operation: chosen, instruction: $('p-instr').value.trim(), duration_s: seconds});
+  const s = store.snap && store.snap.arm_station && store.snap.arm_station.station;
+  const text = fixedSentence(models(s)[chosen]) ? '' : $('p-instr').value.trim();
+  send({command: 'START', operation: chosen, instruction: text, duration_s: seconds});
 }
 
 // ---- run durations, by task. The arm station answers DURATIONS with
@@ -231,7 +268,7 @@ function flow(m) {
 
 export function update() {
   const a = store.snap && store.snap.arm_station;
-  if (!a || !$('p-op')) return;
+  if (!a || !$('p-kind')) return;
   const s = a.station, fresh = s && s.fresh, local = a.mode === 'local';
   if (fresh && !durAsked) loadDurations();
   const m = (fresh && s.model) || {state: ''};
@@ -246,18 +283,39 @@ export function update() {
   if (!chosen || (fresh && !(chosen in ops)) || (m.model && ['RUNNING', 'RETURNING', 'LOADING'].includes(state))) {
     chosen = (m.model in ops && m.model) || names.find(name => ops[name]) || names[0] || '';
   }
-  const options = names.map(name => {
-    const tasks = usedBy(s, name).map(operationName).join(', ');
-    return `<option value="${esc(name)}" ${name === chosen ? 'selected' : ''}>${esc(modelName(name))} · ${ops[name] ? esc(ops[name]) : T('no checkpoint', '没有权重')}${tasks ? ` · ${esc(tasks)}` : ''}${onGpu.includes(name) ? T(' (loaded)', '（已加载）') : ''}</option>`;
-  }).join('');
-  draw('p-op', options || `<option value="">${fresh ? T('no models configured', '没有配置模型') : T('station silent', '服务未上报')}</option>`);
-  $('p-op').value = chosen;
+  // Left column the kinds (ACT, SmolVLA, SmolVLA FP32...), right the
+  // tasks of the chosen kind.
+  const busyNow = ['RUNNING', 'RETURNING', 'LOADING', 'UNLOADING'].includes(state);
+  const kinds = [...new Set(names.map(name => split(name).kind))];
+  const here = split(chosen).kind;
+  draw('p-kind', kinds.map(kind => {
+    const mine = names.filter(name => split(name).kind === kind);
+    const type = (mine.map(name => ops[name]).find(Boolean)) || '';
+    const ready = mine.filter(name => ops[name]).length, loadedHere = mine.filter(name => onGpu.includes(name)).length;
+    const sub = T(`${ready} of ${mine.length} with a checkpoint`, `${mine.length} 个里 ${ready} 个有权重`) + (loadedHere ? T(' · loaded', ' · 已加载') : '');
+    return `<button type="button" role="radio" aria-checked="${kind === here}" class="${kind === here ? 'on' : ''}" data-kind="${esc(kind)}" ${busyNow ? 'disabled' : ''}><b>${esc(kindName(kind, type))}</b><span>${sub}</span></button>`;
+  }).join('') || `<p class="fine">${fresh ? T('no models configured', '没有配置模型') : T('station silent', '服务未上报')}</p>`);
+  const inKind = names.filter(name => split(name).kind === here);
+  const taskRows = [...TASKS.map(task => [task, inKind.find(name => split(name).task === task)]), ...inKind.filter(name => !split(name).task).map(name => ['', name])];
+  draw('p-task', !names.length ? '' : taskRows.map(([task, name]) => {
+    if (!name) return `<button type="button" disabled><b>${esc(taskLabel(task))}</b><span>${T('no such model', '没有这个模型')}</span></button>`;
+    const steps = usedBy(s, name).map(operationName).join(', ');
+    const sub = [ops[name] ? esc(ops[name]) : T('no checkpoint', '没有权重'), steps && esc(steps), onGpu.includes(name) && T('loaded', '已加载')].filter(Boolean).join(' · ');
+    return `<button type="button" role="radio" aria-checked="${name === chosen}" class="${name === chosen ? 'on' : ''}" data-model="${esc(name)}" title="${esc(name)}" ${busyNow && name !== chosen ? 'disabled' : ''}><b>${esc(task ? taskLabel(task) : name)}</b><span>${sub}</span></button>`;
+  }).join(''));
   fillInstruction(false);
+  const fixed = fixedSentence(ops[chosen]);
+  $('p-instr').disabled = fixed;
+  $('p-instr').placeholder = fixed ? T('this model always uses its own sentence (it picks the task)', '这个模型总是用自己的句子（句子决定做哪个任务）')
+    : T('empty: the model\'s own sentence', '留空：用模型自己配置的句子');
+  if (fixed && $('p-instr').value) { $('p-instr').value = ''; instruction = ''; }
 
   // ---- state, flow, buttons
+  // The tasks of one multi-task checkpoint are one model on the GPU.
+  const resident = new Set(onGpu.map(name => fixedSentence(ops[name]) ? 'multi:' + split(name).kind : name)).size;
   const tone = {READY: 'ok', RUNNING: 'busy', RETURNING: 'busy', LOADING: 'busy', UNLOADING: 'busy', FAILED: 'error'}[state] || '';
   $('p-state').textContent = !fresh ? T('station silent', '服务未上报') : modelStateName(state) + (m.model && state !== 'UNLOADED' ? ` · ${modelName(m.model)}` : '')
-    + (onGpu.length > 1 ? T(` · ${onGpu.length} models on the GPU`, ` · 显存里 ${onGpu.length} 个模型`) : '');
+    + (resident > 1 ? T(` · ${resident} models on the GPU`, ` · 显存里 ${resident} 个模型`) : '');
   $('p-state').className = 'state-tag ' + (fresh ? tone : 'error');
   draw('p-flow', flow(m));
 
@@ -304,6 +362,9 @@ export function update() {
     run = `<p class="fine first">${T('The run is over: the arms are going back to where they were at loading.', '推理结束：机械臂正在回到加载时的位置。')}</p>`;
   } else if (state === 'LOADING') {
     run = `<p class="fine first">${T('Loading the checkpoint and connecting the arms… (the first time can take a minute)', '正在加载模型并连接机械臂……（第一次可能要一分钟）')}</p>`;
+  } else if (fresh && state === 'READY' && /^task done/.test(s.detail || '')) {
+    // ACT Multi's done check ended the last run before its time was up.
+    run = `<p class="fine first">${T('Last run: the task was done, so it ended early.', '上一次推理：检测到任务完成，提前结束。')}</p>`;
   } else if (fresh && s.last) {
     run = `<p class="fine first">${T('Last task operation: ', '上一个任务动作：')}${esc(operationName(s.last.operation))} · ${s.last.success ? T('done', '完成') : esc(errorText(s.last.error || 'FAILED'))}</p>`;
   }

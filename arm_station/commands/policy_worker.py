@@ -11,7 +11,9 @@ on: they hold where they are) and remembers that pose: every run ends
 there. ``ARM_STATION_MODELS`` (JSON ``[{"name": ..., "path": ...}]``)
 names more checkpoints of the same kind (ACT, the same cameras, joints
 and state) to load next to it; ``ARM_STATION_MODEL`` is the name of the
-one of ``--policy.path``. Each gets its own policy, processors and
+one of ``--policy.path``. An entry with ``"same_as": <name>`` loads
+nothing: it is another name for that loaded model (the tasks of one ACT
+Multi checkpoint, told apart by their task sentence). Each gets its own policy, processors and
 inference engine on the same arms and cameras, all on the GPU from the
 start, so a run of any of them starts at once. A checkpoint that does
 not match is left out (``skipped`` in the ``loaded`` event).
@@ -44,6 +46,10 @@ safety hooks of ``mixed_rollout``: the state clamp to the checkpoint's
 range and no non-finite action ever sent. ACT uses local asynchronous
 20-action chunks with aligned overlap blending. TensorRT SmolVLA uses the
 same position alignment with a 40-action prediction window and no RTC guidance.
+ACT Multi runs synchronously instead, a whole 100-step chunk per prediction
+as on the act-infer branch, and ends a run early once its task is done
+(``commands/act_multi_done.py``; ``run_done`` then says ``end: task_done``,
+else ``end: duration``; ``done_check`` reports each 5 Hz check).
 """
 
 from __future__ import annotations
@@ -60,6 +66,7 @@ import threading
 import time
 
 from commands import mixed_so  # noqa: F401  (registers mixed_so_follower)
+from commands import act_multi_support
 from commands.act_async import configure_chunk_blending
 from commands.mixed_rollout import (
     _enable_normalized_state_clamp,
@@ -68,6 +75,9 @@ from commands.mixed_rollout import (
 )
 
 logger = logging.getLogger(__name__)
+# Policy types run as ACT (state clamp, ACT worker settings). Plain ACT:
+# async chunks with aligned overlap blending; ACT Multi: synchronous.
+ACT_TYPES = frozenset({'act', act_multi_support.TYPE})
 _emit_lock = threading.Lock()
 temp_dirs: list[str] = []      # sanitized checkpoint copies, removed at exit
 # SmolVLA: state joints whose training std is below this (joint units) are
@@ -255,8 +265,12 @@ def process_stats():
 
 # ---- the worker ------------------------------------------------------------
 
-def install_hooks(rollout_context, meter):
-    """Wrap LeRobot's engine factory: state clamp, finite actions, metering."""
+def install_hooks(rollout_context, meter, watches=None):
+    """
+    Wrap LeRobot's engine factory: state clamp, finite actions, metering.
+
+    Each ACT Multi engine gets a done check, in ``watches`` by id(engine).
+    """
     original = rollout_context.create_inference_engine
 
     def create(*args, **kwargs):
@@ -264,7 +278,7 @@ def install_hooks(rollout_context, meter):
         preprocessor = kwargs.get('preprocessor')
         config = getattr(policy, 'config', None)
         if (config is not None and preprocessor is not None
-                and getattr(config, 'type', None) in {'act', 'smolvla'}):
+                and getattr(config, 'type', None) in ACT_TYPES | {'smolvla'}):
             _enable_normalized_state_clamp(
                 preprocessor, limit=3.0, model_path=str(
                     getattr(config, 'pretrained_path', '<unknown>')),
@@ -272,7 +286,13 @@ def install_hooks(rollout_context, meter):
                                if config.type == 'smolvla' else None))
         engine = original(*args, **kwargs)
         robot = kwargs.get('robot_wrapper')
-        if getattr(config, 'type', None) == 'act':
+        if getattr(config, 'type', None) == act_multi_support.TYPE:
+            from lerobot.inference.sync import SyncInferenceEngine
+            if not isinstance(engine, SyncInferenceEngine) or robot is None:
+                raise ValueError('ACT Multi runs with synchronous inference')
+            if watches is not None:
+                watches[id(engine)] = make_done_watch(policy, engine, kwargs)
+        elif getattr(config, 'type', None) in ACT_TYPES:
             from lerobot.inference.rtc import RTCInferenceEngine
             if not isinstance(engine, RTCInferenceEngine) or robot is None:
                 raise ValueError('ACT requires local asynchronous chunk inference')
@@ -319,6 +339,47 @@ def install_hooks(rollout_context, meter):
         return engine
 
     rollout_context.create_inference_engine = create
+
+
+def make_done_watch(policy, engine, kwargs):
+    """The done check of an ACT Multi engine, or None without one."""
+    from commands.act_multi_done import DoneWatch
+    segment = kwargs.get('shutdown_event')   # the run's own stop (a LinkedEvent)
+    try:
+        return DoneWatch(
+            policy, engine, kwargs['ordered_action_keys'],
+            kwargs['dataset_features']['observation.state']['names'],
+            stop_run=segment.set,
+            report=lambda **fields: emit('done_check', **_jsonable(fields)))
+    except (KeyError, ValueError, AttributeError) as exc:
+        logger.warning('No done check for %s: %s',
+                       getattr(policy.config, 'pretrained_path', 'ACT Multi'), exc)
+        return None
+
+
+def warm_up_policy(policy, meter):
+    """
+    Warm up a synchronous policy with made-up inputs (its engine predicts
+    only inside a run). Returns the time it took, or None.
+    """
+    import torch
+    started = time.monotonic()
+    try:
+        config = policy.config
+        device = next(policy.parameters()).device
+        batch = {key: torch.rand(1, 3, 480, 640, device=device) for key in config.image_features}
+        batch['observation.state'] = torch.zeros(1, config.robot_state_feature.shape[0], device=device)
+        batch['task'] = [config.task_names[0]] if getattr(config, 'task_names', None) else ['']
+        with torch.inference_mode():
+            policy.predict_action_chunk(batch)
+            if getattr(config, 'use_task_complete_head', False):
+                policy.predict_task_completion(batch)
+    except Exception:   # noqa: BLE001 - a warm-up is only an optimisation
+        logger.exception('Warm-up failed')
+        return None
+    finally:
+        policy.reset()
+    return round(time.monotonic() - started, 2)
 
 
 def sanitized_checkpoint(path: str) -> tuple[str, str | None]:
@@ -407,6 +468,14 @@ def load_extra_model(cfg, ctx, path, meter):
     return rollout_context.PolicyContext(
         policy=policy, preprocessor=preprocessor,
         postprocessor=postprocessor, inference=engine)
+
+
+def unique(contexts):
+    """The distinct PolicyContexts of ``contexts`` (names share one)."""
+    seen = {}
+    for policy_context in contexts.values():
+        seen.setdefault(id(policy_context), policy_context)
+    return list(seen.values())
 
 
 def warm_up(ctx, engine, meter, timeout_s=10.0):
@@ -565,7 +634,8 @@ def _run(cfg, trt_owner=None) -> int:
          policy_type=cfg.policy.type, device=str(cfg.device))
     signals = ProcessSignalHandler(use_threads=True, display_pid=False)
     meter = Meter()
-    install_hooks(rollout_context, meter)
+    watches = {}                    # id(engine) -> DoneWatch (ACT Multi)
+    install_hooks(rollout_context, meter, watches)
     ctx = build_rollout_context(cfg, LinkedEvent(signals.shutdown_event))
     time_policy_calls(ctx.policy.policy, meter)
     first = os.environ.get('ARM_STATION_MODEL') or 'model'
@@ -575,6 +645,14 @@ def _run(cfg, trt_owner=None) -> int:
     for entry in json.loads(os.environ.get('ARM_STATION_MODELS') or '[]'):
         name, path = str(entry['name']), os.path.expanduser(str(entry['path']))
         if name in contexts:
+            continue
+        same_as = entry.get('same_as')
+        if same_as:
+            if same_as in contexts:
+                contexts[name] = contexts[same_as]
+                logger.info('The %s model is %s (one checkpoint)', name, same_as)
+            else:
+                skipped[name] = f'{same_as} is not loaded'
             continue
         local, copy = sanitized_checkpoint(path)
         if copy:
@@ -587,7 +665,7 @@ def _run(cfg, trt_owner=None) -> int:
             skipped[name] = f'{type(exc).__name__}: {exc}'
     strategy = create_strategy(cfg.strategy)
     strategy.setup(ctx)             # starts the first model's engine
-    for policy_context in contexts.values():
+    for policy_context in unique(contexts):
         if policy_context is not ctx.policy:
             policy_context.inference.start()
     state = {'running_since': None, 'duration_s': 0.0, 'task': cfg.task,
@@ -600,15 +678,23 @@ def _run(cfg, trt_owner=None) -> int:
                 if torch.cuda.is_available() else 0.0)
 
     def on_event(event, payload=None):
+        watch = watches.get(id(ctx.policy.inference))
         if event is RolloutEvent.SEGMENT_STARTED:
+            if watch is not None:
+                watch.begin(ctx.policy.inference.task)
             state['running_since'] = time.monotonic()
             emit('running', task=state['task'], model=state['model'],
                  duration_s=state['duration_s'])
         elif event is RolloutEvent.SEGMENT_ENDED:
             state['running_since'] = None
-            emit('run_done')
+            done = watch is not None and watch.done
+            if watch is not None:
+                watch.end()
+            emit('run_done', end='task_done' if done else 'duration')
             controller.reset()          # back to the pose of the load
         elif event is RolloutEvent.RESET_STARTED:
+            if watch is not None:
+                watch.end()
             state['running_since'] = None
             state['returning'] = True
             emit('returning')
@@ -638,8 +724,14 @@ def _run(cfg, trt_owner=None) -> int:
         logger.info('Model %s selected', name)
 
     state['select'] = select
-    warm = {name: warm_up(ctx, policy_context.inference, meter)
-            for name, policy_context in contexts.items()}
+    warm, warmed = {}, set()        # once per checkpoint, not per name
+    for name, policy_context in contexts.items():
+        if id(policy_context) not in warmed:
+            warmed.add(id(policy_context))
+            warm[name] = (warm_up_policy(policy_context.policy, meter)
+                          if id(policy_context.inference) in watches
+                          or getattr(policy_context.policy.config, 'type', '') == act_multi_support.TYPE
+                          else warm_up(ctx, policy_context.inference, meter))
     if hasattr(ctx.policy.policy, 'activate'):
         ctx.policy.policy.activate()
     position = ctx.hardware.initial_position or {}
@@ -684,9 +776,12 @@ def _run(cfg, trt_owner=None) -> int:
     finally:
         quit_stats.set()
         emit('unloading')
-        for policy_context in contexts.values():
+        for policy_context in unique(contexts):
             if policy_context.inference is not strategy._engine:
                 policy_context.inference.stop()
+        for watch in watches.values():
+            if watch is not None:
+                watch.close()
         strategy.teardown(ctx)     # back to the pose of the load, torque off
     failed = controller.failed
     emit('unloaded', failed=failed,
@@ -702,6 +797,7 @@ def main() -> None:
 
     init_logging()
     register_third_party_plugins()
+    act_multi_support.register()    # before the checkpoint's type is read
     argv, copy = sanitized_policy_path(list(sys.argv))
     sys.argv = argv
     code = 1

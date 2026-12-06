@@ -557,7 +557,9 @@ class ArmStation(Node):
             worker = self._loaded()
             if worker is not None and (
                     worker.model == model or (
-                        self.config.preload_models and worker.has(model))):
+                        (self.config.preload_models
+                         or settings.same_checkpoint(self.config, worker.model, model))
+                        and worker.has(model))):
                 return '' if worker.state in ('READY', 'LOADING') else (
                     'ARM_BUSY')
             if worker is not None and self.config.preload_models and (
@@ -603,10 +605,11 @@ class ArmStation(Node):
                 self.log_dir / f'{stamp}_action_trace.jsonl'),
                    'ARM_STATION_MODEL': model}
             env.update(settings.inference_env(self.config, model))
-            names = [model]
-            if self.config.preload_models:
-                env.update(settings.preload_env(self.config, model))
-                names = settings.preload_order(self.config, model)
+            names = settings.worker_models(self.config, model,
+                                           self.config.preload_models)
+            if len(names) > 1:
+                env.update(settings.preload_env(self.config, model,
+                                                self.config.preload_models))
             self.worker = PolicyWorker(
                 settings.worker_command(self.config, model,
                                         policy.instruction),
@@ -693,6 +696,8 @@ class ArmStation(Node):
         if seconds <= 0:
             seconds = float(policy.duration_s)
         self.run_reason = ''
+        if settings.fixed_instruction(self.config, model):
+            instruction = ''        # its sentence picks the task's expert
         worker.start(instruction or policy.instruction, seconds, model)
         if not worker.wait_for(lambda w: w.state != 'READY', 10.0):
             return 'START_FAILED'
@@ -1475,6 +1480,8 @@ class ArmStation(Node):
             detail = self.preload_note
         elif loaded is not None and state == 'RUNNING' and self.run_reason:
             detail = f'stopping: {self.run_reason}'
+        if not detail and loaded is not None:
+            detail = loaded.done_note()     # ACT Multi's done check
         message.detail = detail
         loaded_operation = (next(iter(settings.operations_of(
             self.config, loaded.model)), '') if loaded else '')

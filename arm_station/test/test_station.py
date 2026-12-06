@@ -157,7 +157,9 @@ def test_both_packaged_settings_have_their_models():
     assert list(config.models) == ['table', 'light', 'bin', 'box',
                                    'smolvla_table', 'smolvla_light', 'smolvla_bin', 'smolvla_box',
                                    'smolvla_table_fp32', 'smolvla_light_fp32', 'smolvla_bin_fp32',
-                                   'smolvla_box_fp32']
+                                   'smolvla_box_fp32'] + [
+        f'act_multi_{stamp}_{task}' for stamp in ('1205', '1206')
+        for task in ('table', 'light', 'bin', 'box')]
     assert config.smolvla_backend == 'tensorrt'
     assert config.smolvla_trt_precision == 'mixed'
     assert {name: settings.trt_precision(config, name) for name in config.models

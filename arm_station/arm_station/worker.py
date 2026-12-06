@@ -42,6 +42,8 @@ class PolicyWorker:
         self.running_since = None
         self.duration_s = 0.0
         self.instruction = ''
+        self.done_check = {}     # ACT Multi: the latest done check of a run
+        self.last_end = ''       # how the last run ended: task_done, duration
         self.stats = {}
         self.events = 0          # count of events, to wait for new ones
         self.killed = False
@@ -105,7 +107,12 @@ class PolicyWorker:
                 self.model = event.get('model') or self.model
                 self.duration_s = float(event.get('duration_s') or 0.0)
                 self.instruction = event.get('task', '')
+                self.done_check, self.last_end = {}, ''
+            elif name == 'done_check':
+                self.done_check = dict(event)
             elif name in ('run_done', 'returning'):
+                if name == 'run_done':
+                    self.last_end = str(event.get('end') or '')
                 self.state = 'RETURNING'
                 self.running_since = None
             elif name == 'unloading':
@@ -143,6 +150,29 @@ class PolicyWorker:
         if model:
             command['model'] = model
         return self._send(**command)
+
+    def done_note(self):
+        """
+        One line on the done check (ACT Multi), '' without one: while a run
+        goes, how far it is; after a run the check ended, that it did.
+        """
+        with self.cond:
+            check, state, end = dict(self.done_check), self.state, self.last_end
+        if state in ('RETURNING', 'READY') and end == 'task_done':
+            return 'task done: the run ended early'
+        if state != 'RUNNING' or not check:
+            return ''
+        if not check.get('enabled', True):
+            return 'no done check: ' + str(check.get('problem', ''))[:120]
+        p = check.get('probability')
+        text = 'done check ' + ('—' if p is None else f'{float(p):.2f}')
+        if not check.get('confirmed'):
+            return text + f" ({check.get('hits', 0)}/{check.get('need', 0)} in a row)"
+        outside = check.get('outside') or []
+        if outside:
+            return text + ' · done, waiting for the end pose: ' + ', '.join(outside[:4]) + (
+                f' +{len(outside) - 4}' if len(outside) > 4 else '') + ' out'
+        return text + f" · done, in the end pose {check.get('held_s', 0):.1f}/{check.get('need_s', 0):.1f} s"
 
     def has(self, model):
         """Return whether it holds ``model`` (by its name)."""

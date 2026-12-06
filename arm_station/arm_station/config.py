@@ -21,6 +21,11 @@ import re
 import yaml
 
 OPERATIONS = ('PICK_TO_TRAY', 'TURN_OFF_LIGHT', 'DROP_TRASH')
+# Policy types the worker runs as ACT. act_multi: one checkpoint with an
+# ACT expert per task, chosen by the exact task sentence; several models
+# may name its folder, one per task (commands/act_multi_support.py).
+ACT_TYPES = ('act', 'act_multi')
+MULTI_TASK_TYPES = ('act_multi',)
 SIDES = ('left', 'right')
 JOINTS = ('shoulder_pan', 'shoulder_lift', 'elbow_flex', 'wrist_flex',
           'wrist_roll', 'gripper')
@@ -388,6 +393,12 @@ def rollout_command(config, model, instruction, seconds,
     ]
 
 
+def multi_worker_args(policy_config):
+    """ACT Multi: synchronous, the checkpoint's whole chunk per prediction."""
+    return ('--inference.type=sync',
+            f'--policy.n_action_steps={int(policy_config["chunk_size"])}')
+
+
 ACT_WORKER_ARGS = (
     '--inference.type=rtc',
     '--inference.rtc.enabled=false',
@@ -400,13 +411,19 @@ def _with_act_args(command, path, config=None):
     """
     Run the model as the policy worker runs it.
 
-    ACT: async 20-action chunks. SmolVLA on the TensorRT backend: CPU
+    ACT: async 20-action chunks. ACT Multi: synchronous, a whole chunk per
+    prediction (as on the act-infer branch), so the worker's done check
+    sees the task through. SmolVLA on the TensorRT backend: CPU
     processors, guided RTC over whole chunks (docs/SMOLVLA_TENSORRT.md).
     """
     with open(os.path.join(path, 'config.json'), encoding='utf-8') as f:
         policy_config = json.load(f)
     policy_type = policy_config.get('type')
-    if policy_type == 'act':
+    if policy_type in MULTI_TASK_TYPES:
+        command = [arg for arg in command if not arg.startswith(
+            ('--inference.', '--policy.n_action_steps='))]
+        return [*command, *multi_worker_args(policy_config)]
+    if policy_type in ACT_TYPES:
         command = [arg for arg in command
                    if not arg.startswith('--policy.n_action_steps=')]
         return [*command, *ACT_WORKER_ARGS]
@@ -532,7 +549,7 @@ def inference_env(config, model=''):
 
 
 def _preloadable(config, kind):
-    return kind == 'act' or (kind == 'smolvla' and config.smolvla_backend == 'tensorrt')
+    return kind in ACT_TYPES or (kind == 'smolvla' and config.smolvla_backend == 'tensorrt')
 
 
 def preload_order(config, first):
@@ -587,15 +604,56 @@ def calibration_env(config):
     return {'HF_LEROBOT_CALIBRATION': config.calibration_dir}
 
 
-def preload_env(config, first):
-    """Return the worker's environment for :func:`preload_order`."""
+def fixed_instruction(config, model):
+    """Whether runs of ``model`` always get its own instruction.
+
+    True for a multi-task checkpoint: its sentence picks the expert, and
+    one it was not trained on is refused.
+    """
+    return ready_models(config).get(model) in MULTI_TASK_TYPES
+
+
+def _checkpoint(config, name):
+    path = model_table(config)[name].path
+    return Path(path).expanduser().resolve() if path else None
+
+
+def same_checkpoint(config, a, b):
+    """Whether models ``a`` and ``b`` are tasks of one multi-task checkpoint."""
+    ready = ready_models(config)
+    return (a != b and ready.get(a) in MULTI_TASK_TYPES and ready.get(a) == ready.get(b)
+            and _checkpoint(config, a) == _checkpoint(config, b))
+
+
+def worker_models(config, first, preload=False):
+    """
+    Return the names a worker holds: :func:`preload_order` when preloading,
+    else ``first``; then the other tasks of their multi-task checkpoints,
+    which are the same loaded model under another name.
+    """
+    names = preload_order(config, first) if preload else [first]
+    for name in list(names):
+        names += [other for other in ready_models(config)
+                  if other not in names and same_checkpoint(config, name, other)]
+    return names
+
+
+def preload_env(config, first, preload=True):
+    """
+    Return the worker's environment for :func:`worker_models`.
+
+    A model whose checkpoint an earlier one already loads is sent as
+    ``same_as`` that one, not loaded again.
+    """
     table = model_table(config)
-    return {
-        'ARM_STATION_MODEL': first,
-        'ARM_STATION_MODELS': json.dumps([
-            {'name': name, 'path': table[name].path}
-            for name in preload_order(config, first)[1:]]),
-    }
+    names = worker_models(config, first, preload)
+    entries = []
+    for i, name in enumerate(names[1:], 1):
+        owner = next((earlier for earlier in names[:i]
+                      if same_checkpoint(config, earlier, name)), None)
+        entries.append({'name': name, 'path': table[name].path,
+                        **({'same_as': owner} if owner else {})})
+    return {'ARM_STATION_MODEL': first, 'ARM_STATION_MODELS': json.dumps(entries)}
 
 
 def tool_command(config, action):

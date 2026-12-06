@@ -167,6 +167,16 @@ input:disabled { background: var(--well); color: var(--muted); }
 input[type=checkbox] { width: 18px; height: 18px; margin: 0; accent-color: var(--accent); cursor: pointer; }
 .tick-box { display: flex; align-items: center; gap: 10px; min-height: var(--hit); cursor: pointer; }
 .field { display: flex; flex-direction: column; gap: 4px; margin-top: 12px; color: var(--muted); font-size: 13.5px; }
+.pick-cols { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.pick { display: flex; flex-direction: column; gap: 6px; }
+.pick button { display: block; width: 100%; padding: 8px 12px; border: 1px solid var(--edge); border-radius: var(--r-s); background: var(--panel); color: var(--ink); text-align: left; }
+.pick button:hover:not(:disabled):not(.on) { background: var(--well); border-color: var(--off); }
+.pick button.on { border-color: var(--accent); background: var(--tint); box-shadow: inset 3px 0 0 var(--accent); }
+.pick button.on b { color: var(--accent-text); }
+.pick button:disabled { opacity: .45; }
+.pick button b { display: block; font-weight: 600; font-size: 14.5px; }
+.pick button span { display: block; margin-top: 2px; font-size: 12.5px; color: var(--muted); }
+@media (max-width: 560px) { .pick-cols { grid-template-columns: 1fr; } }
 .toggle { width: 52px; height: 30px; border-radius: 999px; border: 0; background: var(--off); position: relative; padding: 0; flex: none; }
 .toggle::after { content: ""; position: absolute; top: 3px; left: 3px; width: 24px; height: 24px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(16, 24, 40, .3); transition: left .16s cubic-bezier(.2, .8, .2, 1); }
 .toggle.on { background: var(--accent); } .toggle.on::after { left: 25px; }
@@ -439,7 +449,7 @@ pre.msg { margin: 0 0 8px 20px; max-height: 320px; overflow: auto; padding: 10px
 @media (prefers-reduced-motion: reduce) { .line.vt-flash { animation: none; } .vt-bar i { transition: none; } }
 
 /* ---- Arm: the policy's inference by hand ---- */
-.arm-form { display: grid; grid-template-columns: minmax(200px, 1.1fr) minmax(240px, 2fr) minmax(130px, .7fr); gap: 0 12px; margin-top: 4px; }
+.arm-form { display: grid; grid-template-columns: minmax(240px, 2fr) minmax(130px, .7fr); gap: 0 12px; margin-top: 4px; }
 @media (max-width: 900px) { .arm-form { grid-template-columns: 1fr; } }
 .arm-form input[type=text], .arm-form input[type=number], .arm-form select { width: 100%; color: var(--ink); }
 #p-flow { margin-top: 6px; }
