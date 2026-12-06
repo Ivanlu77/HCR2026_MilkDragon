@@ -1,5 +1,10 @@
 # Jetson Motor Control (LeKiwi / XLeRobot, Feetech STS3215)
 
+ACT Multi inference and optional object-based visual control are packaged in
+[`commands/README_act_multi.md`](commands/README_act_multi.md). Its LeRobot overlay
+lives under `extra_dependnecies/lerobot/`; follow the ACT Multi setup instructions
+for that inference runtime.
+
 Minimal, safety-first scripts to talk to the Feetech STS3215 serial-bus servos
 (arm + mobile base) on a Jetson Orin Nano running
 [lerobot](https://github.com/huggingface/lerobot).

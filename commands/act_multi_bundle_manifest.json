@@ -1,0 +1,269 @@
+{
+  "format": "act_multi_inference_bundle_v1",
+  "scope": "ACT Multi inference and optional object/completion controls",
+  "baseline_lerobot_commit": "d3793b7e36522321c1c455f0dc4826db3793dceb",
+  "baseline_lerobot_version": "0.6.2",
+  "baseline_framework_sha256": {
+    "src/lerobot/inference/sync.py": "8a00f1c3acce08b2896c59ff718136a7ccebf10bf2f4adf9678740d4ff223dd5",
+    "src/lerobot/rollout/context.py": "d832d1bfb600783978a510898d47c93f369252c066ebc426ff5deca2e898d233",
+    "src/lerobot/policies/pretrained.py": "5e4d806fc4235ad07cebeb33c2a13cc7148ca88e72ab6ddd80d16f1b681e9a48",
+    "src/lerobot/policies/factory.py": "16d58386674759814f3fbd3174f71a0750bcd92cfb34a9d3f29113dd69b9d4bc",
+    "src/lerobot/policies/act/modeling_act.py": "83d954f79ccd3eaa6774dbea92524939c8ac08359bb355ba7cd37b8601e1e3af",
+    "src/lerobot/scripts/lerobot_rollout.py": "c6f0ea75716afdefffb886fbab8080339ede058586094f9ca05de0626bf5e6ac",
+    "src/lerobot/utils/decorators.py": "97b69134ae24bd306dd43bec4fa8792ad02405886d7fc146f4dd0202cbbd4d88"
+  },
+  "files": {
+    "commands/act_multi_rollout.py": {
+      "path": "commands/act_multi_rollout.py",
+      "source": "HCR2026_MilkDragon/commands/act_multi_rollout.py",
+      "transformation": "use standalone ACT Multi compatibility adapter",
+      "sha256": "cdf5bc4e2650a1bfc9d89c1de4ff7da49d6c7ea55e7aab1091c4a74c1ba7f375"
+    },
+    "commands/act_multi_alignment.py": {
+      "path": "commands/act_multi_alignment.py",
+      "source": "HCR2026_MilkDragon/commands/act_multi_alignment.py",
+      "transformation": "copied",
+      "sha256": "05c865a5a2ca7b7d40c6cb5d0d65fd7b02736a8ff34a405c55ca1b48bd994c62"
+    },
+    "commands/act_multi_completion.py": {
+      "path": "commands/act_multi_completion.py",
+      "source": "HCR2026_MilkDragon/commands/act_multi_completion.py",
+      "transformation": "copied",
+      "sha256": "6885342db926736e2c37e143b138d88796d74af1c1a973663b7a20bc2884f731"
+    },
+    "commands/act_multi_end_states.py": {
+      "path": "commands/act_multi_end_states.py",
+      "source": "HCR2026_MilkDragon/commands/act_multi_end_states.py",
+      "transformation": "copied",
+      "sha256": "2a2478f78a517374b04aa5e40060da0525061a57125a119e37dc608340bb95e2"
+    },
+    "commands/summarize_act_multi_end_states.py": {
+      "path": "commands/summarize_act_multi_end_states.py",
+      "source": "HCR2026_MilkDragon/commands/summarize_act_multi_end_states.py",
+      "transformation": "copied",
+      "sha256": "ccead66c1758720ce0c684f49acb5e987ec8c709902b4563b577e9122344f052"
+    },
+    "commands/mixed_rollout.py": {
+      "path": "commands/mixed_rollout.py",
+      "source": "HCR2026_MilkDragon/commands/mixed_rollout.py",
+      "transformation": "copied",
+      "sha256": "28c9a13370130ae06d520860ba27e2971e86d5d9f0163f99f3a026bcefed27df"
+    },
+    "commands/mixed_entrypoint.py": {
+      "path": "commands/mixed_entrypoint.py",
+      "source": "HCR2026_MilkDragon/commands/mixed_entrypoint.py",
+      "transformation": "copied",
+      "sha256": "43d7987ec3606a038c40195cd06187dea5cada8233faf59e6f74857491a0fd53"
+    },
+    "commands/mixed_so.py": {
+      "path": "commands/mixed_so.py",
+      "source": "HCR2026_MilkDragon/commands/mixed_so.py",
+      "transformation": "copied",
+      "sha256": "ee56b8593c8a8f1de8de7a32e8a44b5394cfc86699d830c965b2a19f1a264cf1"
+    },
+    "commands/_oak_stream.sh": {
+      "path": "commands/_oak_stream.sh",
+      "source": "HCR2026_MilkDragon/commands/_oak_stream.sh",
+      "transformation": "copied",
+      "sha256": "c5f931b2d54163b29e43a1818911b0365b97e81f8f9e4dfc2e75f5aabc418ba0"
+    },
+    "commands/infer_dual_act_multi.sh": {
+      "path": "commands/infer_dual_act_multi.sh",
+      "source": "HCR2026_MilkDragon/commands/infer_dual_act_multi.sh",
+      "transformation": "portable checkpoint/head defaults; use saved action steps and task mapping; honor completion threshold override",
+      "sha256": "e644ff8148a882fe1b3fe9761fa9fb924b62746083d6f33f341baef77c678f8c"
+    },
+    "commands/end_state_ranges/annotated_combined_1202_224.json": {
+      "path": "commands/end_state_ranges/annotated_combined_1202_224.json",
+      "source": "HCR2026_MilkDragon/commands/end_state_ranges/annotated_combined_1202_224.json",
+      "transformation": "copied",
+      "sha256": "3b22f379b5f9090b9c2246af51fdb1e6a29fd613e3cfb35fda7a536b2810de46"
+    },
+    "commands/tests/test_act_multi_inference.py": {
+      "path": "commands/tests/test_act_multi_inference.py",
+      "source": "HCR2026_MilkDragon/commands/tests/test_act_multi_inference.py",
+      "transformation": "copied",
+      "sha256": "89cbc5cd0a0dfeb4f7ad2713c515f7fa6c242fe4450f124c0fdabadce282b1b6"
+    },
+    "commands/tests/test_act_multi_alignment.py": {
+      "path": "commands/tests/test_act_multi_alignment.py",
+      "source": "HCR2026_MilkDragon/commands/tests/test_act_multi_alignment.py",
+      "transformation": "copied",
+      "sha256": "b6fa7a0d70d3dcb28be33fe52330c7543c0f8d984156b937c6b21076230b29d5"
+    },
+    "commands/tests/test_act_multi_completion.py": {
+      "path": "commands/tests/test_act_multi_completion.py",
+      "source": "HCR2026_MilkDragon/commands/tests/test_act_multi_completion.py",
+      "transformation": "copied",
+      "sha256": "f2841c34b83c826c0fc3ac5125a77e02af4fcd9f4c31029670bd27d2738fc847"
+    },
+    "extra_dependnecies/lerobot/src/lerobot/policies/act_multi/__init__.py": {
+      "path": "extra_dependnecies/lerobot/src/lerobot/policies/act_multi/__init__.py",
+      "source": "HCR2026_MilkDragon/lerobot/src/lerobot/policies/act_multi/__init__.py",
+      "transformation": "copied",
+      "sha256": "59c7144a345d0b33814d53a3cb99e8b55b1ccf27ffa962d4398ba0058279e3fe"
+    },
+    "extra_dependnecies/lerobot/src/lerobot/policies/act_multi/configuration_act_multi.py": {
+      "path": "extra_dependnecies/lerobot/src/lerobot/policies/act_multi/configuration_act_multi.py",
+      "source": "HCR2026_MilkDragon/lerobot/src/lerobot/policies/act_multi/configuration_act_multi.py",
+      "transformation": "copied",
+      "sha256": "9e3a11f8e9ec91b484e0e0aa827779c8155862d2b5ff1c33893823ba893f073c"
+    },
+    "extra_dependnecies/lerobot/src/lerobot/policies/act_multi/modeling_act_multi.py": {
+      "path": "extra_dependnecies/lerobot/src/lerobot/policies/act_multi/modeling_act_multi.py",
+      "source": "HCR2026_MilkDragon/lerobot/src/lerobot/policies/act_multi/modeling_act_multi.py",
+      "transformation": "redirect shared backbone import to the bundled ACT Multi support module",
+      "sha256": "86e9164ff6b827f7837901c54f88c4876bb8b596f3a31d255335d628ce1f0b49"
+    },
+    "extra_dependnecies/lerobot/src/lerobot/policies/act_multi/object_head.py": {
+      "path": "extra_dependnecies/lerobot/src/lerobot/policies/act_multi/object_head.py",
+      "source": "HCR2026_MilkDragon/lerobot/src/lerobot/policies/act_multi/object_head.py",
+      "transformation": "copied",
+      "sha256": "1100752ac87a1e807d66f6a64292dbe0ec70d0a2d0031cc512da3e96ea31cd9e"
+    },
+    "extra_dependnecies/lerobot/src/lerobot/policies/act_multi/processor_act_multi.py": {
+      "path": "extra_dependnecies/lerobot/src/lerobot/policies/act_multi/processor_act_multi.py",
+      "source": "HCR2026_MilkDragon/lerobot/src/lerobot/policies/act_multi/processor_act_multi.py",
+      "transformation": "copied",
+      "sha256": "adb1b5d3d3b561bd6e72692bdb8b95003a2f077d8a74310f3657e0cba6caec6a"
+    },
+    "extra_dependnecies/lerobot/src/lerobot/robots/so_follower/config_so_follower.py": {
+      "path": "extra_dependnecies/lerobot/src/lerobot/robots/so_follower/config_so_follower.py",
+      "source": "HCR2026_MilkDragon/lerobot/src/lerobot/robots/so_follower/config_so_follower.py",
+      "transformation": "copied",
+      "sha256": "217ee7083f4ff597595d4a257a5d7805f1c63322a8b14084d423e23ae938d35b"
+    },
+    "extra_dependnecies/lerobot/src/lerobot/policies/act_multi/vision_backbone.py": {
+      "path": "extra_dependnecies/lerobot/src/lerobot/policies/act_multi/vision_backbone.py",
+      "source": "HCR2026_MilkDragon/lerobot/src/lerobot/policies/act_extra/modeling_act_extra.py",
+      "transformation": "extracted ACTExtraAttention and DINOv2Backbone only",
+      "sha256": "c508f044797528c6645cbfcd48d1431083800409a430a00533471d640813703f"
+    },
+    "commands/act_multi_compat.py": {
+      "path": "commands/act_multi_compat.py",
+      "source": "HCR2026_MilkDragon/commands/act_extra_rollout.py",
+      "transformation": "extracted shared compatibility utilities only",
+      "sha256": "e42ddd110cdf8c38b67953e389c2528cc76d13eec90b408103b777bb473a59ba"
+    },
+    "commands/weights/act_multi_object_head.pt": {
+      "path": "commands/weights/act_multi_object_head.pt",
+      "source": "New_Datasets/data_processing/outputs/act_multi_object_head/best_head.pt",
+      "transformation": "copied",
+      "sha256": "b6930ddef0a0d48d51c49e79e9b1b80c9b81922f339d33d1a16dfda52951a05d"
+    },
+    "commands/calibration/robots/so_follower/follower_arm2_left.json": {
+      "path": "commands/calibration/robots/so_follower/follower_arm2_left.json",
+      "source": "current rig calibration/follower_arm2_left.json",
+      "transformation": "copied",
+      "sha256": "fea646c130c458a08f038a99549851bc4da007cbd89b5fb8c1920dfd73bc6318"
+    },
+    "commands/calibration/robots/so_follower/follower_arm2_right.json": {
+      "path": "commands/calibration/robots/so_follower/follower_arm2_right.json",
+      "source": "current rig calibration/follower_arm2_right.json",
+      "transformation": "copied",
+      "sha256": "1de709efbd855b11bcc6bc256afe008fcad4643801cdf3488be40319ee9b9477"
+    },
+    "commands/CHANGELOG.md": {
+      "path": "commands/CHANGELOG.md",
+      "source": "inference bundle supporting file",
+      "transformation": "bundle support",
+      "sha256": "148c1ca90b1bfe84c0751b2d63da39a5149667d8575a0fa643d965d1af34acdf"
+    },
+    "commands/README_act_multi.md": {
+      "path": "commands/README_act_multi.md",
+      "source": "inference bundle supporting file",
+      "transformation": "bundle support",
+      "sha256": "95456576423d7af6c2d34674f5421cca21be93de9d5d7f83888f15b30e32dfa5"
+    },
+    "commands/__init__.py": {
+      "path": "commands/__init__.py",
+      "source": "inference bundle supporting file",
+      "transformation": "bundle support",
+      "sha256": "59b94a3455d6ee3882420a252d84d59c7223903976edb61efdd56be808579d74"
+    },
+    "commands/check_act_multi_inference.py": {
+      "path": "commands/check_act_multi_inference.py",
+      "source": "inference bundle supporting file",
+      "transformation": "bundle support",
+      "sha256": "15ba6f9f200c7170873cafcf59364e318e0a94fe6628daa2abef64cc1c015715"
+    },
+    "commands/install_act_multi_dependencies.py": {
+      "path": "commands/install_act_multi_dependencies.py",
+      "source": "inference bundle supporting file",
+      "transformation": "bundle support",
+      "sha256": "8e45c6f5bf99507e6b1fc9311cda594530176548745c0b292759f7dec3efe786"
+    },
+    "commands/requirements_act_multi.txt": {
+      "path": "commands/requirements_act_multi.txt",
+      "source": "inference bundle supporting file",
+      "transformation": "bundle support",
+      "sha256": "79b58e99e28d3f6aeea26ed70fa81490bbf037c5812717951ca8043520408d4d"
+    },
+    "commands/tests/test_act_multi_bundle.py": {
+      "path": "commands/tests/test_act_multi_bundle.py",
+      "source": "inference bundle supporting file",
+      "transformation": "bundle support",
+      "sha256": "562fd4b25b408a345de53c4708c301c3e8eb0384a7547f516a9cf9f518d310e2"
+    },
+    "extra_dependnecies/lerobot/src/lerobot/robots/bi_so_follower/__init__.py": {
+      "path": "extra_dependnecies/lerobot/src/lerobot/robots/bi_so_follower/__init__.py",
+      "source": "inference bundle supporting file",
+      "transformation": "bundle support",
+      "sha256": "9e3b0c89f380c1f5b24fbd697c4d125dd952ffd730c34e5e06a5180ca30a5ad0"
+    },
+    "extra_dependnecies/lerobot/src/lerobot/robots/bi_so_follower/bi_so_follower.py": {
+      "path": "extra_dependnecies/lerobot/src/lerobot/robots/bi_so_follower/bi_so_follower.py",
+      "source": "inference bundle supporting file",
+      "transformation": "bundle support",
+      "sha256": "d2cb4318ad76aff30d86898ed160e09de4009f345e9e87bb3ad48210bcc3b579"
+    },
+    "extra_dependnecies/lerobot/src/lerobot/robots/bi_so_follower/config_bi_so_follower.py": {
+      "path": "extra_dependnecies/lerobot/src/lerobot/robots/bi_so_follower/config_bi_so_follower.py",
+      "source": "inference bundle supporting file",
+      "transformation": "bundle support",
+      "sha256": "c7d7eea050dacbb205e56ccec6a3685260aa3e4b75966f714a2f52e48c64be29"
+    },
+    "extra_dependnecies/lerobot/src/lerobot/robots/robot.py": {
+      "path": "extra_dependnecies/lerobot/src/lerobot/robots/robot.py",
+      "source": "inference bundle supporting file",
+      "transformation": "bundle support",
+      "sha256": "5677a5b95d387a2ed529cf50367006ee1814f9b64be3bde375914855bf49632e"
+    },
+    "extra_dependnecies/lerobot/src/lerobot/robots/so_follower/__init__.py": {
+      "path": "extra_dependnecies/lerobot/src/lerobot/robots/so_follower/__init__.py",
+      "source": "inference bundle supporting file",
+      "transformation": "bundle support",
+      "sha256": "9ab5f3cec0ba50ce2ac48650563f9e75c6b9019f43313beba35d5772131d3774"
+    },
+    "extra_dependnecies/lerobot/src/lerobot/robots/so_follower/gripper_trigger.py": {
+      "path": "extra_dependnecies/lerobot/src/lerobot/robots/so_follower/gripper_trigger.py",
+      "source": "inference bundle supporting file",
+      "transformation": "bundle support",
+      "sha256": "dfa93b008430bc2bdda16f3f6d49b9fea9cba47f6ae5431e8ebca027486779b8"
+    },
+    "extra_dependnecies/lerobot/src/lerobot/robots/so_follower/so_follower.py": {
+      "path": "extra_dependnecies/lerobot/src/lerobot/robots/so_follower/so_follower.py",
+      "source": "inference bundle supporting file",
+      "transformation": "bundle support",
+      "sha256": "d509f4e2fd94eff6a5bb2e6fff5915b4ac5d5eea72494b7d965ece1a0f4f4306"
+    }
+  },
+  "main_policy_weights_included": false,
+  "object_head_weights_included": true,
+  "tested_runtime": {
+    "torch": "2.11.0",
+    "torchvision": "0.26.0",
+    "transformers": "5.5.4",
+    "depthai": "3.11.0",
+    "pyzmq": "27.2.0"
+  },
+  "verification": {
+    "clean_baseline_overlay_install": true,
+    "hardware_free_tests_passed": 37,
+    "strict_real_action_checkpoint_load": true,
+    "real_action_checkpoint_step": 47500,
+    "real_action_checkpoint_experts": 4,
+    "bundled_object_head_fingerprint_validated": true,
+    "hardware_connected": false
+  }
+}

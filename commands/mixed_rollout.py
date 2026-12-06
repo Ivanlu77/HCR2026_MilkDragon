@@ -391,7 +391,7 @@ def main() -> None:
         policy_config = getattr(policy, "config", None)
         if (
             policy_config is not None
-            and getattr(policy_config, "type", None) in {"act", "smolvla"}
+            and getattr(policy_config, "type", None) in {"act", "act_extra", "act_multi", "smolvla"}
             and preprocessor is not None
         ):
             _enable_normalized_state_clamp(

@@ -1,5 +1,14 @@
 # Extra dependencies for dual ACT inference
 
+ACT Multi inference additionally includes `lerobot/src/lerobot/policies/act_multi/`
+with its configuration, complete checkpoint architecture, processor, object head
+and extracted DINOv2/attention support. The baseline ACT/chunk/inference framework
+comes from the compatible LeRobot checkout described in
+[`../commands/README_act_multi.md`](../commands/README_act_multi.md).
+Use `commands/install_act_multi_dependencies.py` to preview/apply the source overlay.
+ACT Multi's commands, detector weights, calibration snapshots, endpoint ranges,
+requirements and verification tools are under `commands/`.
+
 This directory contains the project-specific LeRobot source files and calibration data required by `commands/infer_dual_act.sh` that are not otherwise included in this upload tree.
 
 ## Contents

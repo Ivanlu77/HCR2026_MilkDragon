@@ -56,8 +56,8 @@ class SOFollowerConfig:
 
 
     gripper_trigger_confirm_samples: int = 3
-    gripper_open_threshold: float = 25.0
-    gripper_close_threshold: float = 25.0
+    gripper_open_threshold: float = 35.0
+    gripper_close_threshold: float = 35.0
     gripper_max_torque_limit: int = 200
     gripper_protection_current: int = 100
     gripper_overload_torque: int = 20

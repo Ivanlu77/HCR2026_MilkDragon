@@ -1,0 +1,7 @@
+# Install on top of the compatible LeRobot inference/Feetech environment.
+# Keep the platform-specific torch/torchvision installation supplied by that environment.
+transformers==5.5.4
+safetensors>=0.6
+depthai>=3,<4
+pyzmq>=26
+opencv-python>=4.10,<6
