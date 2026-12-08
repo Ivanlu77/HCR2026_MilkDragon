@@ -5,6 +5,7 @@ navigation. Responsible: soapmansantos (navigation, odometry, mapping).
 
 | Experiment | Question | Status | Write-up |
 |---|---|---|---|
+| **N1: obstacle avoidance and replanning** | Can the robot reach a goal when an obstacle that is not in the map, or a person, is in its way? | Done (2026-12-08) | [N1_obstacle_avoidance.md](N1_obstacle_avoidance.md) |
 | **N3: odometry drift and localisation error** | Which odometry source drifts least, and how much does the map correction add? | Done (2026-12-07) | [N3_odometry_drift.md](N3_odometry_drift.md) |
 
 ## Layout
@@ -12,7 +13,10 @@ navigation. Responsible: soapmansantos (navigation, odometry, mapping).
 ```
 experiments/navigation/
   README.md                     this file
+  N1_obstacle_avoidance.md      N1: method, results (costmap screenshots), analysis, paper text
   N3_odometry_drift.md          N3: method, results, analysis, conclusion, paper text
+  data/N1_obstacle_avoidance/
+    hcr_nav_experiment_*.png    global costmap without / with a person (Figure N1-1)
   data/N3_odometry/
     results/                    figures (png + pdf), tables, per-lap CSV
     square_1837_poses.csv       50 Hz pose time series of all five estimates
