@@ -8,15 +8,16 @@ that is **not in the saved map** is in its way? Two cases:
 2. **Dynamic:** a person steps into the robot's path while it is driving.
 
 **Short answer.**
-- **Static obstacle:** the robot consistently planned a suitable path
-  round the obstacle and reached its goal pose. The obstacle came from
-  the live camera data in the costmap, not from the map.
-- **Dynamic obstacle (a person):** in most trials the robot replanned while
-  driving and reached its goal without hitting anyone. In some trials
-  the test area was too narrow for a collision-free detour. There the
-  robot saw it was about to collide, stopped, and aborted the goal.
-  **This is the intended safe behaviour:** stopping is better than driving
-  into a person.
+- **Static obstacle (a person standing still on the path):** the robot
+  planned round them and reached its goal in **9 of 10** trials. The
+  obstacle came from the live camera data in the costmap, not from the map.
+- **Dynamic obstacle (a person stepping into the path while it drives):**
+  the robot replanned and reached its goal in **7 of 10** trials.
+- **All 4 failures were safe aborts. There were no collisions in 20 trials.**
+  Where the test area was too narrow for a collision-free detour, the robot
+  detected the imminent collision, stopped short of the person and aborted
+  the goal. **This is the intended safe behaviour:** stopping is better
+  than driving into a person.
 
 Recorded in December 2026 on the MilkDragon base in the lab, with map set
 `dec2`.
@@ -76,8 +77,8 @@ clears the costmaps and waits 2 s, up to 6 retries) and then
 | Condition | Procedure | What it tests |
 |---|---|---|
 | **Clear** (reference) | No obstacle besides the mapped room | The costmap as the map alone gives it |
-| **Static** | An obstacle that is not in the map is placed on the straight-line route **before** the goal is sent | Planning round an obstacle known only from live perception |
-| **Dynamic (person)** | The goal is sent with the route clear; while the robot drives, a person steps into its path and stands there | Replanning while moving, and safe stopping |
+| **Static** (10 trials) | A person who is not in the map stands still on the straight-line route **before** the goal is sent | Planning round an obstacle known only from live perception |
+| **Dynamic** (10 trials) | The goal is sent with the route clear; while the robot drives, a person steps into its path and stands there | Replanning while moving, and safe stopping |
 
 For each trial we recorded whether the robot reached the goal, whether it
 touched the obstacle or person, and whether it stopped or aborted.
@@ -110,24 +111,36 @@ Original screenshots: `~/HCR_ws/report/hcr_nav_experiment_clear.png` and
 `~/HCR_ws/report/hcr_nav_experiment_obstacle.png`. Copies are in
 `data/N1_obstacle_avoidance/`.
 
-### 3.2 Static obstacle
-The robot **consistently** computed a path round the obstacle and reached
-the goal pose without touching it. The planner treats the live obstacle
+### 3.2 Outcomes
+
+| Condition | Reached goal | 95 % CI (Wilson) | Safe aborts | Collisions |
+|---|---|---|---|---|
+| Static (person standing) | 9 / 10 | 60–98 % | 1 | 0 |
+| Dynamic (person steps in) | 7 / 10 | 40–89 % | 3 | 0 |
+| **All** | **16 / 20** | 58–92 % | 4 | **0** (95 % CI 0–16 %) |
+
+The two conditions do not differ significantly (Fisher's exact test,
+p = 0.58). With 10 trials each, only a large difference could have been
+detected.
+
+### 3.3 Static obstacle
+In 9 of 10 trials the robot computed a path round the person and reached
+the goal pose without touching them. The planner treats the live obstacle
 exactly like a mapped one: the path keeps outside its cyan region and
 passes through the low-cost edge of the inflation where space allows.
 
-### 3.3 Dynamic obstacle (a person)
-- **Most trials:** the person appeared in the costmap as they stepped in.
+### 3.4 Dynamic obstacle (a person)
+- **7 of 10 trials:** the person appeared in the costmap as they stepped in.
   At the next replan (the tree replans every second) the global path went
   round them, and
   the robot followed the new path and **reached the goal without
   contact**.
-- **Some trials:** the test area was too narrow to pass the person with
+- **3 of 10 trials** (and the one static failure): the test area was too narrow to pass the person with
   the required clearance. The planner found no path outside the inflated
   region, or the collision monitor stopped the base because a collision was
   imminent. After the recoveries the goal was **aborted** with the robot
   stopped in front of the person.
-- **No collisions** with the person occurred in any trial.
+- **No collisions** with the person occurred in any of the 20 trials.
 
 ---
 
@@ -138,9 +151,9 @@ passes through the low-cost edge of the inflation where space allows.
   for the home-assistant use case (H1): every task starts with a drive,
   and a real home changes between mapping and use.
 - **Replanning and the safety layer work at different speeds.** The
-  global path is recomputed at 1 Hz from a 5 Hz costmap. At the 0.5 m/s
-  top speed the robot could cover up to about 0.6 m before a new path
-  exists. The collision monitor bridges that gap: it acts on every
+  global path is recomputed at 1 Hz from a 5 Hz costmap. Nav2 asks for
+  0.5 m/s, but the wheel servos cap the base at about 0.26 m/s, so the
+  robot could cover up to about 0.3 m before a new path exists. The collision monitor bridges that gap: it acts on every
   velocity command, slowing the robot as the person gets close and
   stopping it if they are very close. So the robot either turns onto the
   new path in time or stops first.
@@ -153,14 +166,16 @@ passes through the low-cost edge of the inflation where space allows.
   less often, at the cost of a smaller margin round people.
 
 ### Limitations
-- **Counts were not logged.** Successes, aborts and collisions are
-  reported qualitatively, and the costmap figure is a pair of screenshots,
-  not a recorded trace. Clearance, detour length and reaction time were
-  not measured.
+- **Only outcomes were recorded,** by the experimenter. The costmap figure
+  is a pair of screenshots, not a recorded trace. Clearance, detour length
+  and reaction time were not measured, and the person's timing and position
+  were not standardised.
+- **Small samples.** 0 collisions in 20 trials bounds the collision rate
+  only below about 16 % (95 % CI).
 - **Front view only.** The OAK-D sees only the front. A person
   approaching from the side or rear enters the costmap only once in view.
   The static map layer covers the walls there, but not people.
-- **Small test area,** which is the reason for the aborts. The results
+- **Small test area** (free space about 1.65 m × 1.55 m), which is the reason for the aborts. The results
   only partly carry over to larger rooms.
 - **One obstacle (one person) at a time.** Several moving people were
   not tested.
@@ -170,9 +185,10 @@ passes through the low-cost edge of the inflation where space allows.
 ## 5. Conclusion
 The navigation stack avoids obstacles that are not in the saved map, using
 live depth data in the costmap. With a static obstacle it reliably
-plans round it and reaches the goal. When a person walks into its path
-it usually replans and still arrives. When there is not enough room it
-stops and aborts rather than colliding. No collisions were observed.
+plans round it and reaches the goal (9/10). When a person walks into its
+path it usually replans and still arrives (7/10). When there is not enough
+room it stops and aborts rather than colliding: all 4 failures were safe
+aborts, and there were no collisions in 20 trials.
 
 ---
 
@@ -181,13 +197,13 @@ stops and aborts rather than colliding. No collisions were observed.
 > *Obstacle avoidance.* Nav2 plans on a layered costmap that combines the
 > saved RTAB-Map grid with live OAK-D depth, so obstacles absent from the
 > map are still avoided (Fig. N1-1). With an unmapped obstacle placed on
-> the route before the goal was sent, the robot consistently planned
-> around it and reached the goal. When a person stepped into the path
-> during motion, the global planner (replanning at 1 Hz) usually found a
-> detour and the robot reached its goal without contact. In a confined
-> test area, where no path satisfied the 0.26 m inflation margin, the
-> collision monitor stopped the base and the goal was aborted rather than
-> risking a collision. No collisions occurred. This fail-safe behaviour
+> the route (a person standing still) before the goal was sent, the robot
+> planned around it and reached the goal in 9 of 10 trials. When a person
+> stepped into the path during motion, the global planner (replanning at
+> 1 Hz) found a detour and the robot reached its goal in 7 of 10 trials.
+> All four failures occurred where the confined test area left no path
+> satisfying the 0.26 m inflation margin: the robot stopped short of the
+> person and the goal was aborted. No collisions occurred in 20 trials. This fail-safe behaviour
 > is desirable for a robot operating around people.
 
 ---
