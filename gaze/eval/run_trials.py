@@ -30,7 +30,7 @@ import numpy as np
 EVAL_DIR = Path(__file__).resolve().parent
 GAZE_DIR = EVAL_DIR.parent
 REPO_DIR = GAZE_DIR.parent
-DATA_DIR = EVAL_DIR / "data"      # not in git (gaze/.gitignore: data/)
+DATA_DIR = EVAL_DIR / "data"      # kept in git (gaze/.gitignore: !eval/data/)
 VOICE_MODEL = REPO_DIR / "voice" / "models" / "vits-piper-en_US-amy-low" / "en_US-amy-low.onnx"
 
 REGIONS = ["left", "table", "box", "right"]

@@ -13,7 +13,7 @@ import numpy as np
 EVAL_DIR = Path(__file__).resolve().parent
 VOICE_DIR = EVAL_DIR.parent
 REPO_DIR = VOICE_DIR.parent
-DATA_DIR = EVAL_DIR / "data"          # audio, not in git
+DATA_DIR = EVAL_DIR / "data"          # audio, kept in git
 SETS_DIR = EVAL_DIR / "sets"          # manifests and reference texts, in git
 RESULTS_DIR = EVAL_DIR / "results"    # per-run outputs, in git
 

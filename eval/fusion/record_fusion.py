@@ -31,7 +31,7 @@ from record_testset import Recorder, dbfs  # noqa: E402  (voice/eval)
 from run_trials import Gaze, Poller  # noqa: E402  (gaze/eval)
 from wake_test import DEVICE_HINT, SAMPLE_RATE, find_device, make_beep  # noqa: E402  (voice/)
 
-DATA_DIR = HERE / "data"     # not in git
+DATA_DIR = HERE / "data"     # recordings, kept in git
 LEAD_S, TAIL_S, MAX_S = 1.0, 1.0, 12.0
 WHERE = {"left": "the light switch (their left, 9 o'clock)", "table": "the table (12 o'clock, left half)",
          "box": "the box (12 o'clock, right half)", "right": "the rubbish bin (their right, 3 o'clock)",

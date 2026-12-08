@@ -1,0 +1,43 @@
+{
+  "person": "f1",
+  "condition": "lab_1m",
+  "started": "20261208_151016",
+  "args": {
+    "person": "f1",
+    "condition": "lab_1m",
+    "reps": 1,
+    "url": "http://127.0.0.1:8080",
+    "mic": "reSpeaker",
+    "mic_rate": 16000,
+    "channel": 0,
+    "no_beep": false,
+    "only": null,
+    "seed": null
+  },
+  "mic": "reSpeaker XVF3800 4-Mic Array: USB Audio (hw:2,0)",
+  "order": [
+    "re2",
+    "ro3",
+    "ld1",
+    "ro4",
+    "be2",
+    "te2",
+    "le1",
+    "bd2",
+    "td3",
+    "ro1",
+    "le2",
+    "bd1",
+    "td2",
+    "re1",
+    "td1",
+    "be1",
+    "rd1",
+    "bd3",
+    "te1",
+    "ro2"
+  ],
+  "finished": "20261208_151521",
+  "n_trials": 20,
+  "poll_errors": 0
+}

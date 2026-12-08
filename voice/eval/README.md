@@ -13,7 +13,7 @@ import the robot's own `voice_command.make_vad / make_recognizer / transcribe` a
 | `score.py` | WER / CER / sentence error, intent accuracy, keyword recall, VAD rates, latency, speed; 95 % bootstrap intervals |
 | `sets/<set>/manifest.jsonl` | Clip list with sha256 (in git) |
 | `sets/<set>/refs.tsv` | Reference text, checked by ear (`verified=1`), speaker, condition (in git) |
-| `data/<set>/` | Audio (not in git: shared separately) |
+| `data/<set>/` | Audio |
 | `results/<set>_<stamp>/` | `run_info.json`, `results.jsonl`, `summary.md/json`, `per_utterance.tsv` (in git) |
 
 ## Sets

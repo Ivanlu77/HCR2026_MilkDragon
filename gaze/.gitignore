@@ -10,3 +10,6 @@ __pycache__/
 venv/
 *.prof
 .DS_Store
+
+# The evaluation trials are kept (gaze/eval)
+!eval/data/

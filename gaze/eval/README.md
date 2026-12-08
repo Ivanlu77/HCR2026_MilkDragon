@@ -8,7 +8,7 @@ Independent of the voice evaluation (`voice/eval/`).
 | `run_trials.py` | One session: cues said by the operator, `/pose` logged per camera frame, `gaze.py` recorder asked to save features |
 | `score_trials.py` | Dwell decision (`gaze_fusion.dwell`, 2 s, as `/gaze/dwell`), accuracy with Wilson CI, confusion, timing |
 | `eval.sh` | `check`, `start`, `trials`, `status`, `score` |
-| `data/<person>_<condition>_<stamp>/` | `session.json`, `trials.jsonl`, `frames.jsonl` (not in git: people's gaze) |
+| `data/<person>_<condition>_<stamp>/` | `session.json`, `trials.jsonl`, `frames.jsonl` |
 | `results/<stamp>/` | `summary.md/json`, `trials.tsv` (in git) |
 
 ## Protocol
