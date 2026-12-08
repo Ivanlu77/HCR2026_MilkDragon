@@ -1,0 +1,409 @@
+<?xml version="1.0" encoding="utf-8" standalone="no"?>
+<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN"
+  "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">
+<svg xmlns:xlink="http://www.w3.org/1999/xlink" width="398.88pt" height="298.492pt" viewBox="0 0 398.88 298.492" xmlns="http://www.w3.org/2000/svg" version="1.1">
+ <metadata>
+  <rdf:RDF xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:cc="http://creativecommons.org/ns#" xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+   <cc:Work>
+    <dc:type rdf:resource="http://purl.org/dc/dcmitype/StillImage"/>
+    <dc:date>2026-12-08T15:32:28.101319</dc:date>
+    <dc:format>image/svg+xml</dc:format>
+    <dc:creator>
+     <cc:Agent>
+      <dc:title>Matplotlib v3.11.2, https://matplotlib.org/</dc:title>
+     </cc:Agent>
+    </dc:creator>
+   </cc:Work>
+  </rdf:RDF>
+ </metadata>
+ <defs>
+  <style type="text/css">*{stroke-linejoin: round; stroke-linecap: butt}</style>
+ </defs>
+ <g id="figure_1">
+  <g id="patch_1">
+   <path d="M 0 298.492 
+L 398.88 298.492 
+L 398.88 0 
+L 0 0 
+z
+" style="fill: #ffffff"/>
+  </g>
+  <g id="axes_1">
+   <g id="patch_2">
+    <path d="M 56.88 257.096 
+L 391.68 257.096 
+L 391.68 40.88 
+L 56.88 40.88 
+z
+" style="fill: #ffffff"/>
+   </g>
+   <g id="matplotlib.axis_1">
+    <g id="xtick_1">
+     <g id="line2d_1">
+      <defs>
+       <path id="m4583e77cef" d="M 0 0 
+L 0 3.5 
+" style="stroke: #666666; stroke-width: 0.8"/>
+      </defs>
+      <g>
+       <use xlink:href="#m4583e77cef" x="115.578701" y="257.096" style="fill: #666666; stroke: #666666; stroke-width: 0.8"/>
+      </g>
+     </g>
+     <g id="text_1">
+      <text style="font-size: 10px; font-family: 'Noto Sans CJK SC', 'Noto Sans CJK JP', 'DejaVu Sans'; text-anchor: middle; fill: #666666" x="115.578701" y="272.896" transform="rotate(-0 115.578701 272.896)">只用语音</text>
+     </g>
+    </g>
+    <g id="xtick_2">
+     <g id="line2d_2">
+      <g>
+       <use xlink:href="#m4583e77cef" x="224.28" y="257.096" style="fill: #666666; stroke: #666666; stroke-width: 0.8"/>
+      </g>
+     </g>
+     <g id="text_2">
+      <text style="font-size: 10px; font-family: 'Noto Sans CJK SC', 'Noto Sans CJK JP', 'DejaVu Sans'; text-anchor: middle; fill: #666666" x="224.28" y="272.896" transform="rotate(-0 224.28 272.896)">融合</text>
+     </g>
+    </g>
+    <g id="xtick_3">
+     <g id="line2d_3">
+      <g>
+       <use xlink:href="#m4583e77cef" x="332.981299" y="257.096" style="fill: #666666; stroke: #666666; stroke-width: 0.8"/>
+      </g>
+     </g>
+     <g id="text_3">
+      <text style="font-size: 10px; font-family: 'Noto Sans CJK SC', 'Noto Sans CJK JP', 'DejaVu Sans'; text-anchor: middle; fill: #666666" x="332.981299" y="272.896" transform="rotate(-0 332.981299 272.896)">融合+</text>
+     </g>
+    </g>
+   </g>
+   <g id="matplotlib.axis_2">
+    <g id="ytick_1">
+     <g id="line2d_4">
+      <path d="M 56.88 257.096 
+L 391.68 257.096 
+" clip-path="url(#pdf0b01286e)" style="fill: none; stroke: #e6e6e6; stroke-width: 0.8; stroke-linecap: square"/>
+     </g>
+     <g id="line2d_5">
+      <defs>
+       <path id="m6e7c8b3b3a" d="M 0 0 
+L -3.5 0 
+" style="stroke: #666666; stroke-width: 0.8"/>
+      </defs>
+      <g>
+       <use xlink:href="#m6e7c8b3b3a" x="56.88" y="257.096" style="fill: #666666; stroke: #666666; stroke-width: 0.8"/>
+      </g>
+     </g>
+     <g id="text_4">
+      <text style="font-size: 10px; font-family: 'Noto Sans CJK SC', 'Noto Sans CJK JP', 'DejaVu Sans'; text-anchor: end; fill: #666666" x="49.88" y="261.496" transform="rotate(-0 49.88 261.496)">0</text>
+     </g>
+    </g>
+    <g id="ytick_2">
+     <g id="line2d_6">
+      <path d="M 56.88 215.912 
+L 391.68 215.912 
+" clip-path="url(#pdf0b01286e)" style="fill: none; stroke: #e6e6e6; stroke-width: 0.8; stroke-linecap: square"/>
+     </g>
+     <g id="line2d_7">
+      <g>
+       <use xlink:href="#m6e7c8b3b3a" x="56.88" y="215.912" style="fill: #666666; stroke: #666666; stroke-width: 0.8"/>
+      </g>
+     </g>
+     <g id="text_5">
+      <text style="font-size: 10px; font-family: 'Noto Sans CJK SC', 'Noto Sans CJK JP', 'DejaVu Sans'; text-anchor: end; fill: #666666" x="49.88" y="220.312" transform="rotate(-0 49.88 220.312)">20</text>
+     </g>
+    </g>
+    <g id="ytick_3">
+     <g id="line2d_8">
+      <path d="M 56.88 174.728 
+L 391.68 174.728 
+" clip-path="url(#pdf0b01286e)" style="fill: none; stroke: #e6e6e6; stroke-width: 0.8; stroke-linecap: square"/>
+     </g>
+     <g id="line2d_9">
+      <g>
+       <use xlink:href="#m6e7c8b3b3a" x="56.88" y="174.728" style="fill: #666666; stroke: #666666; stroke-width: 0.8"/>
+      </g>
+     </g>
+     <g id="text_6">
+      <text style="font-size: 10px; font-family: 'Noto Sans CJK SC', 'Noto Sans CJK JP', 'DejaVu Sans'; text-anchor: end; fill: #666666" x="49.88" y="179.128" transform="rotate(-0 49.88 179.128)">40</text>
+     </g>
+    </g>
+    <g id="ytick_4">
+     <g id="line2d_10">
+      <path d="M 56.88 133.544 
+L 391.68 133.544 
+" clip-path="url(#pdf0b01286e)" style="fill: none; stroke: #e6e6e6; stroke-width: 0.8; stroke-linecap: square"/>
+     </g>
+     <g id="line2d_11">
+      <g>
+       <use xlink:href="#m6e7c8b3b3a" x="56.88" y="133.544" style="fill: #666666; stroke: #666666; stroke-width: 0.8"/>
+      </g>
+     </g>
+     <g id="text_7">
+      <text style="font-size: 10px; font-family: 'Noto Sans CJK SC', 'Noto Sans CJK JP', 'DejaVu Sans'; text-anchor: end; fill: #666666" x="49.88" y="137.944" transform="rotate(-0 49.88 137.944)">60</text>
+     </g>
+    </g>
+    <g id="ytick_5">
+     <g id="line2d_12">
+      <path d="M 56.88 92.36 
+L 391.68 92.36 
+" clip-path="url(#pdf0b01286e)" style="fill: none; stroke: #e6e6e6; stroke-width: 0.8; stroke-linecap: square"/>
+     </g>
+     <g id="line2d_13">
+      <g>
+       <use xlink:href="#m6e7c8b3b3a" x="56.88" y="92.36" style="fill: #666666; stroke: #666666; stroke-width: 0.8"/>
+      </g>
+     </g>
+     <g id="text_8">
+      <text style="font-size: 10px; font-family: 'Noto Sans CJK SC', 'Noto Sans CJK JP', 'DejaVu Sans'; text-anchor: end; fill: #666666" x="49.88" y="96.76" transform="rotate(-0 49.88 96.76)">80</text>
+     </g>
+    </g>
+    <g id="ytick_6">
+     <g id="line2d_14">
+      <path d="M 56.88 51.176 
+L 391.68 51.176 
+" clip-path="url(#pdf0b01286e)" style="fill: none; stroke: #e6e6e6; stroke-width: 0.8; stroke-linecap: square"/>
+     </g>
+     <g id="line2d_15">
+      <g>
+       <use xlink:href="#m6e7c8b3b3a" x="56.88" y="51.176" style="fill: #666666; stroke: #666666; stroke-width: 0.8"/>
+      </g>
+     </g>
+     <g id="text_9">
+      <text style="font-size: 10px; font-family: 'Noto Sans CJK SC', 'Noto Sans CJK JP', 'DejaVu Sans'; text-anchor: end; fill: #666666" x="49.88" y="55.576" transform="rotate(-0 49.88 55.576)">100</text>
+     </g>
+    </g>
+    <g id="text_10">
+     <text style="font-size: 10px; font-family: 'Noto Sans CJK SC', 'Noto Sans CJK JP', 'DejaVu Sans'; text-anchor: middle; fill: #666666" x="28.03" y="148.988" transform="rotate(-90 28.03 148.988)">任务正确率 %（须线为 95% Wilson 区间）</text>
+    </g>
+   </g>
+   <g id="patch_3">
+    <path d="M 72.098182 257.096 
+L 115.578701 257.096 
+L 115.578701 157.568 
+L 72.098182 157.568 
+z
+" clip-path="url(#pdf0b01286e)" style="fill: #257de0; stroke: #ffffff; stroke-width: 1.5; stroke-linejoin: miter"/>
+   </g>
+   <g id="patch_4">
+    <path d="M 180.799481 257.096 
+L 224.28 257.096 
+L 224.28 126.68 
+L 180.799481 126.68 
+z
+" clip-path="url(#pdf0b01286e)" style="fill: #257de0; stroke: #ffffff; stroke-width: 1.5; stroke-linejoin: miter"/>
+   </g>
+   <g id="patch_5">
+    <path d="M 289.500779 257.096 
+L 332.981299 257.096 
+L 332.981299 92.36 
+L 289.500779 92.36 
+z
+" clip-path="url(#pdf0b01286e)" style="fill: #257de0; stroke: #ffffff; stroke-width: 1.5; stroke-linejoin: miter"/>
+   </g>
+   <g id="patch_6">
+    <path d="M 115.578701 257.096 
+L 159.059221 257.096 
+L 159.059221 133.544 
+L 115.578701 133.544 
+z
+" clip-path="url(#pdf0b01286e)" style="fill: #f47230; stroke: #ffffff; stroke-width: 1.5; stroke-linejoin: miter"/>
+   </g>
+   <g id="patch_7">
+    <path d="M 224.28 257.096 
+L 267.760519 257.096 
+L 267.760519 102.656 
+L 224.28 102.656 
+z
+" clip-path="url(#pdf0b01286e)" style="fill: #f47230; stroke: #ffffff; stroke-width: 1.5; stroke-linejoin: miter"/>
+   </g>
+   <g id="patch_8">
+    <path d="M 332.981299 257.096 
+L 376.461818 257.096 
+L 376.461818 82.064 
+L 332.981299 82.064 
+z
+" clip-path="url(#pdf0b01286e)" style="fill: #f47230; stroke: #ffffff; stroke-width: 1.5; stroke-linejoin: miter"/>
+   </g>
+   <g id="patch_9">
+    <path d="M 56.88 257.096 
+L 56.88 40.88 
+" style="fill: none; stroke: #e6e6e6; stroke-width: 0.8; stroke-linejoin: miter; stroke-linecap: square"/>
+   </g>
+   <g id="patch_10">
+    <path d="M 56.88 257.096 
+L 391.68 257.096 
+" style="fill: none; stroke: #e6e6e6; stroke-width: 0.8; stroke-linejoin: miter; stroke-linecap: square"/>
+   </g>
+   <g id="LineCollection_1">
+    <path d="M 93.838442 182.604767 
+L 93.838442 132.118199 
+" clip-path="url(#pdf0b01286e)" style="fill: none; stroke: #666666; stroke-width: 0.9"/>
+   </g>
+   <g id="line2d_16">
+    <defs>
+     <path id="m1025dcd336" d="M 2 0 
+L -2 -0 
+" style="stroke: #666666"/>
+    </defs>
+    <g clip-path="url(#pdf0b01286e)">
+     <use xlink:href="#m1025dcd336" x="93.838442" y="182.604767" style="fill: #666666; stroke: #666666"/>
+    </g>
+   </g>
+   <g id="line2d_17">
+    <g clip-path="url(#pdf0b01286e)">
+     <use xlink:href="#m1025dcd336" x="93.838442" y="132.118199" style="fill: #666666; stroke: #666666"/>
+    </g>
+   </g>
+   <g id="LineCollection_2">
+    <path d="M 202.53974 152.730045 
+L 202.53974 103.934225 
+" clip-path="url(#pdf0b01286e)" style="fill: none; stroke: #666666; stroke-width: 0.9"/>
+   </g>
+   <g id="line2d_18">
+    <g clip-path="url(#pdf0b01286e)">
+     <use xlink:href="#m1025dcd336" x="202.53974" y="152.730045" style="fill: #666666; stroke: #666666"/>
+    </g>
+   </g>
+   <g id="line2d_19">
+    <g clip-path="url(#pdf0b01286e)">
+     <use xlink:href="#m1025dcd336" x="202.53974" y="103.934225" style="fill: #666666; stroke: #666666"/>
+    </g>
+   </g>
+   <g id="LineCollection_3">
+    <path d="M 311.241039 116.621589 
+L 311.241039 75.53302 
+" clip-path="url(#pdf0b01286e)" style="fill: none; stroke: #666666; stroke-width: 0.9"/>
+   </g>
+   <g id="line2d_20">
+    <g clip-path="url(#pdf0b01286e)">
+     <use xlink:href="#m1025dcd336" x="311.241039" y="116.621589" style="fill: #666666; stroke: #666666"/>
+    </g>
+   </g>
+   <g id="line2d_21">
+    <g clip-path="url(#pdf0b01286e)">
+     <use xlink:href="#m1025dcd336" x="311.241039" y="75.53302" style="fill: #666666; stroke: #666666"/>
+    </g>
+   </g>
+   <g id="LineCollection_4">
+    <path d="M 137.318961 159.560294 
+L 137.318961 110.005909 
+" clip-path="url(#pdf0b01286e)" style="fill: none; stroke: #666666; stroke-width: 0.9"/>
+   </g>
+   <g id="line2d_22">
+    <g clip-path="url(#pdf0b01286e)">
+     <use xlink:href="#m1025dcd336" x="137.318961" y="159.560294" style="fill: #666666; stroke: #666666"/>
+    </g>
+   </g>
+   <g id="line2d_23">
+    <g clip-path="url(#pdf0b01286e)">
+     <use xlink:href="#m1025dcd336" x="137.318961" y="110.005909" style="fill: #666666; stroke: #666666"/>
+    </g>
+   </g>
+   <g id="LineCollection_5">
+    <path d="M 246.02026 127.844775 
+L 246.02026 83.662733 
+" clip-path="url(#pdf0b01286e)" style="fill: none; stroke: #666666; stroke-width: 0.9"/>
+   </g>
+   <g id="line2d_24">
+    <g clip-path="url(#pdf0b01286e)">
+     <use xlink:href="#m1025dcd336" x="246.02026" y="127.844775" style="fill: #666666; stroke: #666666"/>
+    </g>
+   </g>
+   <g id="line2d_25">
+    <g clip-path="url(#pdf0b01286e)">
+     <use xlink:href="#m1025dcd336" x="246.02026" y="83.662733" style="fill: #666666; stroke: #666666"/>
+    </g>
+   </g>
+   <g id="LineCollection_6">
+    <path d="M 354.721558 104.951649 
+L 354.721558 67.850062 
+" clip-path="url(#pdf0b01286e)" style="fill: none; stroke: #666666; stroke-width: 0.9"/>
+   </g>
+   <g id="line2d_26">
+    <g clip-path="url(#pdf0b01286e)">
+     <use xlink:href="#m1025dcd336" x="354.721558" y="104.951649" style="fill: #666666; stroke: #666666"/>
+    </g>
+   </g>
+   <g id="line2d_27">
+    <g clip-path="url(#pdf0b01286e)">
+     <use xlink:href="#m1025dcd336" x="354.721558" y="67.850062" style="fill: #666666; stroke: #666666"/>
+    </g>
+   </g>
+   <g id="text_11">
+    <text style="font-weight: 700; font-size: 11px; font-family: 'Noto Sans CJK SC', 'Noto Sans CJK JP', 'DejaVu Sans'; text-anchor: start; fill: #191919" x="56.88" y="16.88" transform="rotate(-0 56.88 16.88)">语音 + 视线：语音识别错误让正确率损失多少</text>
+   </g>
+   <g id="line2d_28">
+    <path d="M 93.838442 157.568 
+" clip-path="url(#pdf0b01286e)" style="fill: none; stroke: #666666; stroke-width: 0.9; stroke-linecap: square"/>
+   </g>
+   <g id="line2d_29">
+    <path d="M 202.53974 126.68 
+" clip-path="url(#pdf0b01286e)" style="fill: none; stroke: #666666; stroke-width: 0.9; stroke-linecap: square"/>
+   </g>
+   <g id="line2d_30">
+    <path d="M 311.241039 92.36 
+" clip-path="url(#pdf0b01286e)" style="fill: none; stroke: #666666; stroke-width: 0.9; stroke-linecap: square"/>
+   </g>
+   <g id="line2d_31">
+    <path d="M 137.318961 133.544 
+" clip-path="url(#pdf0b01286e)" style="fill: none; stroke: #666666; stroke-width: 0.9; stroke-linecap: square"/>
+   </g>
+   <g id="line2d_32">
+    <path d="M 246.02026 102.656 
+" clip-path="url(#pdf0b01286e)" style="fill: none; stroke: #666666; stroke-width: 0.9; stroke-linecap: square"/>
+   </g>
+   <g id="line2d_33">
+    <path d="M 354.721558 82.064 
+" clip-path="url(#pdf0b01286e)" style="fill: none; stroke: #666666; stroke-width: 0.9; stroke-linecap: square"/>
+   </g>
+   <g id="text_12">
+    <text style="font-weight: 700; font-size: 7.5px; font-family: 'Noto Sans CJK SC', 'Noto Sans CJK JP', 'DejaVu Sans'; text-anchor: middle; fill: #ffffff" x="93.838442" y="253.1072" transform="rotate(-0 93.838442 253.1072)">48</text>
+   </g>
+   <g id="text_13">
+    <text style="font-weight: 700; font-size: 7.5px; font-family: 'Noto Sans CJK SC', 'Noto Sans CJK JP', 'DejaVu Sans'; text-anchor: middle; fill: #ffffff" x="202.53974" y="253.1072" transform="rotate(-0 202.53974 253.1072)">63</text>
+   </g>
+   <g id="text_14">
+    <text style="font-weight: 700; font-size: 7.5px; font-family: 'Noto Sans CJK SC', 'Noto Sans CJK JP', 'DejaVu Sans'; text-anchor: middle; fill: #ffffff" x="311.241039" y="253.1072" transform="rotate(-0 311.241039 253.1072)">80</text>
+   </g>
+   <g id="text_15">
+    <text style="font-weight: 700; font-size: 7.5px; font-family: 'Noto Sans CJK SC', 'Noto Sans CJK JP', 'DejaVu Sans'; text-anchor: middle; fill: #ffffff" x="137.318961" y="253.1072" transform="rotate(-0 137.318961 253.1072)">60</text>
+   </g>
+   <g id="text_16">
+    <text style="font-weight: 700; font-size: 7.5px; font-family: 'Noto Sans CJK SC', 'Noto Sans CJK JP', 'DejaVu Sans'; text-anchor: middle; fill: #ffffff" x="246.02026" y="253.1072" transform="rotate(-0 246.02026 253.1072)">75</text>
+   </g>
+   <g id="text_17">
+    <text style="font-weight: 700; font-size: 7.5px; font-family: 'Noto Sans CJK SC', 'Noto Sans CJK JP', 'DejaVu Sans'; text-anchor: middle; fill: #ffffff" x="354.721558" y="253.1072" transform="rotate(-0 354.721558 253.1072)">85</text>
+   </g>
+   <g id="legend_1">
+    <g id="patch_11">
+     <path d="M 64.53 30.06408 
+L 81.53 30.06408 
+L 81.53 24.11408 
+L 64.53 24.11408 
+z
+" style="fill: #257de0; stroke: #257de0; stroke-linejoin: miter"/>
+    </g>
+    <g id="text_18">
+     <text style="font-size: 8.5px; font-family: 'Noto Sans CJK SC', 'Noto Sans CJK JP', 'DejaVu Sans'; text-anchor: start; fill: #191919" x="88.33" y="30.06408" transform="rotate(-0 88.33 30.06408)">ASR 转写（实际）</text>
+    </g>
+    <g id="patch_12">
+     <path d="M 173.865234 30.06408 
+L 190.865234 30.06408 
+L 190.865234 24.11408 
+L 173.865234 24.11408 
+z
+" style="fill: #f47230; stroke: #f47230; stroke-linejoin: miter"/>
+    </g>
+    <g id="text_19">
+     <text style="font-size: 8.5px; font-family: 'Noto Sans CJK SC', 'Noto Sans CJK JP', 'DejaVu Sans'; text-anchor: start; fill: #191919" x="197.665234" y="30.06408" transform="rotate(-0 197.665234 30.06408)">参考文本（假设识别全对）</text>
+    </g>
+   </g>
+  </g>
+  <g id="text_20">
+   <text style="font-size: 7.5px; font-family: 'Noto Sans CJK SC', 'Noto Sans CJK JP', 'DejaVu Sans'; text-anchor: start; fill: #666666" x="7.2" y="288.239852" transform="rotate(-0 7.2 288.239852)">同样 60 次试验，同一份视线数据；只把转写换成被试实际说的话。</text>
+  </g>
+ </g>
+ <defs>
+  <clipPath id="pdf0b01286e">
+   <rect x="56.88" y="40.88" width="334.8" height="216.216"/>
+  </clipPath>
+ </defs>
+</svg>
