@@ -4,7 +4,8 @@
     python eval/fusion/score_fusion.py eval/fusion/data/f1_*  # some sessions
     python eval/fusion/score_fusion.py --llm deepseek         # also the LLM arms (needs the API key; not repeatable)
 
-Each trial's audio goes through the robot's speech pipeline (live Silero VAD, then Parakeet); the speech
+Each trial's audio, from the end of the beep as the robot hears it, goes through the robot's speech pipeline
+(live Silero VAD, then Parakeet); the speech
 segment's times give the gaze window, as on the robot (voice_node: from gaze_before_s before the speech
 to gaze_after_s after it; gaze_fusion.decide: the region looked at most). Then, against the task asked for:
 
@@ -12,6 +13,7 @@ to gaze_after_s after it; gaze_fusion.decide: the region looked at most). Then, 
   gaze        the region looked at while speaking -> its task (voice_node gaze_tasks)
   fused       gaze_fusion.fuse(voice, transcript, gaze): the robot's rule. Words win; a fetch without a
               place takes table/box from the look; a look at left/right never changes anything
+  fused_novr  variant: as fused, but a look that crossed the robot (via_robot) is not used
   fused+      a variant to compare: as fused, and when the words are not understood at all,
               any region looked at (left/right too) gives its task
   *_ref       the same from the reference text instead of the transcript (speech recognition removed)
@@ -46,8 +48,14 @@ from wake_test import SAMPLE_RATE  # noqa: E402
 
 # voice_node's defaults
 GAZE_BEFORE_S, GAZE_AFTER_S = 0.5, 1.0
+BEEP_S = 0.15     # wake_test.make_beep's length
 GAZE_TASKS = {"left": "TURN_OFF_LIGHT", "right": "THROW_TRASH", "table": "FETCH_TABLE", "box": "FETCH_BOX"}
-ARMS = ["voice", "gaze", "fused", "fused+", "voice_ref", "fused_ref", "fused+_ref"]
+ARMS = ["voice", "gaze", "fused", "fused_novr", "fused+", "voice_ref", "fused_ref", "fused_novr_ref", "fused+_ref"]
+
+
+def without_robot(look):
+    """The look, unless it crossed the robot (looking at the robot reads as table/box behind it): then none."""
+    return {**look, "found": False, "table": "", "error": "VIA_ROBOT"} if look.get("via_robot") else look
 
 
 def wilson(k, n, z=1.96):
@@ -114,9 +122,12 @@ def main():
                     "table": f["table"], "via_robot": f.get("via_robot")} for f in frames]
         for t in (json.loads(line) for line in open(sdir / "trials.jsonl") if line.strip()):
             audio, rate = read_wav(sdir / t["audio"])
-            r = run_pipeline(recognizer, audio, vc.END_SILENCE)
+            # The robot listens from the end of its beep (+ CUE_TAIL), not before: what came earlier is not heard.
+            listen_from = t["beep_at"] - t["audio_start"] + BEEP_S + vc.CUE_TAIL
+            r = run_pipeline(recognizer, audio[int(listen_from * SAMPLE_RATE):], vc.END_SILENCE)
             if r["seg_start_s"] is not None:
-                start, end = t["audio_start"] + r["seg_start_s"], t["audio_start"] + r["seg_end_s"]
+                start = t["audio_start"] + listen_from + r["seg_start_s"]
+                end = t["audio_start"] + listen_from + r["seg_end_s"]
             else:   # nothing heard: the time between the beep and Enter
                 start, end = t["beep_at"], t["stop_pressed"]
             look = gaze_fusion.decide(samples, start - GAZE_BEFORE_S, end + GAZE_AFTER_S)
@@ -124,12 +135,14 @@ def main():
             hyp, ref = r["hyp"], t["said"]
             v, f, fp, note = arms_for(hyp, look)
             vr, fr, fpr, _ = arms_for(ref, look)
+            fn = arms_for(hyp, without_robot(look))[1]
+            fnr = arms_for(ref, without_robot(look))[1]
             row = {"session": sdir.name, "person": s["person"], "id": t["id"], "pid": t["pid"], "kind": t["kind"],
                    "look": t["look"], "truth": t["task"], "said": ref, "heard": hyp,
                    "gaze_table": look["table"] or "none", "gaze_share": look["share"], "gaze_frames": look["frames"],
                    "gaze_error": look["error"], "via_robot": look["via_robot"], "speech_s": r["speech_s"],
-                   "voice": v, "gaze": gaze_task, "fused": f, "fused+": fp,
-                   "voice_ref": vr, "fused_ref": fr, "fused+_ref": fpr, "fuse_note": note}
+                   "voice": v, "gaze": gaze_task, "fused": f, "fused_novr": fn, "fused+": fp,
+                   "voice_ref": vr, "fused_ref": fr, "fused_novr_ref": fnr, "fused+_ref": fpr, "fuse_note": note}
             if ask:
                 row["voice_llm"], row["fused_llm"], _, row["llm_note"] = arms_for(hyp, look, ask)
             for a in arms:
@@ -151,7 +164,7 @@ def main():
             k = sum(r[f"ok_{a}"] for r in rs)
             table[g][a] = {"k": k, "n": len(rs), "acc": k / len(rs), "ci": wilson(k, len(rs))}
     tests = {}
-    for base, other in [("voice", "fused"), ("voice", "fused+"), ("gaze", "fused"), ("voice_ref", "fused_ref")] + (
+    for base, other in [("voice", "fused"), ("voice", "fused_novr"), ("fused", "fused_novr"), ("voice", "fused+"), ("gaze", "fused"), ("voice_ref", "fused_ref")] + (
             [("voice_llm", "fused_llm")] if ask else []):
         for g in ("all", "kind explicit", "kind deictic", "kind at_robot"):
             rs = groups.get(g, [])

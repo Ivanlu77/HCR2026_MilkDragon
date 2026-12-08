@@ -27,6 +27,7 @@ Uses the robot's own code: the live VAD + Parakeet (`voice/voice_command.py`), t
 | voice | keyword rules on the transcript |
 | gaze | the region looked at while speaking → its task |
 | fused | `gaze_fusion.fuse`: the robot's rule. Words win; a fetch without a place takes table/box from the look; left/right looks never decide |
+| fused_novr | variant: as fused, but a look that crossed the robot (`via_robot`) is not used |
 | fused+ | variant: also lets any look decide when the words are not understood at all |
 | `*_ref` | the same from the reference text: what is left without speech-recognition errors |
 | `*_llm` | `--llm deepseek` (or gemini, openai): the LLM told the look (`hinted_ask`), as on the robot; not repeatable |
