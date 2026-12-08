@@ -84,10 +84,14 @@ def score_session(session_dir, hold_s, settle_s):
         out.append({
             "session": session_dir.name, "person": s["person"], "condition": s["condition"], "trial": i,
             "target": target, "decided": decided or "none", "correct": int(decided == target),
-            "decision_s": when if decided else None, "frames": len(win), "settled_frames": len(settled),
+            "decision_s": when if decided else None,
+            # Already looking at the region when the cue was given (looked early, or cue given late):
+            # such trials say nothing about reaction time.
+            "on_target_at_cue": int(bool(win) and win[0]["table"] == target), "frames": len(win), "settled_frames": len(settled),
             "frame_acc": (sum(t == target for t in tables) / len(tables)) if tables else None,
             "flips": sum(a != b for a, b in zip(tables, tables[1:])),
-            "eyes_share": sources.get("eyes", 0) / len(settled) if settled else None,
+            # gaze.py's source: "gaze" (eye ray), "head" (head ray), "lost" (no face; a side region may be held)
+            "eyes_share": sources.get("gaze", 0) / len(settled) if settled else None,
             "head_share": sources.get("head", 0) / len(settled) if settled else None,
             "lost_share": (sources.get("lost", 0) + sources.get("none", 0)) / len(settled) if settled else None,
             "via_robot_share": (sum(bool(f["via_robot"]) for f in settled) / len(settled)) if settled else None,
@@ -103,10 +107,11 @@ def score_session(session_dir, hold_s, settle_s):
 
 def group_stats(rows):
     n, k = len(rows), sum(r["correct"] for r in rows)
-    times = [r["decision_s"] for r in rows if r["correct"]]
+    times = [r["decision_s"] for r in rows if r["correct"] and not r["on_target_at_cue"]]
     mean = lambda key: (float(np.mean([r[key] for r in rows if r[key] is not None]))
                         if any(r[key] is not None for r in rows) else None)
     return {"n": n, "correct": k, "acc": k / n if n else None, "acc_ci": wilson(k, n),
+            "on_target_at_cue": sum(r["on_target_at_cue"] for r in rows) / n if n else None,
             "wrong": sum(r["decided"] not in ("none", r["target"]) for r in rows),
             "none": sum(r["decided"] == "none" for r in rows),
             "decision_s_median": float(np.median(times)) if times else None,
@@ -156,19 +161,20 @@ def main():
     L = [f"# Gaze trials ({len(sessions)} sessions, {len(rows)} trials)", "",
          f"Decision: `gaze_fusion.dwell`, one region held {args.dwell:.1f} s from the cue (as `/gaze/dwell` on the "
          f"robot). Frame figures from {args.settle:.1f} s after the cue.", "",
-         "| group | trials | dwell accuracy % [95% CI] | wrong | none | time to decision median / p90 s "
-         "| frame acc % | flips / trial | eyes / head / lost % | via robot % | robot looked at → region % "
-         "| dwell fired on robot % |",
-         "|---|---|---|---|---|---|---|---|---|---|---|---|"]
+         "Time to decision: only trials where the person was not yet on the region at the cue. "
+         "The neutral (looking at the robot) figures are in summary.json: valid only if 'Robot' was followed.", "",
+         "| group | trials | dwell accuracy % [95% CI] | wrong | none | on region at cue % "
+         "| time to decision median / p90 s | frame acc % | flips / trial | eyes / head / no face % | via robot % |",
+         "|---|---|---|---|---|---|---|---|---|---|---|"]
     for k, s in stats.items():
         ci = s["acc_ci"]
         when = ("–" if s["decision_s_median"] is None
                 else f"{s['decision_s_median']:.2f} / {s['decision_s_p90']:.2f}")
         flips = "–" if s["flips_mean"] is None else f"{s['flips_mean']:.1f}"
         L.append(f"| {k} | {s['n']} | {pct(s['acc'])} [{pct(ci[0])}, {pct(ci[1])}] | {s['wrong']} | {s['none']} "
-                 f"| {when} | {pct(s['frame_acc'])} | {flips} "
+                 f"| {pct(s['on_target_at_cue'])} | {when} | {pct(s['frame_acc'])} | {flips} "
                  f"| {pct(s['eyes_share'])} / {pct(s['head_share'])} / {pct(s['lost_share'])} "
-                 f"| {pct(s['via_robot_share'])} | {pct(s['neutral_region_share'])} | {pct(s['neutral_dwell_rate'])} |")
+                 f"| {pct(s['via_robot_share'])} |")
     L += ["", "Confusion (rows: region named, columns: region decided)", "",
           "| named \\ decided | " + " | ".join(REGIONS + ["none"]) + " |", "|---" * 6 + "|"]
     for t in REGIONS:

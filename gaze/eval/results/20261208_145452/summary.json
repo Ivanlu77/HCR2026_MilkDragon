@@ -1,0 +1,226 @@
+{
+  "sessions": [
+    "p1_natural_20261208_143929",
+    "p2_natural_20261208_144405",
+    "p3_natural_20261208_144759"
+  ],
+  "dwell_s": 2.0,
+  "settle_s": 1.5,
+  "groups": {
+    "all": {
+      "n": 60,
+      "correct": 56,
+      "acc": 0.9333333333333333,
+      "acc_ci": [
+        0.8407442010623228,
+        0.973771725856802
+      ],
+      "on_target_at_cue": 0.6,
+      "wrong": 4,
+      "none": 0,
+      "decision_s_median": 2.915,
+      "decision_s_p90": 4.073,
+      "frame_acc": 0.9080952380952382,
+      "flips_mean": 0.21666666666666667,
+      "eyes_share": 0.4806442577030812,
+      "head_share": 0.36939215686274507,
+      "lost_share": 0.14996358543417365,
+      "via_robot_share": 0.3280952380952381,
+      "neutral_region_share": 0.969803726719846,
+      "neutral_dwell_rate": 0.9666666666666667
+    },
+    "person p1": {
+      "n": 20,
+      "correct": 19,
+      "acc": 0.95,
+      "acc_ci": [
+        0.7638641064874331,
+        0.9911187805671268
+      ],
+      "on_target_at_cue": 0.6,
+      "wrong": 1,
+      "none": 0,
+      "decision_s_median": 2.8,
+      "decision_s_p90": 3.2960000000000003,
+      "frame_acc": 0.95,
+      "flips_mean": 0.0,
+      "eyes_share": 0.5360504201680671,
+      "head_share": 0.41500000000000004,
+      "lost_share": 0.04894957983193278,
+      "via_robot_share": 0.49714285714285716,
+      "neutral_region_share": 1.0,
+      "neutral_dwell_rate": 1.0
+    },
+    "condition natural": {
+      "n": 60,
+      "correct": 56,
+      "acc": 0.9333333333333333,
+      "acc_ci": [
+        0.8407442010623228,
+        0.973771725856802
+      ],
+      "on_target_at_cue": 0.6,
+      "wrong": 4,
+      "none": 0,
+      "decision_s_median": 2.915,
+      "decision_s_p90": 4.073,
+      "frame_acc": 0.9080952380952382,
+      "flips_mean": 0.21666666666666667,
+      "eyes_share": 0.4806442577030812,
+      "head_share": 0.36939215686274507,
+      "lost_share": 0.14996358543417365,
+      "via_robot_share": 0.3280952380952381,
+      "neutral_region_share": 0.969803726719846,
+      "neutral_dwell_rate": 0.9666666666666667
+    },
+    "region left": {
+      "n": 15,
+      "correct": 15,
+      "acc": 1.0,
+      "acc_ci": [
+        0.7961107336956521,
+        1.0
+      ],
+      "on_target_at_cue": 0.7333333333333333,
+      "wrong": 0,
+      "none": 0,
+      "decision_s_median": 2.88,
+      "decision_s_p90": 3.38,
+      "frame_acc": 1.0,
+      "flips_mean": 0.0,
+      "eyes_share": 0.11238095238095239,
+      "head_share": 0.6356974789915967,
+      "lost_share": 0.251921568627451,
+      "via_robot_share": 0.0,
+      "neutral_region_share": 0.9747311827956989,
+      "neutral_dwell_rate": 1.0
+    },
+    "region box": {
+      "n": 15,
+      "correct": 12,
+      "acc": 0.8,
+      "acc_ci": [
+        0.5481406466534955,
+        0.9295257935638959
+      ],
+      "on_target_at_cue": 0.3333333333333333,
+      "wrong": 3,
+      "none": 0,
+      "decision_s_median": 2.66,
+      "decision_s_p90": 2.898,
+      "frame_acc": 0.7752380952380952,
+      "flips_mean": 0.26666666666666666,
+      "eyes_share": 0.8285714285714286,
+      "head_share": 0.09638095238095239,
+      "lost_share": 0.07504761904761904,
+      "via_robot_share": 0.7104761904761906,
+      "neutral_region_share": 0.9328703703703703,
+      "neutral_dwell_rate": 0.8666666666666667
+    },
+    "region table": {
+      "n": 15,
+      "correct": 15,
+      "acc": 1.0,
+      "acc_ci": [
+        0.7961107336956521,
+        1.0
+      ],
+      "on_target_at_cue": 0.7333333333333333,
+      "wrong": 0,
+      "none": 0,
+      "decision_s_median": 3.4699999999999998,
+      "decision_s_p90": 3.98,
+      "frame_acc": 0.9657142857142857,
+      "flips_mean": 0.2,
+      "eyes_share": 0.8266666666666667,
+      "head_share": 0.11619047619047619,
+      "lost_share": 0.05714285714285715,
+      "via_robot_share": 0.5942857142857143,
+      "neutral_region_share": 1.0,
+      "neutral_dwell_rate": 1.0
+    },
+    "region right": {
+      "n": 15,
+      "correct": 14,
+      "acc": 0.9333333333333333,
+      "acc_ci": [
+        0.7018292244757601,
+        0.9881334113938051
+      ],
+      "on_target_at_cue": 0.6,
+      "wrong": 1,
+      "none": 0,
+      "decision_s_median": 3.96,
+      "decision_s_p90": 4.376,
+      "frame_acc": 0.8914285714285716,
+      "flips_mean": 0.4,
+      "eyes_share": 0.15495798319327733,
+      "head_share": 0.6292997198879552,
+      "lost_share": 0.2157422969187675,
+      "via_robot_share": 0.007619047619047619,
+      "neutral_region_share": 0.9716133537133149,
+      "neutral_dwell_rate": 1.0
+    },
+    "person p2": {
+      "n": 20,
+      "correct": 20,
+      "acc": 1.0,
+      "acc_ci": [
+        0.8388698745050667,
+        1.0
+      ],
+      "on_target_at_cue": 0.65,
+      "wrong": 0,
+      "none": 0,
+      "decision_s_median": 2.97,
+      "decision_s_p90": 3.992,
+      "frame_acc": 0.9842857142857143,
+      "flips_mean": 0.15,
+      "eyes_share": 0.6258823529411764,
+      "head_share": 0.3588319327731092,
+      "lost_share": 0.015285714285714288,
+      "via_robot_share": 0.39142857142857146,
+      "neutral_region_share": 0.9810483870967742,
+      "neutral_dwell_rate": 0.95
+    },
+    "person p3": {
+      "n": 20,
+      "correct": 17,
+      "acc": 0.85,
+      "acc_ci": [
+        0.6395767041130426,
+        0.9476322080405041
+      ],
+      "on_target_at_cue": 0.55,
+      "wrong": 3,
+      "none": 0,
+      "decision_s_median": 3.365,
+      "decision_s_p90": 4.375,
+      "frame_acc": 0.7899999999999999,
+      "flips_mean": 0.5,
+      "eyes_share": 0.2799999999999999,
+      "head_share": 0.3343445378151261,
+      "lost_share": 0.38565546218487395,
+      "via_robot_share": 0.09571428571428571,
+      "neutral_region_share": 0.9283627930627641,
+      "neutral_dwell_rate": 0.95
+    }
+  },
+  "confusion": {
+    "left": {
+      "left": 15
+    },
+    "table": {
+      "table": 15
+    },
+    "box": {
+      "box": 12,
+      "table": 1,
+      "right": 2
+    },
+    "right": {
+      "right": 14,
+      "left": 1
+    }
+  }
+}
