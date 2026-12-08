@@ -85,3 +85,46 @@ s2_lab_1m_r02_t1	Throw away the rubbish.	1	s2	lab_1m	trash	LISTENING	read from p
 s2_lab_1m_b03_t1	Can you get the cup out of the box?	1	s2	lab_1m	fetch_box	LISTENING	read from prompt
 s2_lab_1m_n05_t1		1	s2	lab_1m	noise	LISTENING	read from prompt
 s2_lab_1m_l05_t1	Lights off, please.	1	s2	lab_1m	light	LISTENING	read from prompt
+s3_lab_1m_t03_t1	Can you pick up the bottle from the desk?	1	s3	lab_1m	fetch_table	LISTENING	read from prompt
+s3_lab_1m_b02_t1	Bring me the bottle from the box.	1	s3	lab_1m	fetch_box	LISTENING	read from prompt
+s3_lab_1m_o06_t1	I will be right back.	1	s3	lab_1m	other	LISTENING	read from prompt
+s3_lab_1m_b05_t1	Go to the box.	1	s3	lab_1m	fetch_box	LISTENING	read from prompt
+s3_lab_1m_s02_t1	Stop, stop!	1	s3	lab_1m	stop	LISTENING	read from prompt
+s3_lab_1m_s05_t1	Emergency stop.	1	s3	lab_1m	stop	LISTENING	read from prompt
+s3_lab_1m_t04_t1	Get the medicine from the table, please.	1	s3	lab_1m	fetch_table	LISTENING	read from prompt
+s3_lab_1m_c02_t1	Thank you.	1	s3	lab_1m	confirm	WAIT_TAKE	read from prompt
+s3_lab_1m_n02_t1		1	s3	lab_1m	noise	LISTENING	read from prompt
+s3_lab_1m_c05_t1	I am finished.	1	s3	lab_1m	confirm	WAIT_LOAD	read from prompt
+s3_lab_1m_n04_t1		1	s3	lab_1m	noise	LISTENING	read from prompt
+s3_lab_1m_o03_t1	Never mind.	1	s3	lab_1m	other	LISTENING	read from prompt
+s3_lab_1m_c01_t1	Okay.	1	s3	lab_1m	confirm	WAIT_TAKE	read from prompt
+s3_lab_1m_c04_t1	Got it, thanks.	1	s3	lab_1m	confirm	WAIT_TAKE	read from prompt
+s3_lab_1m_s03_t1	Halt.	1	s3	lab_1m	stop	LISTENING	read from prompt
+s3_lab_1m_o02_t1	How are you today?	1	s3	lab_1m	other	LISTENING	read from prompt
+s3_lab_1m_r05_t1	Get rid of the waste for me.	1	s3	lab_1m	trash	LISTENING	read from prompt
+s3_lab_1m_b03_t1	Can you get the cup out of the box?	1	s3	lab_1m	fetch_box	LISTENING	read from prompt
+s3_lab_1m_r03_t1	Can you empty the garbage?	1	s3	lab_1m	trash	LISTENING	read from prompt
+s3_lab_1m_l04_t1	It is too bright, turn off the lights.	1	s3	lab_1m	light	LISTENING	read from prompt
+s3_lab_1m_r02_t1	Throw away the rubbish.	1	s3	lab_1m	trash	LISTENING	read from prompt
+s3_lab_1m_r04_t1	Please throw this in the trash.	1	s3	lab_1m	trash	LISTENING	read from prompt
+s3_lab_1m_r01_t1	Take out the trash.	1	s3	lab_1m	trash	LISTENING	read from prompt
+s3_lab_1m_l02_t1	Please switch off the lights.	1	s3	lab_1m	light	LISTENING	read from prompt
+s3_lab_1m_t06_t1	Hand me the snack lying on the table.	1	s3	lab_1m	fetch_table	LISTENING	read from prompt
+s3_lab_1m_l01_t1	Turn off the light.	1	s3	lab_1m	light	LISTENING	read from prompt
+s3_lab_1m_o04_t1	The weather is nice outside.	1	s3	lab_1m	other	LISTENING	read from prompt
+s3_lab_1m_t02_t1	Bring me the cup on the table.	1	s3	lab_1m	fetch_table	LISTENING	read from prompt
+s3_lab_1m_n05_t1		1	s3	lab_1m	noise	LISTENING	read from prompt
+s3_lab_1m_b01_t1	Fetch the pill bottle from the box.	1	s3	lab_1m	fetch_box	LISTENING	read from prompt
+s3_lab_1m_o05_t1	Can you dance for me?	1	s3	lab_1m	other	LISTENING	read from prompt
+s3_lab_1m_b04_t1	Grab the medicine from the box, please.	1	s3	lab_1m	fetch_box	LISTENING	read from prompt
+s3_lab_1m_c03_t1	Done.	1	s3	lab_1m	confirm	WAIT_LOAD	read from prompt
+s3_lab_1m_n03_t1		1	s3	lab_1m	noise	LISTENING	read from prompt
+s3_lab_1m_s01_t1	Stop.	1	s3	lab_1m	stop	LISTENING	read from prompt
+s3_lab_1m_b06_t1	I need the snack that is in the box.	1	s3	lab_1m	fetch_box	LISTENING	read from prompt
+s3_lab_1m_t05_t1	Go to the table.	1	s3	lab_1m	fetch_table	LISTENING	read from prompt
+s3_lab_1m_s04_t1	Cancel that.	1	s3	lab_1m	stop	LISTENING	read from prompt
+s3_lab_1m_l05_t1	Lights off, please.	1	s3	lab_1m	light	LISTENING	read from prompt
+s3_lab_1m_t01_t1	Fetch the pill bottle from the table.	1	s3	lab_1m	fetch_table	LISTENING	read from prompt
+s3_lab_1m_o01_t1	What time is it?	1	s3	lab_1m	other	LISTENING	read from prompt
+s3_lab_1m_l03_t1	Can you turn the lamp off?	1	s3	lab_1m	light	LISTENING	read from prompt
+s3_lab_1m_n01_t1		1	s3	lab_1m	noise	LISTENING	read from prompt

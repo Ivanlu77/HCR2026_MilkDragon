@@ -1,0 +1,517 @@
+id	mode	end_silence	verified	ref	hyp	errors	ref_words	intent_ref	intent_hyp	n_segments	decode_s	speaker	condition
+s1_lab_1m_l03_t1	oracle		True	Can you turn the lamp off?	No. Can you re can you turn the light off?	5	6	TURN_OFF_LIGHT	TURN_OFF_LIGHT		0.4058	s1	lab_1m
+s1_lab_1m_l03_t1	pipeline	0.5	True	Can you turn the lamp off?	Yeah.	6	6	TURN_OFF_LIGHT	UNKNOWN	2	0.077	s1	lab_1m
+s1_lab_1m_l03_t1	pipeline	0.8	True	Can you turn the lamp off?	Yeah.	6	6	TURN_OFF_LIGHT	UNKNOWN	2	0.0718	s1	lab_1m
+s1_lab_1m_l03_t1	pipeline	1.2	True	Can you turn the lamp off?	No. Can you re can you turn the light off?	5	6	TURN_OFF_LIGHT	TURN_OFF_LIGHT	1	0.2811	s1	lab_1m
+s1_lab_1m_b01_t1	oracle		True	Fetch the pill bottle from the box.	Fetch the pale bottle from the table.	2	7	FETCH_BOX	FETCH_TABLE		0.3991	s1	lab_1m
+s1_lab_1m_b01_t1	pipeline	0.5	True	Fetch the pill bottle from the box.	fetched the pale bottle from the table.	3	7	FETCH_BOX	FETCH_TABLE	1	0.1942	s1	lab_1m
+s1_lab_1m_b01_t1	pipeline	0.8	True	Fetch the pill bottle from the box.	Fetch the pale bottle from the table.	2	7	FETCH_BOX	FETCH_TABLE	1	0.1896	s1	lab_1m
+s1_lab_1m_b01_t1	pipeline	1.2	True	Fetch the pill bottle from the box.	Fetch the pale bottle from the table.	2	7	FETCH_BOX	FETCH_TABLE	1	0.1957	s1	lab_1m
+s1_lab_1m_r05_t1	oracle		True	Get rid of the waste for me.	Get rid of the waste for the same as the bottom.	5	7	THROW_TRASH	THROW_TRASH		0.3905	s1	lab_1m
+s1_lab_1m_r05_t1	pipeline	0.5	True	Get rid of the waste for me.	Get rid of the waste for	1	7	THROW_TRASH	THROW_TRASH	1	0.2369	s1	lab_1m
+s1_lab_1m_r05_t1	pipeline	0.8	True	Get rid of the waste for me.	Get rid of the list for the same.	3	7	THROW_TRASH	UNKNOWN	1	0.2682	s1	lab_1m
+s1_lab_1m_r05_t1	pipeline	1.2	True	Get rid of the waste for me.	Get rid of the list for the same back of the bottom.	7	7	THROW_TRASH	UNKNOWN	1	0.3233	s1	lab_1m
+s1_lab_1m_n03_t1	oracle		True			0	0	EMPTY	EMPTY		0.3164	s1	lab_1m
+s1_lab_1m_n03_t1	pipeline	0.5	True			0	0	EMPTY	EMPTY	1	0.1699	s1	lab_1m
+s1_lab_1m_n03_t1	pipeline	0.8	True			0	0	EMPTY	EMPTY	1	0.1735	s1	lab_1m
+s1_lab_1m_n03_t1	pipeline	1.2	True			0	0	EMPTY	EMPTY	1	0.1812	s1	lab_1m
+s1_lab_1m_t03_t1	oracle		True	Can you pick up the bottle from the desk?	Can you pick up the bottle from the desk?	0	9	FETCH_TABLE	FETCH_TABLE		0.3658	s1	lab_1m
+s1_lab_1m_t03_t1	pipeline	0.5	True	Can you pick up the bottle from the desk?	Can you pick up the bottle from the desk?	0	9	FETCH_TABLE	FETCH_TABLE	1	0.1812	s1	lab_1m
+s1_lab_1m_t03_t1	pipeline	0.8	True	Can you pick up the bottle from the desk?	Can you pick up the bottle from the desk?	0	9	FETCH_TABLE	FETCH_TABLE	1	0.1676	s1	lab_1m
+s1_lab_1m_t03_t1	pipeline	1.2	True	Can you pick up the bottle from the desk?	Can you pick up the bottle from the desk?	0	9	FETCH_TABLE	FETCH_TABLE	1	0.1864	s1	lab_1m
+s1_lab_1m_b06_t1	oracle		True	I need the snack that is in the box.	I need the snack that is in the table.	1	9	FETCH_BOX	FETCH_TABLE		0.3983	s1	lab_1m
+s1_lab_1m_b06_t1	pipeline	0.5	True	I need the snack that is in the box.	I need the snack that is in the table.	1	9	FETCH_BOX	FETCH_TABLE	1	0.2593	s1	lab_1m
+s1_lab_1m_b06_t1	pipeline	0.8	True	I need the snack that is in the box.	I need the snack that is in the table.	1	9	FETCH_BOX	FETCH_TABLE	1	0.2583	s1	lab_1m
+s1_lab_1m_b06_t1	pipeline	1.2	True	I need the snack that is in the box.	I need the snack that is in the table.	1	9	FETCH_BOX	FETCH_TABLE	1	0.3063	s1	lab_1m
+s1_lab_1m_l04_t1	oracle		True	It is too bright, turn off the lights.	The problem is that it is too bright. Turn off the light.	5	8	TURN_OFF_LIGHT	TURN_OFF_LIGHT		0.3799	s1	lab_1m
+s1_lab_1m_l04_t1	pipeline	0.5	True	It is too bright, turn off the lights.	It is too bright, turn off the light.	1	8	TURN_OFF_LIGHT	TURN_OFF_LIGHT	1	0.252	s1	lab_1m
+s1_lab_1m_l04_t1	pipeline	0.8	True	It is too bright, turn off the lights.	It is too bright. Turn off the light.	1	8	TURN_OFF_LIGHT	TURN_OFF_LIGHT	1	0.2838	s1	lab_1m
+s1_lab_1m_l04_t1	pipeline	1.2	True	It is too bright, turn off the lights.	It is too bright. Turn off the light.	1	8	TURN_OFF_LIGHT	TURN_OFF_LIGHT	1	0.2902	s1	lab_1m
+s1_lab_1m_r02_t1	oracle		True	Throw away the rubbish.	So it's not just throw away the rubbish.	5	4	THROW_TRASH	THROW_TRASH		0.3072	s1	lab_1m
+s1_lab_1m_r02_t1	pipeline	0.5	True	Throw away the rubbish.	throw away the rubbish.	0	4	THROW_TRASH	THROW_TRASH	1	0.1198	s1	lab_1m
+s1_lab_1m_r02_t1	pipeline	0.8	True	Throw away the rubbish.	throw away the rubbish.	0	4	THROW_TRASH	THROW_TRASH	1	0.1146	s1	lab_1m
+s1_lab_1m_r02_t1	pipeline	1.2	True	Throw away the rubbish.	Throw away to rubbish.	1	4	THROW_TRASH	THROW_TRASH	1	0.1924	s1	lab_1m
+s1_lab_1m_o02_t1	oracle		True	How are you today?	How are you today?	0	4	UNKNOWN	UNKNOWN		0.2866	s1	lab_1m
+s1_lab_1m_o02_t1	pipeline	0.5	True	How are you today?	How are you today?	0	4	UNKNOWN	UNKNOWN	1	0.2272	s1	lab_1m
+s1_lab_1m_o02_t1	pipeline	0.8	True	How are you today?	How are you today?	0	4	UNKNOWN	UNKNOWN	1	0.257	s1	lab_1m
+s1_lab_1m_o02_t1	pipeline	1.2	True	How are you today?	How are you today?	0	4	UNKNOWN	UNKNOWN	1	0.274	s1	lab_1m
+s1_lab_1m_s05_t1	oracle		True	Emergency stop.	Emergency stock.	1	2	STOP	STOP		0.2856	s1	lab_1m
+s1_lab_1m_s05_t1	pipeline	0.5	True	Emergency stop.	Emergency stop.	0	2	STOP	STOP	1	0.2358	s1	lab_1m
+s1_lab_1m_s05_t1	pipeline	0.8	True	Emergency stop.	Emergency stop.	0	2	STOP	STOP	1	0.2713	s1	lab_1m
+s1_lab_1m_s05_t1	pipeline	1.2	True	Emergency stop.	Emergency stop.	0	2	STOP	STOP	1	0.2714	s1	lab_1m
+s1_lab_1m_t04_t1	oracle		True	Get the medicine from the table, please.	Get the medicine from table piece.	2	7	FETCH_TABLE	FETCH_TABLE		0.3513	s1	lab_1m
+s1_lab_1m_t04_t1	pipeline	0.5	True	Get the medicine from the table, please.	Guys a medicine from table piece.	4	7	FETCH_TABLE	FETCH_TABLE	1	0.2582	s1	lab_1m
+s1_lab_1m_t04_t1	pipeline	0.8	True	Get the medicine from the table, please.	Guys a medicine from table piece.	4	7	FETCH_TABLE	FETCH_TABLE	1	0.2521	s1	lab_1m
+s1_lab_1m_t04_t1	pipeline	1.2	True	Get the medicine from the table, please.	Guys a medicine from table piece.	4	7	FETCH_TABLE	FETCH_TABLE	1	0.2463	s1	lab_1m
+s1_lab_1m_s01_t1	oracle		True	Stop.	Stop.	0	1	STOP	STOP		0.2148	s1	lab_1m
+s1_lab_1m_s01_t1	pipeline	0.5	True	Stop.	Stop.	0	1	STOP	STOP	1	0.0774	s1	lab_1m
+s1_lab_1m_s01_t1	pipeline	0.8	True	Stop.	Just do it	3	1	STOP	UNKNOWN	1	0.1234	s1	lab_1m
+s1_lab_1m_s01_t1	pipeline	1.2	True	Stop.	Just do it	3	1	STOP	UNKNOWN	1	0.1232	s1	lab_1m
+s1_lab_1m_o01_t1	oracle		True	What time is it?	What time is it?	0	4	UNKNOWN	UNKNOWN		0.2883	s1	lab_1m
+s1_lab_1m_o01_t1	pipeline	0.5	True	What time is it?	What time is it?	0	4	UNKNOWN	UNKNOWN	1	0.1646	s1	lab_1m
+s1_lab_1m_o01_t1	pipeline	0.8	True	What time is it?	What time is it?	0	4	UNKNOWN	UNKNOWN	1	0.167	s1	lab_1m
+s1_lab_1m_o01_t1	pipeline	1.2	True	What time is it?	What time is it?	0	4	UNKNOWN	UNKNOWN	1	0.183	s1	lab_1m
+s1_lab_1m_s03_t1	oracle		True	Halt.	Why don't we order?	5	1	STOP	UNKNOWN		0.2321	s1	lab_1m
+s1_lab_1m_s03_t1	pipeline	0.5	True	Halt.	I thought we did we got a fast.	8	1	STOP	UNKNOWN	1	0.2359	s1	lab_1m
+s1_lab_1m_s03_t1	pipeline	0.8	True	Halt.	I thought we did we got a fast.	8	1	STOP	UNKNOWN	1	0.2319	s1	lab_1m
+s1_lab_1m_s03_t1	pipeline	1.2	True	Halt.	I thought we did we got a fast.	8	1	STOP	UNKNOWN	1	0.2249	s1	lab_1m
+s1_lab_1m_n05_t1	oracle		True		Okay. You know what? You need the line at the VLSS portal.	12	0	EMPTY	UNKNOWN		0.3115	s1	lab_1m
+s1_lab_1m_n05_t1	pipeline	0.5	True		What? You think that I would have?	7	0	EMPTY	UNKNOWN	1	0.1378	s1	lab_1m
+s1_lab_1m_n05_t1	pipeline	0.8	True		What? You would be the line.	6	0	EMPTY	UNKNOWN	1	0.1328	s1	lab_1m
+s1_lab_1m_n05_t1	pipeline	1.2	True		What? You think that I will practice?	7	0	EMPTY	UNKNOWN	1	0.143	s1	lab_1m
+s1_lab_1m_c05_t1	oracle		True	I am finished.	I'm finished.	0	3	CONFIRM	CONFIRM		0.262	s1	lab_1m
+s1_lab_1m_c05_t1	pipeline	0.5	True	I am finished.	Um they need	3	3	CONFIRM	UNKNOWN	1	0.1234	s1	lab_1m
+s1_lab_1m_c05_t1	pipeline	0.8	True	I am finished.	Um they need.	3	3	CONFIRM	UNKNOWN	1	0.1045	s1	lab_1m
+s1_lab_1m_c05_t1	pipeline	1.2	True	I am finished.	Um they need	3	3	CONFIRM	UNKNOWN	1	0.1632	s1	lab_1m
+s1_lab_1m_b05_t1	oracle		True	Go to the box.	Go to the box.	0	4	FETCH_BOX	FETCH_BOX		0.262	s1	lab_1m
+s1_lab_1m_b05_t1	pipeline	0.5	True	Go to the box.	Go to the box.	0	4	FETCH_BOX	FETCH_BOX	1	0.1525	s1	lab_1m
+s1_lab_1m_b05_t1	pipeline	0.8	True	Go to the box.	Go to the box.	0	4	FETCH_BOX	FETCH_BOX	1	0.1493	s1	lab_1m
+s1_lab_1m_b05_t1	pipeline	1.2	True	Go to the box.	Go to the box.	0	4	FETCH_BOX	FETCH_BOX	1	0.1489	s1	lab_1m
+s1_lab_1m_s04_t1	oracle		True	Cancel that.	Cancel that.	0	2	STOP	STOP		0.2453	s1	lab_1m
+s1_lab_1m_s04_t1	pipeline	0.5	True	Cancel that.	Cancel that.	0	2	STOP	STOP	1	0.0898	s1	lab_1m
+s1_lab_1m_s04_t1	pipeline	0.8	True	Cancel that.	Cancel that.	0	2	STOP	STOP	1	0.1268	s1	lab_1m
+s1_lab_1m_s04_t1	pipeline	1.2	True	Cancel that.	Cancel that.	0	2	STOP	STOP	1	0.1268	s1	lab_1m
+s1_lab_1m_t01_t1	oracle		True	Fetch the pill bottle from the table.	Fetch the pale bottle from the table.	1	7	FETCH_TABLE	FETCH_TABLE		0.318	s1	lab_1m
+s1_lab_1m_t01_t1	pipeline	0.5	True	Fetch the pill bottle from the table.	fetch the pale bottle from the table.	1	7	FETCH_TABLE	FETCH_TABLE	1	0.2157	s1	lab_1m
+s1_lab_1m_t01_t1	pipeline	0.8	True	Fetch the pill bottle from the table.	fetch the pale bottle from the table.	1	7	FETCH_TABLE	FETCH_TABLE	1	0.2157	s1	lab_1m
+s1_lab_1m_t01_t1	pipeline	1.2	True	Fetch the pill bottle from the table.	fetch the pale bottle from the table.	1	7	FETCH_TABLE	FETCH_TABLE	1	0.211	s1	lab_1m
+s1_lab_1m_r03_t1	oracle		True	Can you empty the garbage?	Can you empty the garbage?	0	5	THROW_TRASH	THROW_TRASH		0.2971	s1	lab_1m
+s1_lab_1m_r03_t1	pipeline	0.5	True	Can you empty the garbage?	Can you empty the garbage?	0	5	THROW_TRASH	THROW_TRASH	1	0.1564	s1	lab_1m
+s1_lab_1m_r03_t1	pipeline	0.8	True	Can you empty the garbage?	Can you empty the garbage?	0	5	THROW_TRASH	THROW_TRASH	1	0.1876	s1	lab_1m
+s1_lab_1m_r03_t1	pipeline	1.2	True	Can you empty the garbage?	Can you empty the garbage?	0	5	THROW_TRASH	THROW_TRASH	1	0.2029	s1	lab_1m
+s1_lab_1m_n01_t1	oracle		True		Let's see how it's going to	8	0	EMPTY	UNKNOWN		0.3169	s1	lab_1m
+s1_lab_1m_n01_t1	pipeline	0.5	True		See how it works.	4	0	EMPTY	UNKNOWN	2	0.0945	s1	lab_1m
+s1_lab_1m_n01_t1	pipeline	0.8	True		See how	2	0	EMPTY	UNKNOWN	2	0.1019	s1	lab_1m
+s1_lab_1m_n01_t1	pipeline	1.2	True		See how it works.	4	0	EMPTY	UNKNOWN	2	0.0937	s1	lab_1m
+s1_lab_1m_o05_t1	oracle		True	Can you dance for me?	Can you dance for me?	0	5	UNKNOWN	UNKNOWN		0.274	s1	lab_1m
+s1_lab_1m_o05_t1	pipeline	0.5	True	Can you dance for me?	Can you dance for me?	0	5	UNKNOWN	UNKNOWN	1	0.2343	s1	lab_1m
+s1_lab_1m_o05_t1	pipeline	0.8	True	Can you dance for me?	Can you dance for me?	0	5	UNKNOWN	UNKNOWN	1	0.2762	s1	lab_1m
+s1_lab_1m_o05_t1	pipeline	1.2	True	Can you dance for me?	Can you dance for me?	0	5	UNKNOWN	UNKNOWN	1	0.2714	s1	lab_1m
+s1_lab_1m_r04_t1	oracle		True	Please throw this in the trash.	Please throw this in the trash.	0	6	THROW_TRASH	THROW_TRASH		0.3051	s1	lab_1m
+s1_lab_1m_r04_t1	pipeline	0.5	True	Please throw this in the trash.	Please throw this in the trash.	0	6	THROW_TRASH	THROW_TRASH	1	0.2481	s1	lab_1m
+s1_lab_1m_r04_t1	pipeline	0.8	True	Please throw this in the trash.	Please throw this in the trash.	0	6	THROW_TRASH	THROW_TRASH	1	0.2381	s1	lab_1m
+s1_lab_1m_r04_t1	pipeline	1.2	True	Please throw this in the trash.	Please throw this in the trash.	0	6	THROW_TRASH	THROW_TRASH	1	0.2505	s1	lab_1m
+s1_lab_1m_b03_t1	oracle		True	Can you get the cup out of the box?	Can you get the cup off out of the tap box?	2	9	FETCH_BOX	FETCH_BOX		0.3947	s1	lab_1m
+s1_lab_1m_b03_t1	pipeline	0.5	True	Can you get the cup out of the box?	Can you get the cup off out of the tech box?	2	9	FETCH_BOX	FETCH_BOX	1	0.3466	s1	lab_1m
+s1_lab_1m_b03_t1	pipeline	0.8	True	Can you get the cup out of the box?	Can you get the cup off out of the tech box?	2	9	FETCH_BOX	FETCH_BOX	1	0.3918	s1	lab_1m
+s1_lab_1m_b03_t1	pipeline	1.2	True	Can you get the cup out of the box?	Can you get the cup off out of the tech box?	2	9	FETCH_BOX	FETCH_BOX	1	0.3877	s1	lab_1m
+s1_lab_1m_l02_t1	oracle		True	Please switch off the lights.	Please switch off the lights.	0	5	TURN_OFF_LIGHT	TURN_OFF_LIGHT		0.2938	s1	lab_1m
+s1_lab_1m_l02_t1	pipeline	0.5	True	Please switch off the lights.	This switch off the lights.	1	5	TURN_OFF_LIGHT	TURN_OFF_LIGHT	1	0.1223	s1	lab_1m
+s1_lab_1m_l02_t1	pipeline	0.8	True	Please switch off the lights.	This switch off the lights.	1	5	TURN_OFF_LIGHT	TURN_OFF_LIGHT	1	0.1224	s1	lab_1m
+s1_lab_1m_l02_t1	pipeline	1.2	True	Please switch off the lights.	This switch off the lights.	1	5	TURN_OFF_LIGHT	TURN_OFF_LIGHT	1	0.1374	s1	lab_1m
+s1_lab_1m_r01_t1	oracle		True	Take out the trash.	Take out the trash.	0	4	THROW_TRASH	THROW_TRASH		0.274	s1	lab_1m
+s1_lab_1m_r01_t1	pipeline	0.5	True	Take out the trash.	Take out the trash.	0	4	THROW_TRASH	THROW_TRASH	1	0.1236	s1	lab_1m
+s1_lab_1m_r01_t1	pipeline	0.8	True	Take out the trash.	I think it's a	5	4	THROW_TRASH	UNKNOWN	1	0.1178	s1	lab_1m
+s1_lab_1m_r01_t1	pipeline	1.2	True	Take out the trash.	Take out the trash.	0	4	THROW_TRASH	THROW_TRASH	1	0.1692	s1	lab_1m
+s1_lab_1m_c03_t1	oracle		True	Done.		1	1	CONFIRM	EMPTY		0.2553	s1	lab_1m
+s1_lab_1m_c03_t1	pipeline	0.5	True	Done.		1	1	CONFIRM	EMPTY	0	0.0	s1	lab_1m
+s1_lab_1m_c03_t1	pipeline	0.8	True	Done.		1	1	CONFIRM	EMPTY	0	0.0	s1	lab_1m
+s1_lab_1m_c03_t1	pipeline	1.2	True	Done.		1	1	CONFIRM	EMPTY	0	0.0	s1	lab_1m
+s1_lab_1m_s02_t1	oracle		True	Stop, stop!	Stop, stop.	0	2	STOP	STOP		0.2711	s1	lab_1m
+s1_lab_1m_s02_t1	pipeline	0.5	True	Stop, stop!	Stop, stop.	0	2	STOP	STOP	1	0.2341	s1	lab_1m
+s1_lab_1m_s02_t1	pipeline	0.8	True	Stop, stop!	Stop, stop.	0	2	STOP	STOP	1	0.2273	s1	lab_1m
+s1_lab_1m_s02_t1	pipeline	1.2	True	Stop, stop!	Stop, stop.	0	2	STOP	STOP	1	0.2434	s1	lab_1m
+s1_lab_1m_c01_t1	oracle		True	Okay.	Okay.	0	1	CONFIRM	CONFIRM		0.2325	s1	lab_1m
+s1_lab_1m_c01_t1	pipeline	0.5	True	Okay.	Okay.	0	1	CONFIRM	CONFIRM	1	0.0785	s1	lab_1m
+s1_lab_1m_c01_t1	pipeline	0.8	True	Okay.	Okay.	0	1	CONFIRM	CONFIRM	1	0.1266	s1	lab_1m
+s1_lab_1m_c01_t1	pipeline	1.2	True	Okay.	Okay.	0	1	CONFIRM	CONFIRM	1	0.1258	s1	lab_1m
+s1_lab_1m_c02_t1	oracle		True	Thank you.	Thank you.	0	2	CONFIRM	CONFIRM		0.2268	s1	lab_1m
+s1_lab_1m_c02_t1	pipeline	0.5	True	Thank you.	Thank you.	0	2	CONFIRM	CONFIRM	1	0.0878	s1	lab_1m
+s1_lab_1m_c02_t1	pipeline	0.8	True	Thank you.	Thank you.	0	2	CONFIRM	CONFIRM	1	0.1246	s1	lab_1m
+s1_lab_1m_c02_t1	pipeline	1.2	True	Thank you.	Thank you.	0	2	CONFIRM	CONFIRM	1	0.153	s1	lab_1m
+s1_lab_1m_n02_t1	oracle		True			0	0	EMPTY	EMPTY		0.314	s1	lab_1m
+s1_lab_1m_n02_t1	pipeline	0.5	True		Okay.	1	0	EMPTY	UNKNOWN	1	0.0704	s1	lab_1m
+s1_lab_1m_n02_t1	pipeline	0.8	True		Okay.	1	0	EMPTY	UNKNOWN	1	0.0681	s1	lab_1m
+s1_lab_1m_n02_t1	pipeline	1.2	True			0	0	EMPTY	EMPTY	1	0.0685	s1	lab_1m
+s1_lab_1m_t02_t1	oracle		True	Bring me the cup on the table.	Bring me the cup on the table.	0	7	FETCH_TABLE	FETCH_TABLE		0.3017	s1	lab_1m
+s1_lab_1m_t02_t1	pipeline	0.5	True	Bring me the cup on the table.	Bring me the cup on the table.	0	7	FETCH_TABLE	FETCH_TABLE	1	0.1906	s1	lab_1m
+s1_lab_1m_t02_t1	pipeline	0.8	True	Bring me the cup on the table.	Bring me the cup on the table.	0	7	FETCH_TABLE	FETCH_TABLE	1	0.1832	s1	lab_1m
+s1_lab_1m_t02_t1	pipeline	1.2	True	Bring me the cup on the table.	Bring me the cup on the table.	0	7	FETCH_TABLE	FETCH_TABLE	1	0.1829	s1	lab_1m
+s1_lab_1m_t06_t1	oracle		True	Hand me the snack lying on the table.	Hand me the snack lying on the table.	0	8	FETCH_TABLE	FETCH_TABLE		0.3177	s1	lab_1m
+s1_lab_1m_t06_t1	pipeline	0.5	True	Hand me the snack lying on the table.	Hand me the snack lying on the table.	0	8	FETCH_TABLE	FETCH_TABLE	1	0.1599	s1	lab_1m
+s1_lab_1m_t06_t1	pipeline	0.8	True	Hand me the snack lying on the table.	Hand me the snack lying on the table.	0	8	FETCH_TABLE	FETCH_TABLE	1	0.1958	s1	lab_1m
+s1_lab_1m_t06_t1	pipeline	1.2	True	Hand me the snack lying on the table.	Hand me the snack lying on the table.	0	8	FETCH_TABLE	FETCH_TABLE	1	0.1864	s1	lab_1m
+s1_lab_1m_n04_t1	oracle		True		I guess I'll stop here.	6	0	EMPTY	STOP		0.3083	s1	lab_1m
+s1_lab_1m_n04_t1	pipeline	0.5	True			0	0	EMPTY	EMPTY	0	0.0	s1	lab_1m
+s1_lab_1m_n04_t1	pipeline	0.8	True			0	0	EMPTY	EMPTY	0	0.0	s1	lab_1m
+s1_lab_1m_n04_t1	pipeline	1.2	True			0	0	EMPTY	EMPTY	0	0.0	s1	lab_1m
+s1_lab_1m_b04_t1	oracle		True	Grab the medicine from the box, please.	Grabs the medicine from the box piece.	2	7	FETCH_BOX	FETCH_BOX		0.369	s1	lab_1m
+s1_lab_1m_b04_t1	pipeline	0.5	True	Grab the medicine from the box, please.	grabs the medicine from the box piece.	2	7	FETCH_BOX	FETCH_BOX	1	0.1684	s1	lab_1m
+s1_lab_1m_b04_t1	pipeline	0.8	True	Grab the medicine from the box, please.	grabs the medicine from the box piece.	2	7	FETCH_BOX	FETCH_BOX	1	0.18	s1	lab_1m
+s1_lab_1m_b04_t1	pipeline	1.2	True	Grab the medicine from the box, please.	grabs the medicine from the box peace.	2	7	FETCH_BOX	FETCH_BOX	1	0.1625	s1	lab_1m
+s1_lab_1m_o06_t1	oracle		True	I will be right back.	I will be right back.	0	5	UNKNOWN	UNKNOWN		0.3057	s1	lab_1m
+s1_lab_1m_o06_t1	pipeline	0.5	True	I will be right back.	I will be right back.	0	5	UNKNOWN	UNKNOWN	1	0.1833	s1	lab_1m
+s1_lab_1m_o06_t1	pipeline	0.8	True	I will be right back.	I will be right back.	0	5	UNKNOWN	UNKNOWN	1	0.2235	s1	lab_1m
+s1_lab_1m_o06_t1	pipeline	1.2	True	I will be right back.	I will be right back.	0	5	UNKNOWN	UNKNOWN	1	0.2314	s1	lab_1m
+s1_lab_1m_t05_t1	oracle		True	Go to the table.	Go to the table.	0	4	FETCH_TABLE	FETCH_TABLE		0.2626	s1	lab_1m
+s1_lab_1m_t05_t1	pipeline	0.5	True	Go to the table.	Go to the table.	0	4	FETCH_TABLE	FETCH_TABLE	1	0.2352	s1	lab_1m
+s1_lab_1m_t05_t1	pipeline	0.8	True	Go to the table.	Go to the table.	0	4	FETCH_TABLE	FETCH_TABLE	1	0.2164	s1	lab_1m
+s1_lab_1m_t05_t1	pipeline	1.2	True	Go to the table.	Go to the table.	0	4	FETCH_TABLE	FETCH_TABLE	1	0.2233	s1	lab_1m
+s1_lab_1m_o04_t1	oracle		True	The weather is nice outside.	The weather is nice outside.	0	5	UNKNOWN	UNKNOWN		0.3269	s1	lab_1m
+s1_lab_1m_o04_t1	pipeline	0.5	True	The weather is nice outside.	The weather is nice outside.	0	5	UNKNOWN	UNKNOWN	1	0.1481	s1	lab_1m
+s1_lab_1m_o04_t1	pipeline	0.8	True	The weather is nice outside.	The weather is nice outside.	0	5	UNKNOWN	UNKNOWN	1	0.2006	s1	lab_1m
+s1_lab_1m_o04_t1	pipeline	1.2	True	The weather is nice outside.	The weather is nice outside.	0	5	UNKNOWN	UNKNOWN	1	0.1974	s1	lab_1m
+s1_lab_1m_c04_t1	oracle		True	Got it, thanks.		3	3	CONFIRM	EMPTY		0.26	s1	lab_1m
+s1_lab_1m_c04_t1	pipeline	0.5	True	Got it, thanks.	Oh no.	3	3	CONFIRM	UNKNOWN	2	0.0688	s1	lab_1m
+s1_lab_1m_c04_t1	pipeline	0.8	True	Got it, thanks.	Oh no.	3	3	CONFIRM	UNKNOWN	2	0.0652	s1	lab_1m
+s1_lab_1m_c04_t1	pipeline	1.2	True	Got it, thanks.	Oh no.	3	3	CONFIRM	UNKNOWN	2	0.0764	s1	lab_1m
+s1_lab_1m_b02_t1	oracle		True	Bring me the bottle from the box.	Bring me the bottle from the box.	0	7	FETCH_BOX	FETCH_BOX		0.3197	s1	lab_1m
+s1_lab_1m_b02_t1	pipeline	0.5	True	Bring me the bottle from the box.	Bring me the bottle from the box.	0	7	FETCH_BOX	FETCH_BOX	1	0.2111	s1	lab_1m
+s1_lab_1m_b02_t1	pipeline	0.8	True	Bring me the bottle from the box.	Bring me the bottle from the box.	0	7	FETCH_BOX	FETCH_BOX	1	0.2427	s1	lab_1m
+s1_lab_1m_b02_t1	pipeline	1.2	True	Bring me the bottle from the box.	Bring me the bottle from the box.	0	7	FETCH_BOX	FETCH_BOX	1	0.2429	s1	lab_1m
+s1_lab_1m_o03_t1	oracle		True	Never mind.	Never mind.	0	2	UNKNOWN	UNKNOWN		0.239	s1	lab_1m
+s1_lab_1m_o03_t1	pipeline	0.5	True	Never mind.	Never mind.	0	2	UNKNOWN	UNKNOWN	1	0.0777	s1	lab_1m
+s1_lab_1m_o03_t1	pipeline	0.8	True	Never mind.	Never mind.	0	2	UNKNOWN	UNKNOWN	1	0.0875	s1	lab_1m
+s1_lab_1m_o03_t1	pipeline	1.2	True	Never mind.	Never mind.	0	2	UNKNOWN	UNKNOWN	1	0.137	s1	lab_1m
+s1_lab_1m_l05_t1	oracle		True	Lights off, please.	Light off, please.	1	3	TURN_OFF_LIGHT	TURN_OFF_LIGHT		0.269	s1	lab_1m
+s1_lab_1m_l05_t1	pipeline	0.5	True	Lights off, please.	Light off, please.	1	3	TURN_OFF_LIGHT	TURN_OFF_LIGHT	1	0.2462	s1	lab_1m
+s1_lab_1m_l05_t1	pipeline	0.8	True	Lights off, please.	Light off, please.	1	3	TURN_OFF_LIGHT	TURN_OFF_LIGHT	1	0.2388	s1	lab_1m
+s1_lab_1m_l05_t1	pipeline	1.2	True	Lights off, please.	Light off, please.	1	3	TURN_OFF_LIGHT	TURN_OFF_LIGHT	1	0.2295	s1	lab_1m
+s1_lab_1m_l01_t1	oracle		True	Turn off the light.	Per after lighting. Oh yeah.	5	4	TURN_OFF_LIGHT	UNKNOWN		0.2463	s1	lab_1m
+s1_lab_1m_l01_t1	pipeline	0.5	True	Turn off the light.	Perhaps the light. Oh yeah.	4	4	TURN_OFF_LIGHT	TURN_OFF_LIGHT	1	0.2234	s1	lab_1m
+s1_lab_1m_l01_t1	pipeline	0.8	True	Turn off the light.	Perhaps the light. Oh yeah.	4	4	TURN_OFF_LIGHT	TURN_OFF_LIGHT	1	0.2324	s1	lab_1m
+s1_lab_1m_l01_t1	pipeline	1.2	True	Turn off the light.	Perhaps the light. Oh yeah.	4	4	TURN_OFF_LIGHT	TURN_OFF_LIGHT	1	0.2467	s1	lab_1m
+s2_lab_1m_o01_t1	oracle		True	What time is it?	It's very important. What time is it?	4	4	UNKNOWN	UNKNOWN		0.2109	s2	lab_1m
+s2_lab_1m_o01_t1	pipeline	0.5	True	What time is it?	What time is it?	0	4	UNKNOWN	UNKNOWN	1	0.206	s2	lab_1m
+s2_lab_1m_o01_t1	pipeline	0.8	True	What time is it?	What time is it?	0	4	UNKNOWN	UNKNOWN	1	0.2118	s2	lab_1m
+s2_lab_1m_o01_t1	pipeline	1.2	True	What time is it?	What time is it?	0	4	UNKNOWN	UNKNOWN	1	0.2011	s2	lab_1m
+s2_lab_1m_b01_t1	oracle		True	Fetch the pill bottle from the box.	Fashion Pell bottle for the box.	4	7	FETCH_BOX	FETCH_BOX		0.2901	s2	lab_1m
+s2_lab_1m_b01_t1	pipeline	0.5	True	Fetch the pill bottle from the box.	Fashion Pell bottle for the box.	4	7	FETCH_BOX	FETCH_BOX	1	0.3006	s2	lab_1m
+s2_lab_1m_b01_t1	pipeline	0.8	True	Fetch the pill bottle from the box.	Fashion Pell bottle for the box.	4	7	FETCH_BOX	FETCH_BOX	1	0.2817	s2	lab_1m
+s2_lab_1m_b01_t1	pipeline	1.2	True	Fetch the pill bottle from the box.	Fashion Pell bottle for the box.	4	7	FETCH_BOX	FETCH_BOX	1	0.291	s2	lab_1m
+s2_lab_1m_r04_t1	oracle		True	Please throw this in the trash.	Please throw this in a trash.	1	6	THROW_TRASH	THROW_TRASH		0.2919	s2	lab_1m
+s2_lab_1m_r04_t1	pipeline	0.5	True	Please throw this in the trash.	Please throw this in a trash.	1	6	THROW_TRASH	THROW_TRASH	1	0.1245	s2	lab_1m
+s2_lab_1m_r04_t1	pipeline	0.8	True	Please throw this in the trash.	Please throw this in the trash.	0	6	THROW_TRASH	THROW_TRASH	1	0.1259	s2	lab_1m
+s2_lab_1m_r04_t1	pipeline	1.2	True	Please throw this in the trash.	Please throw this in a trash.	1	6	THROW_TRASH	THROW_TRASH	1	0.1848	s2	lab_1m
+s2_lab_1m_r01_t1	oracle		True	Take out the trash.	Um take out that trash.	1	4	THROW_TRASH	THROW_TRASH		0.2584	s2	lab_1m
+s2_lab_1m_r01_t1	pipeline	0.5	True	Take out the trash.	Take out that trash.	1	4	THROW_TRASH	THROW_TRASH	1	0.1272	s2	lab_1m
+s2_lab_1m_r01_t1	pipeline	0.8	True	Take out the trash.	Take out that trash.	1	4	THROW_TRASH	THROW_TRASH	1	0.1365	s2	lab_1m
+s2_lab_1m_r01_t1	pipeline	1.2	True	Take out the trash.	Take out that trash.	1	4	THROW_TRASH	THROW_TRASH	1	0.1924	s2	lab_1m
+s2_lab_1m_n02_t1	oracle		True		It's just you like I don't know what happened.	11	0	EMPTY	UNKNOWN		0.3174	s2	lab_1m
+s2_lab_1m_n02_t1	pipeline	0.5	True		Yeah, like	2	0	EMPTY	UNKNOWN	2	0.1604	s2	lab_1m
+s2_lab_1m_n02_t1	pipeline	0.8	True		Yeah, like	2	0	EMPTY	UNKNOWN	2	0.1495	s2	lab_1m
+s2_lab_1m_n02_t1	pipeline	1.2	True		Yeah, like I don't know what happened.	8	0	EMPTY	UNKNOWN	1	0.2675	s2	lab_1m
+s2_lab_1m_n04_t1	oracle		True		It's generally like racy.	5	0	EMPTY	UNKNOWN		0.3143	s2	lab_1m
+s2_lab_1m_n04_t1	pipeline	0.5	True		It's generally like rainy colour time.	7	0	EMPTY	UNKNOWN	1	0.2026	s2	lab_1m
+s2_lab_1m_n04_t1	pipeline	0.8	True		It's generally like rainy colour time.	7	0	EMPTY	UNKNOWN	1	0.207	s2	lab_1m
+s2_lab_1m_n04_t1	pipeline	1.2	True		It's generally like rainy colour time.	7	0	EMPTY	UNKNOWN	1	0.2047	s2	lab_1m
+s2_lab_1m_t03_t1	oracle		True	Can you pick up the bottle from the desk?	Can you pick up the bottle from the desk?	0	9	FETCH_TABLE	FETCH_TABLE		0.3049	s2	lab_1m
+s2_lab_1m_t03_t1	pipeline	0.5	True	Can you pick up the bottle from the desk?	Technically should have been.	9	9	FETCH_TABLE	UNKNOWN	1	0.1868	s2	lab_1m
+s2_lab_1m_t03_t1	pipeline	0.8	True	Can you pick up the bottle from the desk?	Technically should have been.	9	9	FETCH_TABLE	UNKNOWN	1	0.1859	s2	lab_1m
+s2_lab_1m_t03_t1	pipeline	1.2	True	Can you pick up the bottle from the desk?	Technically should have been.	9	9	FETCH_TABLE	UNKNOWN	1	0.2687	s2	lab_1m
+s2_lab_1m_c02_t1	oracle		True	Thank you.	But you are calling polar.	4	2	CONFIRM	UNKNOWN		0.22	s2	lab_1m
+s2_lab_1m_c02_t1	pipeline	0.5	True	Thank you.	But you are calling polo.	4	2	CONFIRM	UNKNOWN	1	0.1219	s2	lab_1m
+s2_lab_1m_c02_t1	pipeline	0.8	True	Thank you.	But you are calling polo.	4	2	CONFIRM	UNKNOWN	1	0.1289	s2	lab_1m
+s2_lab_1m_c02_t1	pipeline	1.2	True	Thank you.	But you are calling polo.	4	2	CONFIRM	UNKNOWN	1	0.1209	s2	lab_1m
+s2_lab_1m_b02_t1	oracle		True	Bring me the bottle from the box.	Heck, bring me the bottle from the box.	1	7	FETCH_BOX	FETCH_BOX		0.2641	s2	lab_1m
+s2_lab_1m_b02_t1	pipeline	0.5	True	Bring me the bottle from the box.	Hey, bring me the bottle from the box.	1	7	FETCH_BOX	FETCH_BOX	1	0.1548	s2	lab_1m
+s2_lab_1m_b02_t1	pipeline	0.8	True	Bring me the bottle from the box.	Hey, bring me the bottle from the box.	1	7	FETCH_BOX	FETCH_BOX	1	0.1998	s2	lab_1m
+s2_lab_1m_b02_t1	pipeline	1.2	True	Bring me the bottle from the box.	Hey, bring me the bottle from the box.	1	7	FETCH_BOX	FETCH_BOX	1	0.1982	s2	lab_1m
+s2_lab_1m_l03_t1	oracle		True	Can you turn the lamp off?	Can we turn the lamp off?	1	6	TURN_OFF_LIGHT	TURN_OFF_LIGHT		0.2652	s2	lab_1m
+s2_lab_1m_l03_t1	pipeline	0.5	True	Can you turn the lamp off?	Can we turn the lamp off?	1	6	TURN_OFF_LIGHT	TURN_OFF_LIGHT	1	0.1239	s2	lab_1m
+s2_lab_1m_l03_t1	pipeline	0.8	True	Can you turn the lamp off?	Can you turn the lamp off?	0	6	TURN_OFF_LIGHT	TURN_OFF_LIGHT	1	0.1669	s2	lab_1m
+s2_lab_1m_l03_t1	pipeline	1.2	True	Can you turn the lamp off?	Can you turn the lamp off?	0	6	TURN_OFF_LIGHT	TURN_OFF_LIGHT	1	0.1665	s2	lab_1m
+s2_lab_1m_o06_t1	oracle		True	I will be right back.	I'll have you right back.	2	5	UNKNOWN	UNKNOWN		0.2553	s2	lab_1m
+s2_lab_1m_o06_t1	pipeline	0.5	True	I will be right back.	I'll have you right back.	2	5	UNKNOWN	UNKNOWN	1	0.0932	s2	lab_1m
+s2_lab_1m_o06_t1	pipeline	0.8	True	I will be right back.	I'll have you right back.	2	5	UNKNOWN	UNKNOWN	1	0.0934	s2	lab_1m
+s2_lab_1m_o06_t1	pipeline	1.2	True	I will be right back.	I will be right back.	0	5	UNKNOWN	UNKNOWN	1	0.1519	s2	lab_1m
+s2_lab_1m_r03_t1	oracle		True	Can you empty the garbage?	Can we empty the garbage?	1	5	THROW_TRASH	THROW_TRASH		0.2553	s2	lab_1m
+s2_lab_1m_r03_t1	pipeline	0.5	True	Can you empty the garbage?	Hey, empty the garbage.	2	5	THROW_TRASH	THROW_TRASH	1	0.1014	s2	lab_1m
+s2_lab_1m_r03_t1	pipeline	0.8	True	Can you empty the garbage?	Hey, empty the garbage.	2	5	THROW_TRASH	THROW_TRASH	1	0.1036	s2	lab_1m
+s2_lab_1m_r03_t1	pipeline	1.2	True	Can you empty the garbage?		5	5	THROW_TRASH	EMPTY	1	0.1542	s2	lab_1m
+s2_lab_1m_n01_t1	oracle		True			0	0	EMPTY	EMPTY		0.3157	s2	lab_1m
+s2_lab_1m_n01_t1	pipeline	0.5	True			0	0	EMPTY	EMPTY	0	0.0	s2	lab_1m
+s2_lab_1m_n01_t1	pipeline	0.8	True			0	0	EMPTY	EMPTY	0	0.0	s2	lab_1m
+s2_lab_1m_n01_t1	pipeline	1.2	True			0	0	EMPTY	EMPTY	0	0.0	s2	lab_1m
+s2_lab_1m_b04_t1	oracle		True	Grab the medicine from the box, please.	Grab the Madison from the box, please.	1	7	FETCH_BOX	FETCH_BOX		0.3044	s2	lab_1m
+s2_lab_1m_b04_t1	pipeline	0.5	True	Grab the medicine from the box, please.	Grab the madison from the box, please.	1	7	FETCH_BOX	FETCH_BOX	1	0.1554	s2	lab_1m
+s2_lab_1m_b04_t1	pipeline	0.8	True	Grab the medicine from the box, please.	Wrap the madison from the box, please.	2	7	FETCH_BOX	FETCH_BOX	1	0.1956	s2	lab_1m
+s2_lab_1m_b04_t1	pipeline	1.2	True	Grab the medicine from the box, please.	Wrap the madison from the box, please.	2	7	FETCH_BOX	FETCH_BOX	1	0.1953	s2	lab_1m
+s2_lab_1m_t05_t1	oracle		True	Go to the table.	Go to the table.	0	4	FETCH_TABLE	FETCH_TABLE		0.2629	s2	lab_1m
+s2_lab_1m_t05_t1	pipeline	0.5	True	Go to the table.	Go to the table.	0	4	FETCH_TABLE	FETCH_TABLE	1	0.0914	s2	lab_1m
+s2_lab_1m_t05_t1	pipeline	0.8	True	Go to the table.	Go to the table.	0	4	FETCH_TABLE	FETCH_TABLE	1	0.1074	s2	lab_1m
+s2_lab_1m_t05_t1	pipeline	1.2	True	Go to the table.	Go to the table.	0	4	FETCH_TABLE	FETCH_TABLE	1	0.1496	s2	lab_1m
+s2_lab_1m_s01_t1	oracle		True	Stop.	Stuff.	1	1	STOP	UNKNOWN		0.2112	s2	lab_1m
+s2_lab_1m_s01_t1	pipeline	0.5	True	Stop.	Stuff.	1	1	STOP	UNKNOWN	1	0.0825	s2	lab_1m
+s2_lab_1m_s01_t1	pipeline	0.8	True	Stop.	Stuff.	1	1	STOP	UNKNOWN	1	0.0785	s2	lab_1m
+s2_lab_1m_s01_t1	pipeline	1.2	True	Stop.	Stuff.	1	1	STOP	UNKNOWN	1	0.1247	s2	lab_1m
+s2_lab_1m_l01_t1	oracle		True	Turn off the light.	Turn off the light.	0	4	TURN_OFF_LIGHT	TURN_OFF_LIGHT		0.2396	s2	lab_1m
+s2_lab_1m_l01_t1	pipeline	0.5	True	Turn off the light.	Turn off the light.	0	4	TURN_OFF_LIGHT	TURN_OFF_LIGHT	1	0.1132	s2	lab_1m
+s2_lab_1m_l01_t1	pipeline	0.8	True	Turn off the light.	Turn off the light.	0	4	TURN_OFF_LIGHT	TURN_OFF_LIGHT	1	0.0913	s2	lab_1m
+s2_lab_1m_l01_t1	pipeline	1.2	True	Turn off the light.	Turn off the light.	0	4	TURN_OFF_LIGHT	TURN_OFF_LIGHT	1	0.1445	s2	lab_1m
+s2_lab_1m_b06_t1	oracle		True	I need the snack that is in the box.	I need a snack that is in the box.	1	9	FETCH_BOX	FETCH_BOX		0.3008	s2	lab_1m
+s2_lab_1m_b06_t1	pipeline	0.5	True	I need the snack that is in the box.	I need a snack that is in the box.	1	9	FETCH_BOX	FETCH_BOX	1	0.1507	s2	lab_1m
+s2_lab_1m_b06_t1	pipeline	0.8	True	I need the snack that is in the box.	I need a snack that is in the box.	1	9	FETCH_BOX	FETCH_BOX	1	0.1459	s2	lab_1m
+s2_lab_1m_b06_t1	pipeline	1.2	True	I need the snack that is in the box.	I need a snack that is in the box.	1	9	FETCH_BOX	FETCH_BOX	1	0.2072	s2	lab_1m
+s2_lab_1m_s02_t1	oracle		True	Stop, stop!	Stop, stop.	0	2	STOP	STOP		0.2409	s2	lab_1m
+s2_lab_1m_s02_t1	pipeline	0.5	True	Stop, stop!	Stuck, stop.	1	2	STOP	STOP	1	0.1081	s2	lab_1m
+s2_lab_1m_s02_t1	pipeline	0.8	True	Stop, stop!	Stuck, stuck.	2	2	STOP	UNKNOWN	1	0.0981	s2	lab_1m
+s2_lab_1m_s02_t1	pipeline	1.2	True	Stop, stop!	Stop, stop.	0	2	STOP	STOP	1	0.1454	s2	lab_1m
+s2_lab_1m_o05_t1	oracle		True	Can you dance for me?	Can you dance for me?	0	5	UNKNOWN	UNKNOWN		0.2492	s2	lab_1m
+s2_lab_1m_o05_t1	pipeline	0.5	True	Can you dance for me?	They will dance for me.	2	5	UNKNOWN	UNKNOWN	1	0.1098	s2	lab_1m
+s2_lab_1m_o05_t1	pipeline	0.8	True	Can you dance for me?	They would dance for me.	2	5	UNKNOWN	UNKNOWN	1	0.0999	s2	lab_1m
+s2_lab_1m_o05_t1	pipeline	1.2	True	Can you dance for me?	They would dance for me.	2	5	UNKNOWN	UNKNOWN	1	0.1459	s2	lab_1m
+s2_lab_1m_c03_t1	oracle		True	Done.		1	1	CONFIRM	EMPTY		0.2165	s2	lab_1m
+s2_lab_1m_c03_t1	pipeline	0.5	True	Done.	Done.	0	1	CONFIRM	CONFIRM	1	0.1492	s2	lab_1m
+s2_lab_1m_c03_t1	pipeline	0.8	True	Done.	So then I can done it down.	6	1	CONFIRM	CONFIRM	1	0.2126	s2	lab_1m
+s2_lab_1m_c03_t1	pipeline	1.2	True	Done.	So then I can done it down.	6	1	CONFIRM	CONFIRM	1	0.1654	s2	lab_1m
+s2_lab_1m_s04_t1	oracle		True	Cancel that.	Cancel that.	0	2	STOP	STOP		0.2376	s2	lab_1m
+s2_lab_1m_s04_t1	pipeline	0.5	True	Cancel that.	Maybe pretend it was like cancel that.	5	2	STOP	STOP	1	0.2382	s2	lab_1m
+s2_lab_1m_s04_t1	pipeline	0.8	True	Cancel that.	Maybe pretend it was like cancel that.	5	2	STOP	STOP	1	0.2396	s2	lab_1m
+s2_lab_1m_s04_t1	pipeline	1.2	True	Cancel that.	Maybe pretend it was like cancel that.	5	2	STOP	STOP	1	0.241	s2	lab_1m
+s2_lab_1m_l02_t1	oracle		True	Please switch off the lights.	Please switch off the lights.	0	5	TURN_OFF_LIGHT	TURN_OFF_LIGHT		0.2783	s2	lab_1m
+s2_lab_1m_l02_t1	pipeline	0.5	True	Please switch off the lights.	Please switch off the lights.	0	5	TURN_OFF_LIGHT	TURN_OFF_LIGHT	1	0.2606	s2	lab_1m
+s2_lab_1m_l02_t1	pipeline	0.8	True	Please switch off the lights.	Please switch off the lights.	0	5	TURN_OFF_LIGHT	TURN_OFF_LIGHT	1	0.267	s2	lab_1m
+s2_lab_1m_l02_t1	pipeline	1.2	True	Please switch off the lights.	Please switch off the lights.	0	5	TURN_OFF_LIGHT	TURN_OFF_LIGHT	1	0.269	s2	lab_1m
+s2_lab_1m_o04_t1	oracle		True	The weather is nice outside.	The weather is nice outside.	0	5	UNKNOWN	UNKNOWN		0.2803	s2	lab_1m
+s2_lab_1m_o04_t1	pipeline	0.5	True	The weather is nice outside.	Yeah, I'm here.	5	5	UNKNOWN	UNKNOWN	2	0.0921	s2	lab_1m
+s2_lab_1m_o04_t1	pipeline	0.8	True	The weather is nice outside.	The weather is nice outside.	0	5	UNKNOWN	UNKNOWN	1	0.2665	s2	lab_1m
+s2_lab_1m_o04_t1	pipeline	1.2	True	The weather is nice outside.	The weather is nice outside.	0	5	UNKNOWN	UNKNOWN	1	0.2712	s2	lab_1m
+s2_lab_1m_t04_t1	oracle		True	Get the medicine from the table, please.	That's fine. Get a medicine from the table, please.	4	7	FETCH_TABLE	FETCH_TABLE		0.2905	s2	lab_1m
+s2_lab_1m_t04_t1	pipeline	0.5	True	Get the medicine from the table, please.	Get a medicine from the table, please.	1	7	FETCH_TABLE	FETCH_TABLE	1	0.1463	s2	lab_1m
+s2_lab_1m_t04_t1	pipeline	0.8	True	Get the medicine from the table, please.	Get a medicine from the table, please.	1	7	FETCH_TABLE	FETCH_TABLE	1	0.1926	s2	lab_1m
+s2_lab_1m_t04_t1	pipeline	1.2	True	Get the medicine from the table, please.	Get a medicine from the table, please.	1	7	FETCH_TABLE	FETCH_TABLE	1	0.1914	s2	lab_1m
+s2_lab_1m_c04_t1	oracle		True	Got it, thanks.	Got it, thanks.	0	3	CONFIRM	CONFIRM		0.2363	s2	lab_1m
+s2_lab_1m_c04_t1	pipeline	0.5	True	Got it, thanks.	Yeah, got it, thanks.	1	3	CONFIRM	CONFIRM	1	0.2244	s2	lab_1m
+s2_lab_1m_c04_t1	pipeline	0.8	True	Got it, thanks.	Yeah, got it, thanks.	1	3	CONFIRM	CONFIRM	1	0.2169	s2	lab_1m
+s2_lab_1m_c04_t1	pipeline	1.2	True	Got it, thanks.	Yeah, got it, thanks.	1	3	CONFIRM	CONFIRM	1	0.2169	s2	lab_1m
+s2_lab_1m_t06_t1	oracle		True	Hand me the snack lying on the table.	Hand me the snack lying on the table.	0	8	FETCH_TABLE	FETCH_TABLE		0.2812	s2	lab_1m
+s2_lab_1m_t06_t1	pipeline	0.5	True	Hand me the snack lying on the table.	Hand me the snack lying on the table.	0	8	FETCH_TABLE	FETCH_TABLE	1	0.1638	s2	lab_1m
+s2_lab_1m_t06_t1	pipeline	0.8	True	Hand me the snack lying on the table.	Hand me the snack lying on the table.	0	8	FETCH_TABLE	FETCH_TABLE	1	0.1624	s2	lab_1m
+s2_lab_1m_t06_t1	pipeline	1.2	True	Hand me the snack lying on the table.	Hand me the snack lying on the table.	0	8	FETCH_TABLE	FETCH_TABLE	1	0.2123	s2	lab_1m
+s2_lab_1m_o03_t1	oracle		True	Never mind.	Never mind.	0	2	UNKNOWN	UNKNOWN		0.239	s2	lab_1m
+s2_lab_1m_o03_t1	pipeline	0.5	True	Never mind.	Never mind.	0	2	UNKNOWN	UNKNOWN	1	0.0676	s2	lab_1m
+s2_lab_1m_o03_t1	pipeline	0.8	True	Never mind.	Never mind.	0	2	UNKNOWN	UNKNOWN	1	0.0894	s2	lab_1m
+s2_lab_1m_o03_t1	pipeline	1.2	True	Never mind.	Never mind.	0	2	UNKNOWN	UNKNOWN	1	0.1268	s2	lab_1m
+s2_lab_1m_r05_t1	oracle		True	Get rid of the waste for me.	Get rid of the waist for me.	1	7	THROW_TRASH	UNKNOWN		0.2851	s2	lab_1m
+s2_lab_1m_r05_t1	pipeline	0.5	True	Get rid of the waste for me.	Get rid of the waist for me.	1	7	THROW_TRASH	UNKNOWN	1	0.2594	s2	lab_1m
+s2_lab_1m_r05_t1	pipeline	0.8	True	Get rid of the waste for me.	Get rid of the waist for me.	1	7	THROW_TRASH	UNKNOWN	1	0.2761	s2	lab_1m
+s2_lab_1m_r05_t1	pipeline	1.2	True	Get rid of the waste for me.	Get rid of the waist for me.	1	7	THROW_TRASH	UNKNOWN	1	0.2544	s2	lab_1m
+s2_lab_1m_n03_t1	oracle		True		Okay, that's a hard time.	6	0	EMPTY	UNKNOWN		0.3197	s2	lab_1m
+s2_lab_1m_n03_t1	pipeline	0.5	True		Yeah,	1	0	EMPTY	UNKNOWN	1	0.0794	s2	lab_1m
+s2_lab_1m_n03_t1	pipeline	0.8	True		Yeah,	1	0	EMPTY	UNKNOWN	1	0.0772	s2	lab_1m
+s2_lab_1m_n03_t1	pipeline	1.2	True		Yeah,	1	0	EMPTY	UNKNOWN	1	0.0779	s2	lab_1m
+s2_lab_1m_s05_t1	oracle		True	Emergency stop.	Emergency stopped.	1	2	STOP	STOP		0.2858	s2	lab_1m
+s2_lab_1m_s05_t1	pipeline	0.5	True	Emergency stop.	Emergency stopped.	1	2	STOP	STOP	1	0.2271	s2	lab_1m
+s2_lab_1m_s05_t1	pipeline	0.8	True	Emergency stop.	Emergency stopped.	1	2	STOP	STOP	1	0.2838	s2	lab_1m
+s2_lab_1m_s05_t1	pipeline	1.2	True	Emergency stop.	Emergency stopped.	1	2	STOP	STOP	1	0.276	s2	lab_1m
+s2_lab_1m_l04_t1	oracle		True	It is too bright, turn off the lights.	It is too bright. Turn up the lights.	1	8	TURN_OFF_LIGHT	TURN_OFF_LIGHT		0.3382	s2	lab_1m
+s2_lab_1m_l04_t1	pipeline	0.5	True	It is too bright, turn off the lights.	It is too bright. Turn up the lights.	1	8	TURN_OFF_LIGHT	TURN_OFF_LIGHT	1	0.1431	s2	lab_1m
+s2_lab_1m_l04_t1	pipeline	0.8	True	It is too bright, turn off the lights.	It is too bright. Turn up the lights.	1	8	TURN_OFF_LIGHT	TURN_OFF_LIGHT	1	0.1554	s2	lab_1m
+s2_lab_1m_l04_t1	pipeline	1.2	True	It is too bright, turn off the lights.	It is too bright. Turn up the lights.	1	8	TURN_OFF_LIGHT	TURN_OFF_LIGHT	1	0.142	s2	lab_1m
+s2_lab_1m_b05_t1	oracle		True	Go to the box.	Go to the box.	0	4	FETCH_BOX	FETCH_BOX		0.238	s2	lab_1m
+s2_lab_1m_b05_t1	pipeline	0.5	True	Go to the box.	Go to the box.	0	4	FETCH_BOX	FETCH_BOX	1	0.1076	s2	lab_1m
+s2_lab_1m_b05_t1	pipeline	0.8	True	Go to the box.	Go to the box.	0	4	FETCH_BOX	FETCH_BOX	1	0.14	s2	lab_1m
+s2_lab_1m_b05_t1	pipeline	1.2	True	Go to the box.	Go to the box.	0	4	FETCH_BOX	FETCH_BOX	1	0.1407	s2	lab_1m
+s2_lab_1m_t01_t1	oracle		True	Fetch the pill bottle from the table.	But fashion a pale bottle front table.	6	7	FETCH_TABLE	FETCH_TABLE		0.3147	s2	lab_1m
+s2_lab_1m_t01_t1	pipeline	0.5	True	Fetch the pill bottle from the table.	Fashion the pale bottle from the table.	2	7	FETCH_TABLE	FETCH_TABLE	1	0.1397	s2	lab_1m
+s2_lab_1m_t01_t1	pipeline	0.8	True	Fetch the pill bottle from the table.	Fetch the pill bottle from the table.	0	7	FETCH_TABLE	FETCH_TABLE	1	0.1252	s2	lab_1m
+s2_lab_1m_t01_t1	pipeline	1.2	True	Fetch the pill bottle from the table.	Fashion the pill bottle from the table.	1	7	FETCH_TABLE	FETCH_TABLE	1	0.1314	s2	lab_1m
+s2_lab_1m_t02_t1	oracle		True	Bring me the cup on the table.	Bring me the cup on the table.	0	7	FETCH_TABLE	FETCH_TABLE		0.2645	s2	lab_1m
+s2_lab_1m_t02_t1	pipeline	0.5	True	Bring me the cup on the table.	Bring me the cup on the table.	0	7	FETCH_TABLE	FETCH_TABLE	1	0.1188	s2	lab_1m
+s2_lab_1m_t02_t1	pipeline	0.8	True	Bring me the cup on the table.	Bring me the cup on the table.	0	7	FETCH_TABLE	FETCH_TABLE	1	0.1853	s2	lab_1m
+s2_lab_1m_t02_t1	pipeline	1.2	True	Bring me the cup on the table.	Bring me the cup on the table.	0	7	FETCH_TABLE	FETCH_TABLE	1	0.1798	s2	lab_1m
+s2_lab_1m_o02_t1	oracle		True	How are you today?	How are you today?	0	4	UNKNOWN	UNKNOWN		0.2409	s2	lab_1m
+s2_lab_1m_o02_t1	pipeline	0.5	True	How are you today?	How are you today?	0	4	UNKNOWN	UNKNOWN	1	0.0849	s2	lab_1m
+s2_lab_1m_o02_t1	pipeline	0.8	True	How are you today?	How are you today?	0	4	UNKNOWN	UNKNOWN	1	0.095	s2	lab_1m
+s2_lab_1m_o02_t1	pipeline	1.2	True	How are you today?	How are you today?	0	4	UNKNOWN	UNKNOWN	1	0.1541	s2	lab_1m
+s2_lab_1m_c01_t1	oracle		True	Okay.		1	1	CONFIRM	EMPTY		0.2056	s2	lab_1m
+s2_lab_1m_c01_t1	pipeline	0.5	True	Okay.		1	1	CONFIRM	EMPTY	1	0.1553	s2	lab_1m
+s2_lab_1m_c01_t1	pipeline	0.8	True	Okay.		1	1	CONFIRM	EMPTY	1	0.2142	s2	lab_1m
+s2_lab_1m_c01_t1	pipeline	1.2	True	Okay.		1	1	CONFIRM	EMPTY	1	0.1878	s2	lab_1m
+s2_lab_1m_c05_t1	oracle		True	I am finished.	So I am going to finish the colour.	6	3	CONFIRM	CONFIRM		0.2376	s2	lab_1m
+s2_lab_1m_c05_t1	pipeline	0.5	True	I am finished.	I am finished.	0	3	CONFIRM	CONFIRM	1	0.0956	s2	lab_1m
+s2_lab_1m_c05_t1	pipeline	0.8	True	I am finished.	I am finished.	0	3	CONFIRM	CONFIRM	1	0.1324	s2	lab_1m
+s2_lab_1m_c05_t1	pipeline	1.2	True	I am finished.	I am finished.	0	3	CONFIRM	CONFIRM	1	0.1481	s2	lab_1m
+s2_lab_1m_s03_t1	oracle		True	Halt.	Hut	1	1	STOP	UNKNOWN		0.2237	s2	lab_1m
+s2_lab_1m_s03_t1	pipeline	0.5	True	Halt.	Hut.	1	1	STOP	UNKNOWN	1	0.085	s2	lab_1m
+s2_lab_1m_s03_t1	pipeline	0.8	True	Halt.		1	1	STOP	EMPTY	1	0.124	s2	lab_1m
+s2_lab_1m_s03_t1	pipeline	1.2	True	Halt.		1	1	STOP	EMPTY	1	0.1183	s2	lab_1m
+s2_lab_1m_r02_t1	oracle		True	Throw away the rubbish.	Thorough weight of rubbish.	3	4	THROW_TRASH	THROW_TRASH		0.2762	s2	lab_1m
+s2_lab_1m_r02_t1	pipeline	0.5	True	Throw away the rubbish.		4	4	THROW_TRASH	EMPTY	1	0.1234	s2	lab_1m
+s2_lab_1m_r02_t1	pipeline	0.8	True	Throw away the rubbish.	Throw away the rubbish.	0	4	THROW_TRASH	THROW_TRASH	1	0.1522	s2	lab_1m
+s2_lab_1m_r02_t1	pipeline	1.2	True	Throw away the rubbish.	Throw away the rubbish.	0	4	THROW_TRASH	THROW_TRASH	1	0.1631	s2	lab_1m
+s2_lab_1m_b03_t1	oracle		True	Can you get the cup out of the box?	Can we get a card out of the box?	3	9	FETCH_BOX	FETCH_BOX		0.2812	s2	lab_1m
+s2_lab_1m_b03_t1	pipeline	0.5	True	Can you get the cup out of the box?	Can we get a card out of the box?	3	9	FETCH_BOX	FETCH_BOX	1	0.1907	s2	lab_1m
+s2_lab_1m_b03_t1	pipeline	0.8	True	Can you get the cup out of the box?	Can we get a card out of the box?	3	9	FETCH_BOX	FETCH_BOX	1	0.1815	s2	lab_1m
+s2_lab_1m_b03_t1	pipeline	1.2	True	Can you get the cup out of the box?	Can we get a card out of the box?	3	9	FETCH_BOX	FETCH_BOX	1	0.1908	s2	lab_1m
+s2_lab_1m_n05_t1	oracle		True		So, what's the situation?	5	0	EMPTY	UNKNOWN		0.3138	s2	lab_1m
+s2_lab_1m_n05_t1	pipeline	0.5	True			0	0	EMPTY	EMPTY	1	0.1452	s2	lab_1m
+s2_lab_1m_n05_t1	pipeline	0.8	True			0	0	EMPTY	EMPTY	1	0.1618	s2	lab_1m
+s2_lab_1m_n05_t1	pipeline	1.2	True			0	0	EMPTY	EMPTY	1	0.1395	s2	lab_1m
+s2_lab_1m_l05_t1	oracle		True	Lights off, please.	Lights off, please.	0	3	TURN_OFF_LIGHT	TURN_OFF_LIGHT		0.2564	s2	lab_1m
+s2_lab_1m_l05_t1	pipeline	0.5	True	Lights off, please.	Lights off, please.	0	3	TURN_OFF_LIGHT	TURN_OFF_LIGHT	1	0.1354	s2	lab_1m
+s2_lab_1m_l05_t1	pipeline	0.8	True	Lights off, please.	Lights off, please.	0	3	TURN_OFF_LIGHT	TURN_OFF_LIGHT	1	0.1611	s2	lab_1m
+s2_lab_1m_l05_t1	pipeline	1.2	True	Lights off, please.	Lights off, please.	0	3	TURN_OFF_LIGHT	TURN_OFF_LIGHT	1	0.1543	s2	lab_1m
+s3_lab_1m_t03_t1	oracle		True	Can you pick up the bottle from the desk?	Can you pick up the bottle from the desk?	0	9	FETCH_TABLE	FETCH_TABLE		0.4307	s3	lab_1m
+s3_lab_1m_t03_t1	pipeline	0.5	True	Can you pick up the bottle from the desk?	Can you pick up the bottle from the desk?	0	9	FETCH_TABLE	FETCH_TABLE	1	0.3438	s3	lab_1m
+s3_lab_1m_t03_t1	pipeline	0.8	True	Can you pick up the bottle from the desk?	Can you pick up the bottle from the desk?	0	9	FETCH_TABLE	FETCH_TABLE	1	0.3309	s3	lab_1m
+s3_lab_1m_t03_t1	pipeline	1.2	True	Can you pick up the bottle from the desk?	Can you pick up the bottle from the desk?	0	9	FETCH_TABLE	FETCH_TABLE	1	0.3441	s3	lab_1m
+s3_lab_1m_b02_t1	oracle		True	Bring me the bottle from the box.	Bring me the bottle from the box.	0	7	FETCH_BOX	FETCH_BOX		0.3847	s3	lab_1m
+s3_lab_1m_b02_t1	pipeline	0.5	True	Bring me the bottle from the box.	Yeah, it's okay.	7	7	FETCH_BOX	UNKNOWN	2	0.1268	s3	lab_1m
+s3_lab_1m_b02_t1	pipeline	0.8	True	Bring me the bottle from the box.	Yeah.	7	7	FETCH_BOX	UNKNOWN	2	0.1236	s3	lab_1m
+s3_lab_1m_b02_t1	pipeline	1.2	True	Bring me the bottle from the box.	Bring me the bottle from the box.	0	7	FETCH_BOX	FETCH_BOX	1	0.3081	s3	lab_1m
+s3_lab_1m_o06_t1	oracle		True	I will be right back.	I will be right back.	0	5	UNKNOWN	UNKNOWN		0.3086	s3	lab_1m
+s3_lab_1m_o06_t1	pipeline	0.5	True	I will be right back.	I will be right back.	0	5	UNKNOWN	UNKNOWN	1	0.228	s3	lab_1m
+s3_lab_1m_o06_t1	pipeline	0.8	True	I will be right back.	I will be right back.	0	5	UNKNOWN	UNKNOWN	1	0.2261	s3	lab_1m
+s3_lab_1m_o06_t1	pipeline	1.2	True	I will be right back.	I will be right back.	0	5	UNKNOWN	UNKNOWN	1	0.2331	s3	lab_1m
+s3_lab_1m_b05_t1	oracle		True	Go to the box.	Go to the box.	0	4	FETCH_BOX	FETCH_BOX		0.2867	s3	lab_1m
+s3_lab_1m_b05_t1	pipeline	0.5	True	Go to the box.	Go to the box.	0	4	FETCH_BOX	FETCH_BOX	1	0.2438	s3	lab_1m
+s3_lab_1m_b05_t1	pipeline	0.8	True	Go to the box.	Go to the box.	0	4	FETCH_BOX	FETCH_BOX	1	0.2762	s3	lab_1m
+s3_lab_1m_b05_t1	pipeline	1.2	True	Go to the box.	Go to the box.	0	4	FETCH_BOX	FETCH_BOX	1	0.269	s3	lab_1m
+s3_lab_1m_s02_t1	oracle		True	Stop, stop!	Stop stop.	0	2	STOP	STOP		0.3308	s3	lab_1m
+s3_lab_1m_s02_t1	pipeline	0.5	True	Stop, stop!	Stop. Stop.	0	2	STOP	STOP	1	0.1506	s3	lab_1m
+s3_lab_1m_s02_t1	pipeline	0.8	True	Stop, stop!	Stop. Stop.	0	2	STOP	STOP	1	0.1564	s3	lab_1m
+s3_lab_1m_s02_t1	pipeline	1.2	True	Stop, stop!	Stop. Stop.	0	2	STOP	STOP	1	0.2203	s3	lab_1m
+s3_lab_1m_s05_t1	oracle		True	Emergency stop.	And I said, emergency stop.	3	2	STOP	STOP		0.3206	s3	lab_1m
+s3_lab_1m_s05_t1	pipeline	0.5	True	Emergency stop.	Emergency stop.	0	2	STOP	STOP	1	0.3072	s3	lab_1m
+s3_lab_1m_s05_t1	pipeline	0.8	True	Emergency stop.	Emergency stop.	0	2	STOP	STOP	1	0.2906	s3	lab_1m
+s3_lab_1m_s05_t1	pipeline	1.2	True	Emergency stop.	Emergency stop.	0	2	STOP	STOP	1	0.3008	s3	lab_1m
+s3_lab_1m_t04_t1	oracle		True	Get the medicine from the table, please.	Get the medicine from the table, please.	0	7	FETCH_TABLE	FETCH_TABLE		0.3738	s3	lab_1m
+s3_lab_1m_t04_t1	pipeline	0.5	True	Get the medicine from the table, please.	Get the medicine from the table, please.	0	7	FETCH_TABLE	FETCH_TABLE	1	0.3612	s3	lab_1m
+s3_lab_1m_t04_t1	pipeline	0.8	True	Get the medicine from the table, please.	Get the medicine from the table, please.	0	7	FETCH_TABLE	FETCH_TABLE	1	0.3864	s3	lab_1m
+s3_lab_1m_t04_t1	pipeline	1.2	True	Get the medicine from the table, please.	Get the medicine from the table, please.	0	7	FETCH_TABLE	FETCH_TABLE	1	0.3661	s3	lab_1m
+s3_lab_1m_c02_t1	oracle		True	Thank you.		2	2	CONFIRM	EMPTY		0.3169	s3	lab_1m
+s3_lab_1m_c02_t1	pipeline	0.5	True	Thank you.	Thank you.	0	2	CONFIRM	CONFIRM	1	0.2594	s3	lab_1m
+s3_lab_1m_c02_t1	pipeline	0.8	True	Thank you.	Thank you.	0	2	CONFIRM	CONFIRM	1	0.2898	s3	lab_1m
+s3_lab_1m_c02_t1	pipeline	1.2	True	Thank you.	Thank you.	0	2	CONFIRM	CONFIRM	1	0.303	s3	lab_1m
+s3_lab_1m_n02_t1	oracle		True			0	0	EMPTY	EMPTY		0.3101	s3	lab_1m
+s3_lab_1m_n02_t1	pipeline	0.5	True		Yeah, I think we should outside.	6	0	EMPTY	UNKNOWN	1	0.3102	s3	lab_1m
+s3_lab_1m_n02_t1	pipeline	0.8	True		Yeah, I think we should outside.	6	0	EMPTY	UNKNOWN	1	0.295	s3	lab_1m
+s3_lab_1m_n02_t1	pipeline	1.2	True		Yeah, I think we should outside.	6	0	EMPTY	UNKNOWN	1	0.3045	s3	lab_1m
+s3_lab_1m_c05_t1	oracle		True	I am finished.	I am finished.	0	3	CONFIRM	CONFIRM		0.317	s3	lab_1m
+s3_lab_1m_c05_t1	pipeline	0.5	True	I am finished.	I am finished.	0	3	CONFIRM	CONFIRM	1	0.3009	s3	lab_1m
+s3_lab_1m_c05_t1	pipeline	0.8	True	I am finished.	I am finished.	0	3	CONFIRM	CONFIRM	1	0.3016	s3	lab_1m
+s3_lab_1m_c05_t1	pipeline	1.2	True	I am finished.	I am finished.	0	3	CONFIRM	CONFIRM	1	0.2999	s3	lab_1m
+s3_lab_1m_n04_t1	oracle		True		So I have to tell you.	6	0	EMPTY	UNKNOWN		0.3159	s3	lab_1m
+s3_lab_1m_n04_t1	pipeline	0.5	True		So I'll have to sell it.	7	0	EMPTY	UNKNOWN	1	0.3107	s3	lab_1m
+s3_lab_1m_n04_t1	pipeline	0.8	True		So I'll have to sell it.	7	0	EMPTY	UNKNOWN	1	0.3124	s3	lab_1m
+s3_lab_1m_n04_t1	pipeline	1.2	True		So I'll have to sell it.	7	0	EMPTY	UNKNOWN	1	0.3091	s3	lab_1m
+s3_lab_1m_o03_t1	oracle		True	Never mind.	Never mind.	0	2	UNKNOWN	UNKNOWN		0.2866	s3	lab_1m
+s3_lab_1m_o03_t1	pipeline	0.5	True	Never mind.	Never mind.	0	2	UNKNOWN	UNKNOWN	1	0.2316	s3	lab_1m
+s3_lab_1m_o03_t1	pipeline	0.8	True	Never mind.	Never mind.	0	2	UNKNOWN	UNKNOWN	1	0.2613	s3	lab_1m
+s3_lab_1m_o03_t1	pipeline	1.2	True	Never mind.	Never mind.	0	2	UNKNOWN	UNKNOWN	1	0.2706	s3	lab_1m
+s3_lab_1m_c01_t1	oracle		True	Okay.		1	1	CONFIRM	EMPTY		0.2593	s3	lab_1m
+s3_lab_1m_c01_t1	pipeline	0.5	True	Okay.		1	1	CONFIRM	EMPTY	1	0.2606	s3	lab_1m
+s3_lab_1m_c01_t1	pipeline	0.8	True	Okay.		1	1	CONFIRM	EMPTY	1	0.2522	s3	lab_1m
+s3_lab_1m_c01_t1	pipeline	1.2	True	Okay.		1	1	CONFIRM	EMPTY	1	0.2447	s3	lab_1m
+s3_lab_1m_c04_t1	oracle		True	Got it, thanks.	I think it's just like got it. Thanks.	6	3	CONFIRM	CONFIRM		0.2923	s3	lab_1m
+s3_lab_1m_c04_t1	pipeline	0.5	True	Got it, thanks.	Got it, thanks.	0	3	CONFIRM	CONFIRM	1	0.2627	s3	lab_1m
+s3_lab_1m_c04_t1	pipeline	0.8	True	Got it, thanks.	Got it, thanks.	0	3	CONFIRM	CONFIRM	1	0.2607	s3	lab_1m
+s3_lab_1m_c04_t1	pipeline	1.2	True	Got it, thanks.	Got it, thanks.	0	3	CONFIRM	CONFIRM	1	0.2675	s3	lab_1m
+s3_lab_1m_s03_t1	oracle		True	Halt.	It's not a good idea.	6	1	STOP	UNKNOWN		0.2437	s3	lab_1m
+s3_lab_1m_s03_t1	pipeline	0.5	True	Halt.	Oh.	1	1	STOP	UNKNOWN	1	0.0717	s3	lab_1m
+s3_lab_1m_s03_t1	pipeline	0.8	True	Halt.	Oh.	1	1	STOP	UNKNOWN	1	0.0759	s3	lab_1m
+s3_lab_1m_s03_t1	pipeline	1.2	True	Halt.	Oh.	1	1	STOP	UNKNOWN	1	0.0809	s3	lab_1m
+s3_lab_1m_o02_t1	oracle		True	How are you today?	How are you today?	0	4	UNKNOWN	UNKNOWN		0.2911	s3	lab_1m
+s3_lab_1m_o02_t1	pipeline	0.5	True	How are you today?	How are you today?	0	4	UNKNOWN	UNKNOWN	1	0.2812	s3	lab_1m
+s3_lab_1m_o02_t1	pipeline	0.8	True	How are you today?	How are you today?	0	4	UNKNOWN	UNKNOWN	1	0.2861	s3	lab_1m
+s3_lab_1m_o02_t1	pipeline	1.2	True	How are you today?	How are you today?	0	4	UNKNOWN	UNKNOWN	1	0.2801	s3	lab_1m
+s3_lab_1m_r05_t1	oracle		True	Get rid of the waste for me.	Get rid of the waste for me.	0	7	THROW_TRASH	THROW_TRASH		0.3164	s3	lab_1m
+s3_lab_1m_r05_t1	pipeline	0.5	True	Get rid of the waste for me.	Get rid of the waste for me.	0	7	THROW_TRASH	THROW_TRASH	1	0.2665	s3	lab_1m
+s3_lab_1m_r05_t1	pipeline	0.8	True	Get rid of the waste for me.	Get rid of the waste for me.	0	7	THROW_TRASH	THROW_TRASH	1	0.2627	s3	lab_1m
+s3_lab_1m_r05_t1	pipeline	1.2	True	Get rid of the waste for me.	Get rid of the waste for me.	0	7	THROW_TRASH	THROW_TRASH	1	0.263	s3	lab_1m
+s3_lab_1m_b03_t1	oracle		True	Can you get the cup out of the box?	Can you get the cup out of the box?	0	9	FETCH_BOX	FETCH_BOX		0.325	s3	lab_1m
+s3_lab_1m_b03_t1	pipeline	0.5	True	Can you get the cup out of the box?	Can you get the cup out of the box?	0	9	FETCH_BOX	FETCH_BOX	1	0.2708	s3	lab_1m
+s3_lab_1m_b03_t1	pipeline	0.8	True	Can you get the cup out of the box?	Can you get the cup out of the box?	0	9	FETCH_BOX	FETCH_BOX	1	0.2688	s3	lab_1m
+s3_lab_1m_b03_t1	pipeline	1.2	True	Can you get the cup out of the box?	Can you get the cup out of the box?	0	9	FETCH_BOX	FETCH_BOX	1	0.3108	s3	lab_1m
+s3_lab_1m_r03_t1	oracle		True	Can you empty the garbage?	Can you empty the garbage?	0	5	THROW_TRASH	THROW_TRASH		0.2844	s3	lab_1m
+s3_lab_1m_r03_t1	pipeline	0.5	True	Can you empty the garbage?	Can you empty the garbage?	0	5	THROW_TRASH	THROW_TRASH	1	0.262	s3	lab_1m
+s3_lab_1m_r03_t1	pipeline	0.8	True	Can you empty the garbage?	Can you empty the garbage?	0	5	THROW_TRASH	THROW_TRASH	1	0.2664	s3	lab_1m
+s3_lab_1m_r03_t1	pipeline	1.2	True	Can you empty the garbage?	Can you empty the garbage?	0	5	THROW_TRASH	THROW_TRASH	1	0.2645	s3	lab_1m
+s3_lab_1m_l04_t1	oracle		True	It is too bright, turn off the lights.	It is too bright. Turn off the lights.	0	8	TURN_OFF_LIGHT	TURN_OFF_LIGHT		0.3579	s3	lab_1m
+s3_lab_1m_l04_t1	pipeline	0.5	True	It is too bright, turn off the lights.	It is too bright. Turn off the lights.	0	8	TURN_OFF_LIGHT	TURN_OFF_LIGHT	1	0.3167	s3	lab_1m
+s3_lab_1m_l04_t1	pipeline	0.8	True	It is too bright, turn off the lights.	It is too bright. Turn off the lights.	0	8	TURN_OFF_LIGHT	TURN_OFF_LIGHT	1	0.3517	s3	lab_1m
+s3_lab_1m_l04_t1	pipeline	1.2	True	It is too bright, turn off the lights.	It is too bright. Turn off the lights.	0	8	TURN_OFF_LIGHT	TURN_OFF_LIGHT	1	0.3501	s3	lab_1m
+s3_lab_1m_r02_t1	oracle		True	Throw away the rubbish.	Throw away the rubbish.	0	4	THROW_TRASH	THROW_TRASH		0.2973	s3	lab_1m
+s3_lab_1m_r02_t1	pipeline	0.5	True	Throw away the rubbish.	Yeah.	4	4	THROW_TRASH	UNKNOWN	2	0.0925	s3	lab_1m
+s3_lab_1m_r02_t1	pipeline	0.8	True	Throw away the rubbish.	Throw away the rubbish.	0	4	THROW_TRASH	THROW_TRASH	1	0.2117	s3	lab_1m
+s3_lab_1m_r02_t1	pipeline	1.2	True	Throw away the rubbish.	Throw away the rubbish.	0	4	THROW_TRASH	THROW_TRASH	1	0.2016	s3	lab_1m
+s3_lab_1m_r04_t1	oracle		True	Please throw this in the trash.	Please throw this in the trash.	0	6	THROW_TRASH	THROW_TRASH		0.3167	s3	lab_1m
+s3_lab_1m_r04_t1	pipeline	0.5	True	Please throw this in the trash.	Please throw this in the trash.	0	6	THROW_TRASH	THROW_TRASH	1	0.2227	s3	lab_1m
+s3_lab_1m_r04_t1	pipeline	0.8	True	Please throw this in the trash.	Please throw this in the trash.	0	6	THROW_TRASH	THROW_TRASH	1	0.2224	s3	lab_1m
+s3_lab_1m_r04_t1	pipeline	1.2	True	Please throw this in the trash.	Please throw this in the trash.	0	6	THROW_TRASH	THROW_TRASH	1	0.2978	s3	lab_1m
+s3_lab_1m_r01_t1	oracle		True	Take out the trash.	Take out the trash.	0	4	THROW_TRASH	THROW_TRASH		0.272	s3	lab_1m
+s3_lab_1m_r01_t1	pipeline	0.5	True	Take out the trash.	What's the idea?	3	4	THROW_TRASH	UNKNOWN	1	0.2636	s3	lab_1m
+s3_lab_1m_r01_t1	pipeline	0.8	True	Take out the trash.	What's the idea?	3	4	THROW_TRASH	UNKNOWN	1	0.264	s3	lab_1m
+s3_lab_1m_r01_t1	pipeline	1.2	True	Take out the trash.	What's the idea?	3	4	THROW_TRASH	UNKNOWN	1	0.2745	s3	lab_1m
+s3_lab_1m_l02_t1	oracle		True	Please switch off the lights.	Please switch off the lights.	0	5	TURN_OFF_LIGHT	TURN_OFF_LIGHT		0.2789	s3	lab_1m
+s3_lab_1m_l02_t1	pipeline	0.5	True	Please switch off the lights.	Please switch off the lights.	0	5	TURN_OFF_LIGHT	TURN_OFF_LIGHT	1	0.1302	s3	lab_1m
+s3_lab_1m_l02_t1	pipeline	0.8	True	Please switch off the lights.	Please switch off the lights.	0	5	TURN_OFF_LIGHT	TURN_OFF_LIGHT	1	0.126	s3	lab_1m
+s3_lab_1m_l02_t1	pipeline	1.2	True	Please switch off the lights.	Please switch off the lights.	0	5	TURN_OFF_LIGHT	TURN_OFF_LIGHT	1	0.1847	s3	lab_1m
+s3_lab_1m_t06_t1	oracle		True	Hand me the snack lying on the table.	Hand me the snack lying on the table.	0	8	FETCH_TABLE	FETCH_TABLE		0.3439	s3	lab_1m
+s3_lab_1m_t06_t1	pipeline	0.5	True	Hand me the snack lying on the table.	Hand me the snack lying on the table.	0	8	FETCH_TABLE	FETCH_TABLE	1	0.1677	s3	lab_1m
+s3_lab_1m_t06_t1	pipeline	0.8	True	Hand me the snack lying on the table.	Hand me the snack lying on the table.	0	8	FETCH_TABLE	FETCH_TABLE	1	0.165	s3	lab_1m
+s3_lab_1m_t06_t1	pipeline	1.2	True	Hand me the snack lying on the table.	Hand me the snack lying on the table.	0	8	FETCH_TABLE	FETCH_TABLE	1	0.2367	s3	lab_1m
+s3_lab_1m_l01_t1	oracle		True	Turn off the light.	Turn off the lights.	1	4	TURN_OFF_LIGHT	TURN_OFF_LIGHT		0.2828	s3	lab_1m
+s3_lab_1m_l01_t1	pipeline	0.5	True	Turn off the light.	Turn off the lights.	1	4	TURN_OFF_LIGHT	TURN_OFF_LIGHT	1	0.2725	s3	lab_1m
+s3_lab_1m_l01_t1	pipeline	0.8	True	Turn off the light.	Turn off the lights.	1	4	TURN_OFF_LIGHT	TURN_OFF_LIGHT	1	0.271	s3	lab_1m
+s3_lab_1m_l01_t1	pipeline	1.2	True	Turn off the light.	Turn off the lights.	1	4	TURN_OFF_LIGHT	TURN_OFF_LIGHT	1	0.2716	s3	lab_1m
+s3_lab_1m_o04_t1	oracle		True	The weather is nice outside.	The weather is nice outside.	0	5	UNKNOWN	UNKNOWN		0.3102	s3	lab_1m
+s3_lab_1m_o04_t1	pipeline	0.5	True	The weather is nice outside.	The weather is nice outside.	0	5	UNKNOWN	UNKNOWN	1	0.2711	s3	lab_1m
+s3_lab_1m_o04_t1	pipeline	0.8	True	The weather is nice outside.	The weather is nice outside.	0	5	UNKNOWN	UNKNOWN	1	0.2955	s3	lab_1m
+s3_lab_1m_o04_t1	pipeline	1.2	True	The weather is nice outside.	The weather is nice outside.	0	5	UNKNOWN	UNKNOWN	1	0.2889	s3	lab_1m
+s3_lab_1m_t02_t1	oracle		True	Bring me the cup on the table.	Bring me the cup on the table.	0	7	FETCH_TABLE	FETCH_TABLE		0.3022	s3	lab_1m
+s3_lab_1m_t02_t1	pipeline	0.5	True	Bring me the cup on the table.	Bring me the cup on the table.	0	7	FETCH_TABLE	FETCH_TABLE	1	0.2116	s3	lab_1m
+s3_lab_1m_t02_t1	pipeline	0.8	True	Bring me the cup on the table.	Bring me the cup on the table.	0	7	FETCH_TABLE	FETCH_TABLE	1	0.2069	s3	lab_1m
+s3_lab_1m_t02_t1	pipeline	1.2	True	Bring me the cup on the table.	Bring me the cup on the table.	0	7	FETCH_TABLE	FETCH_TABLE	1	0.2603	s3	lab_1m
+s3_lab_1m_n05_t1	oracle		True		I would each each kind of.	6	0	EMPTY	UNKNOWN		0.3302	s3	lab_1m
+s3_lab_1m_n05_t1	pipeline	0.5	True			0	0	EMPTY	EMPTY	1	0.1466	s3	lab_1m
+s3_lab_1m_n05_t1	pipeline	0.8	True			0	0	EMPTY	EMPTY	1	0.1357	s3	lab_1m
+s3_lab_1m_n05_t1	pipeline	1.2	True			0	0	EMPTY	EMPTY	1	0.1416	s3	lab_1m
+s3_lab_1m_b01_t1	oracle		True	Fetch the pill bottle from the box.	Fetch the pill bottle from the box.	0	7	FETCH_BOX	FETCH_BOX		0.3038	s3	lab_1m
+s3_lab_1m_b01_t1	pipeline	0.5	True	Fetch the pill bottle from the box.	Fetch the Po bottle from the box.	1	7	FETCH_BOX	FETCH_BOX	1	0.2421	s3	lab_1m
+s3_lab_1m_b01_t1	pipeline	0.8	True	Fetch the pill bottle from the box.	Fetch the Po bottle from the box.	1	7	FETCH_BOX	FETCH_BOX	1	0.2479	s3	lab_1m
+s3_lab_1m_b01_t1	pipeline	1.2	True	Fetch the pill bottle from the box.	Fetch the Po bottle from the box.	1	7	FETCH_BOX	FETCH_BOX	1	0.2645	s3	lab_1m
+s3_lab_1m_o05_t1	oracle		True	Can you dance for me?	Can you dance for me?	0	5	UNKNOWN	UNKNOWN		0.3445	s3	lab_1m
+s3_lab_1m_o05_t1	pipeline	0.5	True	Can you dance for me?		5	5	UNKNOWN	EMPTY	2	0.1363	s3	lab_1m
+s3_lab_1m_o05_t1	pipeline	0.8	True	Can you dance for me?	Can you dance for me?	0	5	UNKNOWN	UNKNOWN	1	0.2726	s3	lab_1m
+s3_lab_1m_o05_t1	pipeline	1.2	True	Can you dance for me?	Can you dance for me?	0	5	UNKNOWN	UNKNOWN	1	0.3197	s3	lab_1m
+s3_lab_1m_b04_t1	oracle		True	Grab the medicine from the box, please.	Grab the medicine from the box, please.	0	7	FETCH_BOX	FETCH_BOX		0.3423	s3	lab_1m
+s3_lab_1m_b04_t1	pipeline	0.5	True	Grab the medicine from the box, please.	Grab the medicine from the box, please.	0	7	FETCH_BOX	FETCH_BOX	1	0.24	s3	lab_1m
+s3_lab_1m_b04_t1	pipeline	0.8	True	Grab the medicine from the box, please.	Grab the medicine from the box, please.	0	7	FETCH_BOX	FETCH_BOX	1	0.2495	s3	lab_1m
+s3_lab_1m_b04_t1	pipeline	1.2	True	Grab the medicine from the box, please.	Grab the medicine from the box, please.	0	7	FETCH_BOX	FETCH_BOX	1	0.2403	s3	lab_1m
+s3_lab_1m_c03_t1	oracle		True	Done.	So done.	1	1	CONFIRM	CONFIRM		0.2168	s3	lab_1m
+s3_lab_1m_c03_t1	pipeline	0.5	True	Done.	Done.	0	1	CONFIRM	CONFIRM	1	0.0717	s3	lab_1m
+s3_lab_1m_c03_t1	pipeline	0.8	True	Done.	Done.	0	1	CONFIRM	CONFIRM	1	0.0543	s3	lab_1m
+s3_lab_1m_c03_t1	pipeline	1.2	True	Done.	Done.	0	1	CONFIRM	CONFIRM	1	0.1254	s3	lab_1m
+s3_lab_1m_n03_t1	oracle		True		How was it next?	4	0	EMPTY	UNKNOWN		0.3127	s3	lab_1m
+s3_lab_1m_n03_t1	pipeline	0.5	True		And then you do next slide.	6	0	EMPTY	UNKNOWN	1	0.3113	s3	lab_1m
+s3_lab_1m_n03_t1	pipeline	0.8	True		And then you do next slide.	6	0	EMPTY	UNKNOWN	1	0.3008	s3	lab_1m
+s3_lab_1m_n03_t1	pipeline	1.2	True		And then you do next slide.	6	0	EMPTY	UNKNOWN	1	0.3299	s3	lab_1m
+s3_lab_1m_s01_t1	oracle		True	Stop.	Stop.	0	1	STOP	STOP		0.2437	s3	lab_1m
+s3_lab_1m_s01_t1	pipeline	0.5	True	Stop.	While he's writing.	3	1	STOP	UNKNOWN	1	0.2118	s3	lab_1m
+s3_lab_1m_s01_t1	pipeline	0.8	True	Stop.	While he's writing.	3	1	STOP	UNKNOWN	1	0.2095	s3	lab_1m
+s3_lab_1m_s01_t1	pipeline	1.2	True	Stop.	While he's writing.	3	1	STOP	UNKNOWN	1	0.2127	s3	lab_1m
+s3_lab_1m_b06_t1	oracle		True	I need the snack that is in the box.	I need the snack that is in the box.	0	9	FETCH_BOX	FETCH_BOX		0.3273	s3	lab_1m
+s3_lab_1m_b06_t1	pipeline	0.5	True	I need the snack that is in the box.	I need the snack that is in the box.	0	9	FETCH_BOX	FETCH_BOX	1	0.3097	s3	lab_1m
+s3_lab_1m_b06_t1	pipeline	0.8	True	I need the snack that is in the box.	I need the snack that is in the box.	0	9	FETCH_BOX	FETCH_BOX	1	0.3111	s3	lab_1m
+s3_lab_1m_b06_t1	pipeline	1.2	True	I need the snack that is in the box.	I need the snack that is in the box.	0	9	FETCH_BOX	FETCH_BOX	1	0.2989	s3	lab_1m
+s3_lab_1m_t05_t1	oracle		True	Go to the table.	Go to the table.	0	4	FETCH_TABLE	FETCH_TABLE		0.2685	s3	lab_1m
+s3_lab_1m_t05_t1	pipeline	0.5	True	Go to the table.	Go to the table.	0	4	FETCH_TABLE	FETCH_TABLE	1	0.1985	s3	lab_1m
+s3_lab_1m_t05_t1	pipeline	0.8	True	Go to the table.	Go to the table.	0	4	FETCH_TABLE	FETCH_TABLE	1	0.2151	s3	lab_1m
+s3_lab_1m_t05_t1	pipeline	1.2	True	Go to the table.	Go to the table.	0	4	FETCH_TABLE	FETCH_TABLE	1	0.2033	s3	lab_1m
+s3_lab_1m_s04_t1	oracle		True	Cancel that.	And uh I'm gonna cancel that.	4	2	STOP	STOP		0.2438	s3	lab_1m
+s3_lab_1m_s04_t1	pipeline	0.5	True	Cancel that.	cancel that.	0	2	STOP	STOP	1	0.0876	s3	lab_1m
+s3_lab_1m_s04_t1	pipeline	0.8	True	Cancel that.	cancel that.	0	2	STOP	STOP	1	0.0915	s3	lab_1m
+s3_lab_1m_s04_t1	pipeline	1.2	True	Cancel that.	cancel that.	0	2	STOP	STOP	1	0.0889	s3	lab_1m
+s3_lab_1m_l05_t1	oracle		True	Lights off, please.	Lights off, please.	0	3	TURN_OFF_LIGHT	TURN_OFF_LIGHT		0.2579	s3	lab_1m
+s3_lab_1m_l05_t1	pipeline	0.5	True	Lights off, please.	Lights off, please.	0	3	TURN_OFF_LIGHT	TURN_OFF_LIGHT	1	0.2107	s3	lab_1m
+s3_lab_1m_l05_t1	pipeline	0.8	True	Lights off, please.	Lights off, please.	0	3	TURN_OFF_LIGHT	TURN_OFF_LIGHT	1	0.195	s3	lab_1m
+s3_lab_1m_l05_t1	pipeline	1.2	True	Lights off, please.	Lights off, please.	0	3	TURN_OFF_LIGHT	TURN_OFF_LIGHT	1	0.2387	s3	lab_1m
+s3_lab_1m_t01_t1	oracle		True	Fetch the pill bottle from the table.	Oh, that's the pill bottle from the table.	3	7	FETCH_TABLE	FETCH_TABLE		0.3119	s3	lab_1m
+s3_lab_1m_t01_t1	pipeline	0.5	True	Fetch the pill bottle from the table.	That's the pill bottle from the table.	2	7	FETCH_TABLE	FETCH_TABLE	1	0.2998	s3	lab_1m
+s3_lab_1m_t01_t1	pipeline	0.8	True	Fetch the pill bottle from the table.	That's the pill bottle from the table.	2	7	FETCH_TABLE	FETCH_TABLE	1	0.3121	s3	lab_1m
+s3_lab_1m_t01_t1	pipeline	1.2	True	Fetch the pill bottle from the table.	That's the pill bottle from the table.	2	7	FETCH_TABLE	FETCH_TABLE	1	0.299	s3	lab_1m
+s3_lab_1m_o01_t1	oracle		True	What time is it?	What time is it?	0	4	UNKNOWN	UNKNOWN		0.2405	s3	lab_1m
+s3_lab_1m_o01_t1	pipeline	0.5	True	What time is it?	What time is it?	0	4	UNKNOWN	UNKNOWN	1	0.2133	s3	lab_1m
+s3_lab_1m_o01_t1	pipeline	0.8	True	What time is it?	What time is it?	0	4	UNKNOWN	UNKNOWN	1	0.2138	s3	lab_1m
+s3_lab_1m_o01_t1	pipeline	1.2	True	What time is it?	What time is it?	0	4	UNKNOWN	UNKNOWN	1	0.2258	s3	lab_1m
+s3_lab_1m_l03_t1	oracle		True	Can you turn the lamp off?	Can you turn the lamp off?	0	6	TURN_OFF_LIGHT	TURN_OFF_LIGHT		0.2825	s3	lab_1m
+s3_lab_1m_l03_t1	pipeline	0.5	True	Can you turn the lamp off?	Can you turn the lamp off?	0	6	TURN_OFF_LIGHT	TURN_OFF_LIGHT	1	0.2809	s3	lab_1m
+s3_lab_1m_l03_t1	pipeline	0.8	True	Can you turn the lamp off?	Can you turn the lamp off?	0	6	TURN_OFF_LIGHT	TURN_OFF_LIGHT	1	0.2756	s3	lab_1m
+s3_lab_1m_l03_t1	pipeline	1.2	True	Can you turn the lamp off?	Can you turn the lamp off?	0	6	TURN_OFF_LIGHT	TURN_OFF_LIGHT	1	0.2832	s3	lab_1m
+s3_lab_1m_n01_t1	oracle		True			0	0	EMPTY	EMPTY		0.3212	s3	lab_1m
+s3_lab_1m_n01_t1	pipeline	0.5	True			0	0	EMPTY	EMPTY	1	0.309	s3	lab_1m
+s3_lab_1m_n01_t1	pipeline	0.8	True			0	0	EMPTY	EMPTY	1	0.3058	s3	lab_1m
+s3_lab_1m_n01_t1	pipeline	1.2	True			0	0	EMPTY	EMPTY	1	0.3046	s3	lab_1m
