@@ -1,0 +1,21 @@
+pid	kind	look	text	task
+te1	explicit	table	Fetch the bottle from the table.	FETCH_TABLE
+te2	explicit	table	Bring me the cup on the table.	FETCH_TABLE
+td1	deictic	table	Bring me that one.	FETCH_TABLE
+td2	deictic	table	Can I have that bottle?	FETCH_TABLE
+td3	deictic	table	Get me that, please.	FETCH_TABLE
+be1	explicit	box	Fetch the bottle from the box.	FETCH_BOX
+be2	explicit	box	Bring me the cup in the box.	FETCH_BOX
+bd1	deictic	box	Bring me that one.	FETCH_BOX
+bd2	deictic	box	Can I have that bottle?	FETCH_BOX
+bd3	deictic	box	Get me that, please.	FETCH_BOX
+le1	explicit	left	Turn off the light.	TURN_OFF_LIGHT
+le2	explicit	left	Lights off, please.	TURN_OFF_LIGHT
+ld1	deictic	left	Switch that off.	TURN_OFF_LIGHT
+re1	explicit	right	Take out the trash.	THROW_TRASH
+re2	explicit	right	Throw away the rubbish.	THROW_TRASH
+rd1	deictic	right	Throw that away.	THROW_TRASH
+ro1	at_robot	robot	Turn off the light.	TURN_OFF_LIGHT
+ro2	at_robot	robot	Take out the trash.	THROW_TRASH
+ro3	at_robot	robot	Fetch the bottle from the box.	FETCH_BOX
+ro4	at_robot	robot	Bring me that one.	UNKNOWN

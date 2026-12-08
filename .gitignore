@@ -75,3 +75,4 @@ Thumbs.db
 /voice/eval/data/
 /voice/models
 /gaze/models
+/eval/fusion/data/
