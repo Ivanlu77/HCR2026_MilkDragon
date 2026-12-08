@@ -1,62 +1,66 @@
-# 语音 / 视线 / 联动评测：报告图表
+# Voice, gaze and voice + gaze evaluation: report figures
 
-三组实验都在实验室进行，距离 0.5–1 m，每组 3 人。图由 [`make_figures.py`](make_figures.py) 根据各实验的 `summary.json` 生成；PNG 和 SVG 都在 [`figures/`](figures/)。须线均为 95% 区间。
+Evaluation by **Jay, Annable and Haiyi**, 8 December 2026.
 
-**结论：加入视线后，机器人选对任务的比例从 48% 提高到 63%（McNemar p = 0.022）。** 提升全部来自“那个”类请求：只用语音时为 0%，融合后为 46%（纠正 11 次，弄错 0 次）。如果语音没听懂时也让视线参与决定（融合+），总体正确率可以达到 80%。
+Three evaluations in the lab, 0.5–1 m from the robot, 3 people each. The figures are drawn by [`make_figures.py`](make_figures.py) from each evaluation's `summary.json`; PNG and SVG are in [`figures/`](figures/), and [`figures/index.html`](figures/index.html) shows them all on one page (open it from a local checkout). Whiskers are 95% intervals.
 
-## 1 语音 + 视线
+**Finding: with gaze added, the robot picks the right task 63% of the time instead of 48% (exact McNemar p = 0.022).** The gain comes from "that one" requests: 0% with voice alone, 46% fused (11 trials fixed, 0 broken). Letting gaze also decide when the words are not understood (fused+) reaches 80%.
 
-![图 5](figures/fig5_fusion_by_kind.png)
+## 1 Voice + gaze
 
-| 试验类型 | 次数 | 只用语音 | 只用视线 | 融合 | 融合+ |
+![Figure 5](figures/fig5_fusion_by_kind.png)
+
+| Trial kind | n | Voice only | Gaze only | Fused | Fused+ |
 |---|---:|---:|---:|---:|---:|
-| 明确指令 | 24 | 83 [64, 93] | 83 [64, 93] | 83 [64, 93] | 96 [80, 99] |
-| “那个”类 | 24 | 0 [0, 14] | 75 [55, 88] | 46 [28, 65] | 75 [55, 88] |
-| 看着机器人说 | 12 | 75 [47, 91] | 33 [14, 61] | 58 [32, 81] | 58 [32, 81] |
-| **总体** | 60 | 48 [36, 61] | 70 [57, 80] | 63 [51, 74] | 80 [68, 88] |
+| Explicit | 24 | 83 [64, 93] | 83 [64, 93] | 83 [64, 93] | 96 [80, 99] |
+| "That one" | 24 | 0 [0, 14] | 75 [55, 88] | 46 [28, 65] | 75 [55, 88] |
+| Looking at robot | 12 | 75 [47, 91] | 33 [14, 61] | 58 [32, 81] | 58 [32, 81] |
+| **All** | 60 | 48 [36, 61] | 70 [57, 80] | 63 [51, 74] | 80 [68, 88] |
 
-![图 6](figures/fig6_fusion_asr_effect.png)
+![Figure 6](figures/fig6_fusion_asr_effect.png)
 
-## 2 语音（Silero VAD + Parakeet）
+## 2 Voice (Silero VAD + Parakeet)
 
-![图 1](figures/fig1_voice_intent_by_category.png)
+![Figure 1](figures/fig1_voice_intent_by_category.png)
 
-| 类别 | 条数 | WER %（仅 ASR） | 意图 %（仅 ASR） | WER %（VAD+ASR） | 意图 %（VAD+ASR） |
+| Type | n | WER % (ASR only) | Intent % (ASR only) | WER % (VAD+ASR) | Intent % (VAD+ASR) |
 |---|---:|---:|---:|---:|---:|
-| 取物：桌子 | 18 | 12.7 | 100 | 13.5 | 94 |
-| 取物：箱子 | 18 | 13.2 | 89 | 20.2 | 83 |
-| 关灯 | 15 | 24.4 | 93 | 19.2 | 93 |
-| 扔垃圾 | 15 | 21.8 | 93 | 19.2 | 73 |
-| 无关句子 | 18 | 8.0 | 100 | 5.3 | 100 |
-| 停止（单词） | 15 | 91.7 | 73 | 104.2 | 53 |
-| 确认词（单词） | 15 | 86.7 | 53 | 66.7 | 60 |
-| **全部** | 129 | 35.6 | 80.6 | 29.6 | 76.0 |
+| Fetch: table | 18 | 12.7 | 100 | 13.5 | 94 |
+| Fetch: box | 18 | 13.2 | 89 | 20.2 | 83 |
+| Light off | 15 | 24.4 | 93 | 19.2 | 93 |
+| Trash | 15 | 21.8 | 93 | 19.2 | 73 |
+| Unrelated | 18 | 8.0 | 100 | 5.3 | 100 |
+| Stop (one word) | 15 | 91.7 | 73 | 104.2 | 53 |
+| Confirm (one word) | 15 | 86.7 | 53 | 66.7 | 60 |
+| **All** | 129 | 35.6 | 80.6 | 29.6 | 76.0 |
 
-![图 2](figures/fig2_voice_end_silence.png)
+![Figure 2](figures/fig2_voice_end_silence.png)
 
-## 3 视线
+## 3 Gaze
 
-![图 3](figures/fig3_gaze_confusion.png)
+![Figure 3](figures/fig3_gaze_confusion.png)
 
-![图 4](figures/fig4_gaze_accuracy.png)
+![Figure 4](figures/fig4_gaze_accuracy.png)
 
-| | 正确/次数 | 判定正确率 % |
+| | Correct | Decision accuracy % |
 |---|---:|---:|
-| 灯开关（左） | 15/15 | 100.0 [80, 100] |
-| 桌子 | 15/15 | 100.0 [80, 100] |
-| 箱子 | 12/15 | 80.0 [55, 93] |
-| 垃圾桶（右） | 14/15 | 93.3 [70, 99] |
-| 被试 p1 | 19/20 | 95.0 [76, 99] |
-| 被试 p2 | 20/20 | 100.0 [84, 100] |
-| 被试 p3 | 17/20 | 85.0 [64, 95] |
-| **总体** | 56/60 | 93.3 [84, 97] |
+| Light switch (left) | 15/15 | 100.0 [80, 100] |
+| Table | 15/15 | 100.0 [80, 100] |
+| Box | 12/15 | 80.0 [55, 93] |
+| Bin (right) | 14/15 | 93.3 [70, 99] |
+| Person p1 | 19/20 | 95.0 [76, 99] |
+| Person p2 | 20/20 | 100.0 [84, 100] |
+| Person p3 | 17/20 | 85.0 [64, 95] |
+| **All** | 56/60 | 93.3 [84, 97] |
 
-## 写报告时要说明的限制
+## Limitations to state in the report
 
-- 联动实验的 3 组都没有为每个人单独做眼睛标定，用的是上一个人的标定（录音脚本已修复）。f3 看桌子的 5 次全被判成箱子。按人分，融合规则的正确率是 f1 80%、f2 65%、f3 45%。
-- 机器人在提示音结束后才开始听。f3 常在提示音结束前开口，句子开头被切掉。
-- 实验室比较嘈杂，录音底噪中位数约 −37 dBFS，部分转写里混进了旁人的话。
-- 视线单独测试时，60% 的试验在提示发出前被试已经看着目标，所以不报告反应时间。
-- 每个条件只有 3 人，置信区间较宽。
+- The three voice + gaze sessions had no per-person eye calibration; each used the previous person's (the recorder now calibrates by default). All 5 of f3's table looks read as box. Fused accuracy by person: f1 80%, f2 65%, f3 45%.
+- The robot listens only after its beep. f3 often started before the beep ended, cutting off the start of the command.
+- The lab was busy (median noise floor about −37 dBFS); some transcripts include other people's speech.
+- In the gaze-only trials, 60% of people were already looking at the target before the cue, so no reaction time is reported.
+- Only 3 people per condition, so the intervals are wide.
 
-数据来源：`voice/eval/results/scripted_20261208_150405`、`gaze/eval/results/20261208_145452`、`eval/fusion/results/20261208_152834`。
+## Data
+
+Recordings and per-frame gaze logs are in the repo: `voice/eval/data/`, `gaze/eval/data/`, `eval/fusion/data/`. Results: `voice/eval/results/scripted_20261208_150405`, `gaze/eval/results/20261208_145452`, `eval/fusion/results/20261208_152834`. Speakers and participants are identified only by ids (s1–s3, p1–p3, f1–f3).

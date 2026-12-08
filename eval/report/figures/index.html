@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Voice and gaze evaluation</title>
+<meta name="claude:search" content="A report page of evaluation charts for a home robot's speech recognition, gaze detection and their combination. Six figures with their data tables: intent accuracy by command type, VAD silence trade-off, gaze confusion matrix and accuracy, and task accuracy of voice, gaze and fused decisions. Laid out like a newspaper graphics page, with key figures on top and caveats below.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Libre+Franklin:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+/* VOICE work: a results page shown to the team before it goes into the report
+   IDEA a newspaper graphics desk page: the finding as headline, figures with their numbers, fine rules
+   PICTURE the fusion chart (fig 5) large in the first screen; the other five figures below, each with its table
+   COLOUR pale pink ground, ink, teal for links and section rules, claret for the one caveat block
+   TYPE Libre Franklin 800 for titles and figures + Libre Franklin for text
+   LAYOUT laptop: headline and four key figures, then fig 5 full width; sections as figure + text columns. phone: one column */
+:root{color-scheme:light dark;--bg:light-dark(#ffe3dc,#1c1512);--ink:light-dark(#1a1817,#f3ebe7);--ink2:light-dark(#5a524f,#b9aca6);--rule:light-dark(#e8c4ba,#4a3a34);--teal:light-dark(#0d7680,#4fb8c0);--claret:light-dark(#990f3d,#e0607f);--panel:light-dark(#fff6f3,#261c18)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.6 "Libre Franklin",system-ui,sans-serif;overflow-x:clip}
+.wrap{max-width:1240px;margin:0 auto;padding:0 max(4vw,16px)}
+header{padding:clamp(28px,4vw,52px) 0 18px;border-bottom:2px solid var(--ink)}
+h1{font:800 clamp(28px,3.6vw,44px)/1.1 "Libre Franklin",sans-serif;letter-spacing:-.02em;margin:0 0 12px;text-wrap:balance;max-width:26em}
+.by{margin:10px 0 0;font-size:15px;font-weight:600}
+.lede{font-size:17px;color:var(--ink2);margin:0;max-width:62em}
+.keys{display:grid;grid-template-columns:repeat(auto-fit,minmax(13em,1fr));gap:0;border-bottom:1px solid var(--rule)}
+.key{padding:16px 18px 16px 0;border-right:1px solid var(--rule)}
+.key:last-child{border-right:0}
+.key b{display:block;font:800 clamp(30px,3.4vw,40px)/1.05 "Libre Franklin",sans-serif;letter-spacing:-.02em;white-space:nowrap}
+.key b small{font-size:.55em;font-weight:600;color:var(--ink2)}
+.key span{font-size:14px;color:var(--ink2)}
+nav{display:flex;flex-wrap:wrap;gap:6px 18px;padding:12px 0;font-size:15px}
+nav a,a{color:var(--teal)}
+section{padding:28px 0 8px;border-top:1px solid var(--rule)}
+h2{font:800 clamp(22px,2.4vw,28px)/1.2 "Libre Franklin",sans-serif;letter-spacing:-.01em;margin:0 0 6px}
+h2 small{display:block;font:400 15px/1.5 "Libre Franklin",sans-serif;color:var(--ink2);letter-spacing:0;margin-top:4px}
+.row{display:grid;grid-template-columns:minmax(0,1.45fr) minmax(0,1fr);gap:28px;align-items:start;margin:18px 0 26px}
+.row.wide{grid-template-columns:minmax(0,1fr)}
+figure{margin:0;background:#fff;border:1px solid var(--rule);padding:10px}
+figure img{display:block;width:100%;height:auto}
+figcaption{font-size:14px;color:#5a524f;padding:8px 2px 2px}
+.text p{margin:0 0 12px}
+.text ul{margin:0 0 12px;padding-left:1.2em}
+.text li{margin-bottom:6px}
+details{margin-top:10px}
+summary{cursor:pointer;color:var(--teal);font-size:15px;padding:6px 0;min-height:44px;display:flex;align-items:center}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:14px;margin:6px 0 4px}
+th{text-align:left;font-weight:700;border-bottom:2px solid var(--ink);padding:6px 8px;white-space:nowrap}
+td{border-bottom:1px solid var(--rule);padding:6px 8px;font-variant-numeric:tabular-nums}
+td+td,th+th{text-align:right}
+td small{color:var(--ink2);white-space:nowrap}
+.caveat{background:var(--panel);border-left:4px solid var(--claret);padding:14px 18px;margin:18px 0}
+.caveat h3{margin:0 0 6px;font-size:17px;color:var(--claret)}
+.caveat ul{margin:0;padding-left:1.2em}
+code{font-size:14px;overflow-wrap:anywhere}
+pre{background:var(--panel);border:1px solid var(--rule);padding:12px 14px;overflow-x:auto;font-size:14px;line-height:1.5}
+footer{padding:20px 0 40px;color:var(--ink2);font-size:14px;border-top:2px solid var(--ink);margin-top:20px}
+@media(max-width:860px){.row{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:600px){.key{border-right:0;border-bottom:1px solid var(--rule)}table{font-size:13px}th,td{padding:5px 4px}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+<h1>With gaze added, the robot picks the right task 63% of the time instead of 48%</h1>
+<p class="lede">Three evaluations in the lab, 0.5–1 m from the robot, 3 people each. Voice alone handles full commands well and one-word commands badly. Gaze alone picks the right one of four regions 93.3% of the time. Together, under the robot's current rule, "that one" requests go from 0% to 46% right; with a revised rule, 80% of all trials are right.</p>
+<p class="by">By Jay, Annable and Haiyi · 8 December 2026</p>
+</header>
+<div class="keys">
+<div class="key"><b>80.6<small>%</small></b><span>voice intent accuracy (ASR only, 129 takes); word error rate 29.6% through VAD + ASR</span></div>
+<div class="key"><b>93.3<small>%</small></b><span>gaze decisions right (2 s hold, 60 trials)</span></div>
+<div class="key"><b>48 → 63<small>%</small></b><span>task accuracy, voice only → fused (McNemar p = 0.022)</span></div>
+<div class="key"><b>80<small>%</small></b><span>fused+: gaze also decides when the words are not understood</span></div>
+</div>
+<nav class="scroll"><a href="#fusion">Voice + gaze</a><a href="#voice">Voice</a><a href="#gaze">Gaze</a><a href="#caveats">Limitations</a><a href="#reproduce">Reproduce</a></nav>
+
+<section id="fusion">
+<h2>Voice + gaze: the look supplies the place the words leave out<small>Figures 5 and 6 · 3 people × 20 trials, audio and gaze recorded together</small></h2>
+<div class="row wide">
+<figure><img src="fig5_fusion_by_kind.png" alt="Task accuracy of four arms across three trial kinds"><figcaption>Figure 5. Task accuracy of the four arms by trial kind.</figcaption></figure>
+</div>
+<div class="row">
+<div class="text">
+<p><b>Explicit commands</b> (place or task said): all four arms score the same, so adding gaze costs nothing.</p>
+<p><b>"That one" requests</b> ("Bring me that one"): voice alone gets none right. The robot's rule uses the look only for the table and the box, so "Switch that off" and "Throw that away" still fail; fused+ lifts that limit.</p>
+<p><b>Talking while looking at the robot</b> is the main risk. From where people stand, the robot is in front of the table, so the look reads as table or box, and "Bring me that one" becomes a fetch where the right answer is to ask.</p>
+<details><summary>Show the data</summary><div class="scroll"><table class=""><thead><tr><th>Trial kind</th><th>n</th><th>Voice only</th><th>Gaze only</th><th>Fused</th><th>Fused+</th></tr></thead><tbody><tr><td>Explicit</td><td>24</td><td>83 <small>[64, 93]</small></td><td>83 <small>[64, 93]</small></td><td>83 <small>[64, 93]</small></td><td>96 <small>[80, 99]</small></td></tr><tr><td>"That one"</td><td>24</td><td>0 <small>[0, 14]</small></td><td>75 <small>[55, 88]</small></td><td>46 <small>[28, 65]</small></td><td>75 <small>[55, 88]</small></td></tr><tr><td>Looking at robot</td><td>12</td><td>75 <small>[47, 91]</small></td><td>33 <small>[14, 61]</small></td><td>58 <small>[32, 81]</small></td><td>58 <small>[32, 81]</small></td></tr><tr><td><b>All</b></td><td>60</td><td>48 <small>[36, 61]</small></td><td>70 <small>[57, 80]</small></td><td>63 <small>[51, 74]</small></td><td>80 <small>[68, 88]</small></td></tr></tbody></table></div><div class="scroll"><table class=""><thead><tr><th>Comparison (same trials)</th><th>Fixed</th><th>Broken</th><th>p (exact McNemar)</th></tr></thead><tbody><tr><td>Fused vs voice, all</td><td>11</td><td>2</td><td>0.0225</td></tr><tr><td>Fused vs voice, "that one"</td><td>11</td><td>0</td><td>0.000977</td></tr><tr><td>Fused vs voice, looking at robot</td><td>0</td><td>2</td><td>0.5</td></tr><tr><td>Fused+ vs voice, all</td><td>22</td><td>3</td><td>0.000157</td></tr><tr><td>Ignoring looks across the robot vs fused</td><td>2</td><td>3</td><td>1</td></tr></tbody></table></div><div class="scroll"><table class=""><thead><tr><th>Arm</th><th>ASR transcript %</th><th>Reference text %</th></tr></thead><tbody><tr><td>Voice only</td><td>48</td><td>60</td></tr><tr><td>Fused</td><td>63</td><td>75</td></tr><tr><td>Fused+</td><td>80</td><td>85</td></tr></tbody></table></div></details>
+</div>
+<figure><img src="fig6_fusion_asr_effect.png" alt="Accuracy from ASR transcripts against reference text"><figcaption>Figure 6. Speech-recognition errors cost about 10–15 points.</figcaption></figure>
+</div>
+</section>
+
+<section id="voice">
+<h2>Voice: full commands are recognised well; single words and nearby talk are the weak points<small>Figures 1 and 2 · Silero VAD + Parakeet TDT 0.6B, 3 speakers × 43 prompts</small></h2>
+<div class="row">
+<figure><img src="fig1_voice_intent_by_category.png" alt="Intent accuracy by command type"><figcaption>Figure 1. Intent accuracy by command type, ASR only and VAD + ASR.</figcaption></figure>
+<div class="text">
+<p>Commands that name a place or task are almost always understood. Stop and confirm words are single words and do worse; on the robot they go to the KWS keyword spotter, not to Parakeet.</p>
+<p>Most word errors are <b>insertions</b>: other people talking nearby are transcribed too. Two in three of the 15 noise-only takes came out as text.</p>
+<details><summary>Show the data</summary><div class="scroll"><table class=""><thead><tr><th>Type</th><th>n</th><th>WER % (ASR only)</th><th>Intent % (ASR only)</th><th>WER % (VAD+ASR)</th><th>Intent % (VAD+ASR)</th></tr></thead><tbody><tr><td>Fetch: table</td><td>18</td><td>12.7</td><td>100 <small>[100, 100]</small></td><td>13.5</td><td>94 <small>[83, 100]</small></td></tr><tr><td>Fetch: box</td><td>18</td><td>13.2</td><td>89 <small>[72, 100]</small></td><td>20.2</td><td>83 <small>[61, 100]</small></td></tr><tr><td>Light off</td><td>15</td><td>24.4</td><td>93 <small>[80, 100]</small></td><td>19.2</td><td>93 <small>[80, 100]</small></td></tr><tr><td>Trash</td><td>15</td><td>21.8</td><td>93 <small>[80, 100]</small></td><td>19.2</td><td>73 <small>[53, 93]</small></td></tr><tr><td>Unrelated</td><td>18</td><td>8.0</td><td>100 <small>[100, 100]</small></td><td>5.3</td><td>100 <small>[100, 100]</small></td></tr><tr><td>Stop (one word)</td><td>15</td><td>91.7</td><td>73 <small>[53, 93]</small></td><td>104.2</td><td>53 <small>[27, 80]</small></td></tr><tr><td>Confirm (one word)</td><td>15</td><td>86.7</td><td>53 <small>[27, 80]</small></td><td>66.7</td><td>60 <small>[33, 87]</small></td></tr><tr><td><b>All</b></td><td>129</td><td><b>35.6</b></td><td><b>80.6</b></td><td><b>29.6</b></td><td><b>76.0</b></td></tr></tbody></table></div><div class="scroll"><table class=""><thead><tr><th>Speaker</th><th>n</th><th>WER % (ASR only)</th><th>Intent %</th></tr></thead><tbody><tr><td>s1</td><td>43</td><td>40.0</td><td>79.1</td></tr><tr><td>s2</td><td>43</td><td>42.8</td><td>76.7</td></tr><tr><td>s3</td><td>43</td><td>23.9</td><td>86.0</td></tr></tbody></table></div></details>
+</div>
+</div>
+<div class="row">
+<figure><img src="fig2_voice_end_silence.png" alt="Word error rate, delay and noise given text at END_SILENCE 0.5, 0.8 and 1.2 s"><figcaption>Figure 2. The VAD end-of-speech silence trade-off.</figcaption></figure>
+<div class="text">
+<p>From 0.5 s to 1.2 s the word error rate barely moves while the delay grows from 0.5 s to 1.2 s; noise is turned into text slightly less often. The robot's 0.8 s is a fair middle.</p>
+<details><summary>Show the data</summary><div class="scroll"><table class=""><thead><tr><th>END_SILENCE</th><th>WER %</th><th>Intent %</th><th>Delay s</th><th>Noise given text %</th><th>Split in parts %</th></tr></thead><tbody><tr><td>0.5 s</td><td>31.1</td><td>76.7</td><td>0.52</td><td>60</td><td>6.2</td></tr><tr><td>0.8 s (robot)</td><td>29.6</td><td>76.0</td><td>0.82</td><td>60</td><td>3.9</td></tr><tr><td>1.2 s</td><td>29.8</td><td>79.1</td><td>1.20</td><td>53</td><td>1.6</td></tr></tbody></table></div></details>
+</div>
+</div>
+</section>
+
+<section id="gaze">
+<h2>Gaze: the box is the hardest of the four regions<small>Figures 3 and 4 · 3 people × 20 trials, decided after a 2 s hold as on the robot</small></h2>
+<div class="row">
+<figure><img src="fig3_gaze_confusion.png" alt="Confusion matrix of gaze decisions"><figcaption>Figure 3. Gaze decisions.</figcaption></figure>
+<figure><img src="fig4_gaze_accuracy.png" alt="Gaze accuracy by region and by person"><figcaption>Figure 4. Accuracy by region and by person.</figcaption></figure>
+</div>
+<div class="text">
+<p>Three of the four errors are on the box. The one judged as table (p1) read table for the whole trial: a border error, and the table/box border in <code>field.json</code> was never measured on site. Looking left or right turns the head far enough that the face is often lost; the decision then holds through the rule that keeps a side region while the face is lost.</p>
+<details><summary>Show the data</summary><div class="scroll"><table class=""><thead><tr><th></th><th>Correct</th><th>Decision accuracy %</th><th>Frame accuracy %</th><th>Eyes / head / no face %</th></tr></thead><tbody><tr><td>Light switch (left)</td><td>15/15</td><td>100.0 <small>[80, 100]</small></td><td>100.0</td><td>11 / 64 / 25</td></tr><tr><td>Table</td><td>15/15</td><td>100.0 <small>[80, 100]</small></td><td>96.6</td><td>83 / 12 / 6</td></tr><tr><td>Box</td><td>12/15</td><td>80.0 <small>[55, 93]</small></td><td>77.5</td><td>83 / 10 / 8</td></tr><tr><td>Bin (right)</td><td>14/15</td><td>93.3 <small>[70, 99]</small></td><td>89.1</td><td>15 / 63 / 22</td></tr><tr><td>Person p1</td><td>19/20</td><td>95.0 <small>[76, 99]</small></td><td>95.0</td><td>54 / 42 / 5</td></tr><tr><td>Person p2</td><td>20/20</td><td>100.0 <small>[84, 100]</small></td><td>98.4</td><td>63 / 36 / 2</td></tr><tr><td>Person p3</td><td>17/20</td><td>85.0 <small>[64, 95]</small></td><td>79.0</td><td>28 / 33 / 39</td></tr><tr><td><b>All</b></td><td>56/60</td><td>93.3 <small>[84, 97]</small></td><td>90.8</td><td>48 / 37 / 15</td></tr></tbody></table></div></details>
+</div>
+</section>
+
+<section id="caveats">
+<div class="caveat">
+<h3>Limitations to state in the report</h3>
+<ul>
+<li><b>The three voice + gaze sessions had no per-person eye calibration</b>; each used the previous person's (the recorder now calibrates by default). It hurt f3 most: all 5 table looks read as box. Fused accuracy by person: f1 80%, f2 65%, f3 45%.</li>
+<li>The robot listens only after its beep. f3 often started before the beep ended, cutting off the start of the command, as would happen on the robot.</li>
+<li>The lab was busy (median noise floor about −37 dBFS); some transcripts include other people's speech.</li>
+<li>In the gaze-only trials, 60% of people were already looking at the target before the cue, so no reaction time is reported.</li>
+<li>Only 3 people per condition, so intervals are wide; whiskers are 95% intervals.</li>
+</ul>
+</div>
+</section>
+
+<section id="reproduce">
+<h2>Reproduce<small>Branch <code>eval/voice-asr</code>; recordings are in each <code>data/</code> folder</small></h2>
+<pre>voice/eval/eval.sh run scripted --end-silence 0.5 0.8 1.2   # voice
+gaze/eval/eval.sh score                                      # gaze
+eval/fusion/eval.sh score                                    # voice + gaze
+python eval/report/make_figures.py                           # the six figures (PNG + SVG)</pre>
+</section>
+<footer>Evaluation by Jay, Annable and Haiyi. Data: <code>voice/eval/results/scripted_20261208_150405</code>, <code>gaze/eval/results/20261208_145452</code>, <code>eval/fusion/results/20261208_152834</code>. Every number on this page is generated from those result files.</footer>
+</div>
+</body>
+</html>
