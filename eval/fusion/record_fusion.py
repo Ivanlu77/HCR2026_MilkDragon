@@ -53,6 +53,8 @@ def main():
     ap.add_argument("--mic-rate", type=int, default=SAMPLE_RATE)
     ap.add_argument("--channel", type=int, default=0)
     ap.add_argument("--no-beep", action="store_true")
+    ap.add_argument("--no-calibrate", action="store_true",
+                    help="skip the eye calibration (each person's eyes differ: without it the last person's is used)")
     ap.add_argument("--only", nargs="*", help="only these prompt ids or kinds")
     ap.add_argument("--seed", default=None)
     args = ap.parse_args()
@@ -88,6 +90,14 @@ def main():
     print("Tell the person: for each one, I tell you where to look and what to say. Look there first, wait for "
           "the beep, then say it while still looking there.")
     input("Press Enter to start ")
+    if not args.no_calibrate:
+        poller.set("calibrate")
+        input("   TELL THEM >>> look into the camera lens. Enter once they do: ")
+        time.sleep(0.5)
+        gaze.post("/calibrate")
+        time.sleep(2.0)
+        print("   eyes calibrated")
+        session["calibrated_at"] = round(time.time(), 3)
 
     trials = []
     i = 0
