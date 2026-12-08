@@ -1,0 +1,44 @@
+pid	category	state	text
+b01	fetch_box	LISTENING	Fetch the pill bottle from the box.
+b02	fetch_box	LISTENING	Bring me the bottle from the box.
+b03	fetch_box	LISTENING	Can you get the cup out of the box?
+b04	fetch_box	LISTENING	Grab the medicine from the box, please.
+b05	fetch_box	LISTENING	Go to the box.
+b06	fetch_box	LISTENING	I need the snack that is in the box.
+t01	fetch_table	LISTENING	Fetch the pill bottle from the table.
+t02	fetch_table	LISTENING	Bring me the cup on the table.
+t03	fetch_table	LISTENING	Can you pick up the bottle from the desk?
+t04	fetch_table	LISTENING	Get the medicine from the table, please.
+t05	fetch_table	LISTENING	Go to the table.
+t06	fetch_table	LISTENING	Hand me the snack lying on the table.
+l01	light	LISTENING	Turn off the light.
+l02	light	LISTENING	Please switch off the lights.
+l03	light	LISTENING	Can you turn the lamp off?
+l04	light	LISTENING	It is too bright, turn off the lights.
+l05	light	LISTENING	Lights off, please.
+r01	trash	LISTENING	Take out the trash.
+r02	trash	LISTENING	Throw away the rubbish.
+r03	trash	LISTENING	Can you empty the garbage?
+r04	trash	LISTENING	Please throw this in the trash.
+r05	trash	LISTENING	Get rid of the waste for me.
+s01	stop	LISTENING	Stop.
+s02	stop	LISTENING	Stop, stop!
+s03	stop	LISTENING	Halt.
+s04	stop	LISTENING	Cancel that.
+s05	stop	LISTENING	Emergency stop.
+c01	confirm	WAIT_TAKE	Okay.
+c02	confirm	WAIT_TAKE	Thank you.
+c03	confirm	WAIT_LOAD	Done.
+c04	confirm	WAIT_TAKE	Got it, thanks.
+c05	confirm	WAIT_LOAD	I am finished.
+o01	other	LISTENING	What time is it?
+o02	other	LISTENING	How are you today?
+o03	other	LISTENING	Never mind.
+o04	other	LISTENING	The weather is nice outside.
+o05	other	LISTENING	Can you dance for me?
+o06	other	LISTENING	I will be right back.
+n01	noise	LISTENING	[stay silent]
+n02	noise	LISTENING	[stay silent]
+n03	noise	LISTENING	[cough once]
+n04	noise	LISTENING	[clap twice]
+n05	noise	LISTENING	[tap the table a few times]

@@ -1,0 +1,44 @@
+{
+  "set": "scripted",
+  "started": "20261208_142350",
+  "args": {
+    "set": "scripted",
+    "modes": [
+      "oracle",
+      "pipeline"
+    ],
+    "end_silence": [
+      0.5,
+      0.8,
+      1.2
+    ],
+    "threads": 2,
+    "repeat": 3,
+    "tag": "",
+    "no_verify": false
+  },
+  "model_load_s": 1.67,
+  "live_config": {
+    "END_SILENCE": 0.8,
+    "min_speech_duration": 0.25,
+    "max_speech_duration": 10.0,
+    "BLOCK_SIZE": 1280,
+    "SAMPLE_RATE": 16000,
+    "ASR_THREADS": 2
+  },
+  "git_commit": "a099dc49807696f8ac3be7c3eec180bc086e57f7",
+  "git_branch": "eval/voice-asr",
+  "git_dirty": true,
+  "python": "3.12.3",
+  "sherpa_onnx": "2.0.3",
+  "platform": "Linux-7.0.0-44-generic-x86_64-with-glibc2.39",
+  "machine": "x86_64",
+  "cpu": "AMD Ryzen 7 7840HS w/ Radeon 780M Graphics",
+  "models_sha256_16": {
+    "silero_vad.onnx": "9e2449e1087496d8",
+    "encoder.int8.onnx": "92a10bd9c23936ea",
+    "decoder.int8.onnx": "4d097bae3bac5c96",
+    "joiner.int8.onnx": "77a29f3e5ac7d370"
+  },
+  "finished": "20261208_142556"
+}

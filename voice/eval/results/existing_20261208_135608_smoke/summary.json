@@ -1,0 +1,76 @@
+{
+  "run": "existing_20261208_135608_smoke",
+  "set": "existing",
+  "git_commit": "a099dc49807696f8ac3be7c3eec180bc086e57f7",
+  "references_verified": 0,
+  "references_total": 53,
+  "include_unverified": true,
+  "skipped_ids": [],
+  "groups": {
+    "oracle": {
+      "n": 53,
+      "ref_words": 245,
+      "wer": 0.08163265306122448,
+      "wer_ci": [
+        0.0322452636968766,
+        0.14118364418938306
+      ],
+      "cer": 0.07462686567164178,
+      "sub": 0.036734693877551024,
+      "del": 0.02857142857142857,
+      "ins": 0.0163265306122449,
+      "ser": 0.16981132075471697,
+      "ser_ci": [
+        0.07547169811320754,
+        0.2830188679245283
+      ],
+      "intent_acc": 0.9622641509433962,
+      "intent_acc_ci": [
+        0.9056603773584906,
+        1.0
+      ],
+      "keyword_recall": 1.0,
+      "keywords": 51,
+      "online_agreement": 0.8301886792452831,
+      "decode_s_median": 0.1356,
+      "decode_s_p90": 0.35144000000000014,
+      "rtf_median": 0.075,
+      "empty_ref_n": 7,
+      "false_text_rate": 0.14285714285714285
+    },
+    "pipeline@0.8s": {
+      "n": 53,
+      "ref_words": 245,
+      "wer": 0.42448979591836733,
+      "wer_ci": [
+        0.32089396766169154,
+        0.5374703490342256
+      ],
+      "cer": 0.38899253731343286,
+      "sub": 0.11020408163265306,
+      "del": 0.2979591836734694,
+      "ins": 0.0163265306122449,
+      "ser": 0.7924528301886793,
+      "ser_ci": [
+        0.6792452830188679,
+        0.8867924528301887
+      ],
+      "intent_acc": 0.8301886792452831,
+      "intent_acc_ci": [
+        0.7358490566037735,
+        0.9245283018867925
+      ],
+      "keyword_recall": 0.6862745098039216,
+      "keywords": 51,
+      "online_agreement": 0.20754716981132076,
+      "decode_s_median": 0.1233,
+      "decode_s_p90": 0.32844,
+      "rtf_median": 0.08095,
+      "empty_ref_n": 7,
+      "false_text_rate": 0.2857142857142857,
+      "no_segment_rate": 0.05660377358490566,
+      "multi_segment_rate": 0.0,
+      "eos_latency_s_median": null
+    }
+  }
+}

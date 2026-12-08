@@ -1,0 +1,107 @@
+id	mode	end_silence	verified	ref	hyp	errors	ref_words	intent_ref	intent_hyp	n_segments	decode_s	speaker	condition
+20261201_144812	oracle		False	Go to the table.	Go to the table.	0	4	FETCH_TABLE	FETCH_TABLE		0.112		
+20261201_144812	pipeline	0.8	False	Go to the table.	to the table.	1	4	FETCH_TABLE	FETCH_TABLE	1	0.0947		
+20261201_144918	oracle		False	Go to the box.	Go to the box.	0	4	FETCH_BOX	FETCH_BOX		0.0865		
+20261201_144918	pipeline	0.8	False	Go to the box.	To the box.	1	4	FETCH_BOX	FETCH_BOX	1	0.0888		
+20261201_154117	oracle		False	Go through the box.	Go through the box.	0	4	FETCH_BOX	FETCH_BOX		0.082		
+20261201_154117	pipeline	0.8	False	Go through the box.	the box.	2	4	FETCH_BOX	FETCH_BOX	1	0.078		
+20261201_154544	oracle		False	the box	the box	0	2	FETCH_BOX	FETCH_BOX		0.0742		
+20261201_154544	pipeline	0.8	False	the box		2	2	FETCH_BOX	EMPTY	0	0.0		
+20261202_142532	oracle		False	Go bring me the pill from inside the box.	Go bring me the pill from inside the box.	0	9	FETCH_BOX	FETCH_BOX		0.1937		
+20261202_142532	pipeline	0.8	False	Go bring me the pill from inside the box.	Lord bring me the pill from inside the box.	1	9	FETCH_BOX	FETCH_BOX	1	0.1777		
+20261202_142804	oracle		False	Help me and see the trash. Help me empty the trash.	Help me and see the trash. Help me and see the trash.	2	11	THROW_TRASH	THROW_TRASH		0.6014		
+20261202_142804	pipeline	0.8	False	Help me and see the trash. Help me empty the trash.	Help me and see the trash.	5	11	THROW_TRASH	THROW_TRASH	1	0.5432		
+20261202_143218	oracle		False	Help me empty the trash.	Help me empty the trash.	0	5	THROW_TRASH	THROW_TRASH		0.1215		
+20261202_143218	pipeline	0.8	False	Help me empty the trash.	me empty the trash.	1	5	THROW_TRASH	THROW_TRASH	1	0.1198		
+20261202_143455	oracle		False	Turn off the lights.	Turn off the lights.	0	4	TURN_OFF_LIGHT	TURN_OFF_LIGHT		0.1571		
+20261202_143455	pipeline	0.8	False	Turn off the lights.	The lights of the	4	4	TURN_OFF_LIGHT	TURN_OFF_LIGHT	1	0.1455		
+20261202_143624	oracle		False	Pick up the pill bottle from the table.	Pick up the pill bottle from the table.	0	8	FETCH_TABLE	FETCH_TABLE		0.2146		
+20261202_143624	pipeline	0.8	False	Pick up the pill bottle from the table.	Up the pill bottle from the table.	1	8	FETCH_TABLE	FETCH_TABLE	1	0.2014		
+20261202_144002	oracle		False	Go to the table.	Go to the table.	0	4	FETCH_TABLE	FETCH_TABLE		0.0813		
+20261202_144002	pipeline	0.8	False	Go to the table.	the table.	2	4	FETCH_TABLE	FETCH_TABLE	1	0.0701		
+20261202_144109	oracle		False	Like a time limit decreasing as possible.	Like a I'm limited deeply.	5	7	UNKNOWN	UNKNOWN		0.324		
+20261202_144109	pipeline	0.8	False	Like a time limit decreasing as possible.	the time limit decreases possible.	4	7	UNKNOWN	UNKNOWN	1	0.3293		
+20261204_215931	oracle		False	Go through the box.	Go through the box.	0	4	FETCH_BOX	FETCH_BOX		0.0989		
+20261204_215931	pipeline	0.8	False	Go through the box.	Go through the box.	0	4	FETCH_BOX	FETCH_BOX	1	0.0944		
+20261204_223240	oracle		False			0	0	EMPTY	EMPTY		0.1447		
+20261204_223240	pipeline	0.8	False		Yeah.	1	0	EMPTY	UNKNOWN	1	0.061		
+20261204_224632	oracle		False	Go to the box.	Go to the box.	0	4	FETCH_BOX	FETCH_BOX		0.0924		
+20261204_224632	pipeline	0.8	False	Go to the box.	To the box.	1	4	FETCH_BOX	FETCH_BOX	1	0.0862		
+20261204_225041	oracle		False	What do you mean? Who's gonna be?	What do you mean? Who's gonna be?	0	7	UNKNOWN	UNKNOWN		0.318		
+20261204_225041	pipeline	0.8	False	What do you mean? Who's gonna be?	What if you meet that human? Who's gonna be?	4	7	UNKNOWN	UNKNOWN	1	0.325		
+20261204_225052	oracle		False			0	0	EMPTY	EMPTY		0.3097		
+20261204_225052	pipeline	0.8	False			0	0	EMPTY	EMPTY	1	0.2988		
+20261204_225656	oracle		False	She'll have good time.	She'll be sorry.	3	4	UNKNOWN	UNKNOWN		0.1697		
+20261204_225656	pipeline	0.8	False	She'll have good time.	She'll be sorry.	3	4	UNKNOWN	UNKNOWN	1	0.1375		
+20261204_225709	oracle		False			0	0	EMPTY	EMPTY		0.4817		
+20261204_225709	pipeline	0.8	False			0	0	EMPTY	EMPTY	1	0.431		
+20261204_225721	oracle		False			0	0	EMPTY	EMPTY		0.5389		
+20261204_225721	pipeline	0.8	False			0	0	EMPTY	EMPTY	1	0.5281		
+20261206_161000	oracle		False		To the table.	3	0	EMPTY	FETCH_TABLE		0.2216		
+20261206_161000	pipeline	0.8	False			0	0	EMPTY	EMPTY	1	0.2071		
+20261206_161055	oracle		False	Yeah.	Table.	1	1	UNKNOWN	FETCH_TABLE		0.0711		
+20261206_161055	pipeline	0.8	False	Yeah.	Yeah.	0	1	UNKNOWN	UNKNOWN	1	0.0606		
+20261206_161104	oracle		False	Go to the table.	Go to the table.	0	4	FETCH_TABLE	FETCH_TABLE		0.1396		
+20261206_161104	pipeline	0.8	False	Go to the table.	Go to the table.	0	4	FETCH_TABLE	FETCH_TABLE	1	0.1233		
+20261206_161201	oracle		False			0	0	EMPTY	EMPTY		0.0571		
+20261206_161201	pipeline	0.8	False			0	0	EMPTY	EMPTY	0	0.0		
+20261206_161208	oracle		False	Go to the table.	Go to the table.	0	4	FETCH_TABLE	FETCH_TABLE		0.0916		
+20261206_161208	pipeline	0.8	False	Go to the table.	to the table.	1	4	FETCH_TABLE	FETCH_TABLE	1	0.0844		
+20261206_161320	oracle		False	Evol.	Evol.	0	1	UNKNOWN	UNKNOWN		0.0573		
+20261206_161320	pipeline	0.8	False	Evol.		1	1	UNKNOWN	EMPTY	0	0.0		
+20261206_161327	oracle		False	Go to the table.	Go to the table.	0	4	FETCH_TABLE	FETCH_TABLE		0.0954		
+20261206_161327	pipeline	0.8	False	Go to the table.	Go to the table.	0	4	FETCH_TABLE	FETCH_TABLE	1	0.0998		
+20261206_161530	oracle		False	table go to the table	table go to the table	0	5	FETCH_TABLE	FETCH_TABLE		0.1344		
+20261206_161530	pipeline	0.8	False	table go to the table	table. Go to the table.	0	5	FETCH_TABLE	FETCH_TABLE	1	0.1386		
+20261206_161820	oracle		False	Go to the table.	Go to the table.	0	4	FETCH_TABLE	FETCH_TABLE		0.0989		
+20261206_161820	pipeline	0.8	False	Go to the table.	Table.	3	4	FETCH_TABLE	FETCH_TABLE	1	0.0637		
+20261206_163311	oracle		False	Go to the table.	Go to the table.	0	4	FETCH_TABLE	FETCH_TABLE		0.0954		
+20261206_163311	pipeline	0.8	False	Go to the table.	the table.	2	4	FETCH_TABLE	FETCH_TABLE	1	0.0858		
+20261206_163508	oracle		False	to the goes to the table.	to the goes to the table.	0	6	FETCH_TABLE	FETCH_TABLE		0.1216		
+20261206_163508	pipeline	0.8	False	to the goes to the table.	go to the table.	3	6	FETCH_TABLE	FETCH_TABLE	1	0.1234		
+20261206_163642	oracle		False	Go to the box.	Go to the box.	0	4	FETCH_BOX	FETCH_BOX		0.0921		
+20261206_163642	pipeline	0.8	False	Go to the box.	To the box.	1	4	FETCH_BOX	FETCH_BOX	1	0.0774		
+20261206_163831	oracle		False	Take out the trash.	Take out the trash.	0	4	THROW_TRASH	THROW_TRASH		0.092		
+20261206_163831	pipeline	0.8	False	Take out the trash.	the trash.	2	4	THROW_TRASH	THROW_TRASH	1	0.0844		
+20261207_132155	oracle		False	What do you mean by the significance of the	What do you mean by the significance?	2	9	UNKNOWN	UNKNOWN		0.4376		
+20261207_132155	pipeline	0.8	False	What do you mean by the significance of the		9	9	UNKNOWN	EMPTY	1	0.2926		
+20261207_132304	oracle		False	I was like, oh my god, I need a baby.	I was like, oh my god, I need a baby.	0	10	UNKNOWN	UNKNOWN		0.2681		
+20261207_132304	pipeline	0.8	False	I was like, oh my god, I need a baby.	I should have made a video of you.	9	10	UNKNOWN	UNKNOWN	1	0.2424		
+20261207_132349	oracle		False	Hey. Hey. Hey.	Hey. Hey. Hey.	0	3	UNKNOWN	UNKNOWN		0.1653		
+20261207_132349	pipeline	0.8	False	Hey. Hey. Hey.	Hey. Hey.	1	3	UNKNOWN	UNKNOWN	1	0.123		
+20261207_132415	oracle		False	So the group was talking about the data.	So it was talking about the data.	2	8	UNKNOWN	UNKNOWN		0.4912		
+20261207_132415	pipeline	0.8	False	So the group was talking about the data.	So it's probably another individual.	7	8	UNKNOWN	UNKNOWN	1	0.481		
+20261207_133309	oracle		False			0	0	EMPTY	EMPTY		0.2077		
+20261207_133309	pipeline	0.8	False		Okay.	1	0	EMPTY	UNKNOWN	1	0.2049		
+20261207_144410	oracle		False	Maybe it just goes into the box.	Maybe it just goes into the box.	0	7	FETCH_BOX	FETCH_BOX		0.2127		
+20261207_144410	pipeline	0.8	False	Maybe it just goes into the box.		7	7	FETCH_BOX	EMPTY	1	0.2113		
+20261207_144422	oracle		False	At the bottom.	At the bottom.	0	3	UNKNOWN	UNKNOWN		0.1188		
+20261207_144422	pipeline	0.8	False	At the bottom.	Yeah.	3	3	UNKNOWN	UNKNOWN	1	0.1115		
+20261207_144434	oracle		False	Go to the box.	Go to the box.	0	4	CONFIRM	CONFIRM		0.0836		
+20261207_144434	pipeline	0.8	False	Go to the box.	to the box.	1	4	CONFIRM	UNKNOWN	1	0.0739		
+20261207_144508	oracle		False	Take the pill bottle from the box.	Take the pill bottle from the box.	0	7	FETCH_BOX	FETCH_BOX		0.1356		
+20261207_144508	pipeline	0.8	False	Take the pill bottle from the box.	Take the pill bottle from the box.	0	7	FETCH_BOX	FETCH_BOX	1	0.1513		
+20261207_144540	oracle		False	Fetch the pill bottle from the box.	Fetch the pill bottle from the box.	0	7	FETCH_BOX	FETCH_BOX		0.1451		
+20261207_144540	pipeline	0.8	False	Fetch the pill bottle from the box.	The pill bottle from the box.	1	7	FETCH_BOX	FETCH_BOX	1	0.1401		
+20261207_145030	oracle		False	Fetched the pill bottle from the box.	Fetched the pill bottle from the box.	0	7	FETCH_BOX	FETCH_BOX		0.141		
+20261207_145030	pipeline	0.8	False	Fetched the pill bottle from the box.	The pill bottle from the box.	1	7	FETCH_BOX	FETCH_BOX	1	0.1356		
+20261207_145227	oracle		False	Fetched the bottle from the box.	Fetch the bottle from the box.	1	6	FETCH_BOX	FETCH_BOX		0.1407		
+20261207_145227	pipeline	0.8	False	Fetched the bottle from the box.	The button from the box.	2	6	FETCH_BOX	FETCH_BOX	1	0.1262		
+20261207_145601	oracle		False	Pick up the pill bottle from the box.	Pick up the pill bottle from the box.	0	8	FETCH_BOX	FETCH_BOX		0.1637		
+20261207_145601	pipeline	0.8	False	Pick up the pill bottle from the box.	up the pill bottle from the box.	1	8	FETCH_BOX	FETCH_BOX	1	0.1567		
+20261207_145806	oracle		False	Oh shit. I forgot. Sorry, sir. Yeah, I need to put a bottle on the table.	Oh shit. I forgot. Sorry, sir. Yeah, I need to put a bottle on the table.	0	16	FETCH_TABLE	FETCH_TABLE		0.3583		
+20261207_145806	pipeline	0.8	False	Oh shit. I forgot. Sorry, sir. Yeah, I need to put a bottle on the table.	I forgot. Sorry, sir. Yeah, I need to put a bottle on the table.	2	16	FETCH_TABLE	FETCH_TABLE	1	0.3586		
+20261207_145824	oracle		False	Fetch the bottle from the table.	Fetch the bottle from the table.	0	6	FETCH_TABLE	FETCH_TABLE		0.1525		
+20261207_145824	pipeline	0.8	False	Fetch the bottle from the table.	the bottle from the table.	1	6	FETCH_TABLE	FETCH_TABLE	1	0.1584		
+20261207_150102	oracle		False	No.	No.	0	1	UNKNOWN	UNKNOWN		0.1288		
+20261207_150102	pipeline	0.8	False	No.	Milk.	1	1	UNKNOWN	UNKNOWN	1	0.0793		
+20261207_150139	oracle		False	Throw out the trash.	Throw out the trash.	0	4	THROW_TRASH	THROW_TRASH		0.0896		
+20261207_150139	pipeline	0.8	False	Throw out the trash.	The trash.	2	4	THROW_TRASH	THROW_TRASH	1	0.0823		
+20261207_150412	oracle		False	Grab the bottle from the box.	Grab the bottle from the box.	0	6	FETCH_BOX	FETCH_BOX		0.1323		
+20261207_150412	pipeline	0.8	False	Grab the bottle from the box.	The bottle from the box.	1	6	FETCH_BOX	FETCH_BOX	1	0.1121		
+20261207_150612	oracle		False	From the table.	From the table.	0	3	FETCH_TABLE	FETCH_TABLE		0.0762		
+20261207_150612	pipeline	0.8	False	From the table.	Yeah.	3	3	FETCH_TABLE	UNKNOWN	1	0.0534		
+20261207_150622	oracle		False	Also, from the books.	From the books.	1	4	UNKNOWN	UNKNOWN		0.1417		
+20261207_150622	pipeline	0.8	False	Also, from the books.	From the books.	1	4	UNKNOWN	UNKNOWN	1	0.1363		
+20261207_150707	oracle		False	bottle from the box.	bottle from the box.	0	4	FETCH_BOX	FETCH_BOX		0.0938		
+20261207_150707	pipeline	0.8	False	bottle from the box.		4	4	FETCH_BOX	EMPTY	1	0.0886		

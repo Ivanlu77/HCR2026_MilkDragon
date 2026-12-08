@@ -70,3 +70,8 @@ Thumbs.db
 
 # Arm policy checkpoints (large; copied in by hand)
 /checkpoints/
+
+# Voice evaluation: audio (shared separately, see voice/eval/README.md); models linked from the main checkout
+/voice/eval/data/
+/voice/models
+/gaze/models
