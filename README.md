@@ -146,6 +146,7 @@ account aliases and final responsibilities before submission.
 | `MichaelWu678` | Gaze integration, region selection and voice/gaze task selection |
 | `milk-drag` | Voice/wake integration, thresholds, Jetson runtime and idle resource handling |
 | `Sachinator12` | Object-identification models and functionality |
+| `SImoNJess` | Speech-to-task pipeline, LLM task parser and command-recognition evaluation |
 | `BalanceRobotDev` | Appears in history; owned components still need confirmation |
 
 Still needed: results for the other modules and human-user study; full hardware
