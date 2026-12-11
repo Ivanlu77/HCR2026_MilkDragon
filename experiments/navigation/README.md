@@ -37,3 +37,7 @@ All scripts run with the system Python after
 
 Implementation and executable analysis tools are under [code/](../../code/experiments/navigation/scripts/).
 Run reproduction commands from the repository root; data and figures remain here.
+
+## Report supplementary conclusions
+
+See [REPORT_RESULTS.md](REPORT_RESULTS.md) for the former report appendix, with pose-estimator comparisons and supplementary costmap views. The original data and reproduction scripts listed above remain the primary navigation evidence.

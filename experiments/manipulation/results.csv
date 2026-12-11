@@ -1,0 +1,7 @@
+test,ACT_success,ACT_trials,SmolVLA_success,SmolVLA_trials,SA_ACT_success,SA_ACT_trials
+T1_table,7,20,20,20,16,20
+T2_box,7,20,7,20,12,20
+T3_bin,10,20,12,20,20,20
+T4_switch,0,10,0,10,4,10
+T1_position_grid,10,30,12,30,21,30
+T2_position_line,3,10,3,10,5,10
