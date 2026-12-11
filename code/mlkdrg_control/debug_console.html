@@ -1,0 +1,977 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MilkDragon console</title>
+<style>
+:root {
+  --bg: #f3f4f1; --panel: #ffffff; --line: #dfe1da; --ink: #1c211d;
+  --muted: #68706a; --accent: #1f6f5c; --accent-ink: #ffffff;
+  --ok: #2a8f5b; --warn: #c07a12; --error: #c5392f; --off: #a3a8a1;
+  --bp: #d23b30; --now: #e6f2ee; --done: #7c857e; --paused: #fbf0d6;
+  --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #131614; --panel: #1b1f1c; --line: #2c322e; --ink: #e7ebe6;
+    --muted: #8f9891; --accent: #4fb89c; --accent-ink: #0d1512;
+    --ok: #4cc083; --warn: #e0a440; --error: #ee6a5f; --off: #5c645e;
+    --bp: #f0584c; --now: #1c2f29; --done: #7d867f; --paused: #3a3118;
+  }
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0; background: var(--bg); color: var(--ink);
+  font: 14px/1.5 system-ui, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif;
+}
+header {
+  display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+  padding: 8px 14px; border-bottom: 1px solid var(--line); background: var(--panel);
+}
+h1 { font-size: 16px; margin: 0; letter-spacing: .02em; }
+h2 {
+  font-size: 12px; margin: 0 0 8px; color: var(--muted); font-weight: 600;
+  letter-spacing: .08em; flex: none;
+}
+.pill {
+  display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px;
+  border-radius: 99px; border: 1px solid var(--line); font-size: 12px;
+}
+.pill.armed { border-color: var(--error); color: var(--error); font-weight: 600; }
+.pill.dry { color: var(--muted); }
+.pill.btn { font: inherit; font-size: 12px; background: var(--bg); color: var(--ink); cursor: pointer; padding: 5px 12px; }
+.pill.btn:hover { border-color: var(--accent); }
+.spacer { flex: 1; }
+.dot { width: 9px; height: 9px; border-radius: 50%; background: var(--off); flex: none; }
+.dot.ok { background: var(--ok); } .dot.warn { background: var(--warn); }
+.dot.error { background: var(--error); }
+.help {
+  display: inline-grid; place-items: center; width: 15px; height: 15px; border-radius: 50%;
+  border: 1px solid var(--line); font-size: 10px; letter-spacing: 0; cursor: help; margin-left: 4px;
+}
+button.mini {
+  float: right; font: inherit; font-size: 11px; letter-spacing: 0; font-weight: 400; cursor: pointer;
+  border: 1px solid var(--line); background: transparent; color: var(--muted); border-radius: 6px; padding: 0 8px;
+}
+
+/* Narrow or short windows: the panels stack and the page scrolls. */
+main { display: grid; gap: 10px; padding: 10px 12px; grid-template-columns: minmax(0, 1fr); }
+section {
+  background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px;
+  display: flex; flex-direction: column; min-width: 0;
+}
+/* The connections drawer slides in over the page from the left. */
+#scrim { position: fixed; inset: 0; background: rgba(0, 0, 0, .28); z-index: 20; }
+#drawer {
+  position: fixed; top: 0; bottom: 0; left: 0; width: min(380px, 92vw); z-index: 21;
+  background: var(--panel); border-right: 1px solid var(--line); box-shadow: 4px 0 24px rgba(0, 0, 0, .18);
+  display: flex; flex-direction: column; transform: translateX(-105%); visibility: hidden;
+  transition: transform .18s ease, visibility .18s;
+}
+#drawer.open { transform: none; visibility: visible; }
+.drawer-head { display: flex; align-items: center; padding: 12px 16px; border-bottom: 1px solid var(--line); }
+.drawer-head h2 { flex: 1; margin: 0; font-size: 13px; color: var(--ink); }
+.drawer-head button { font: inherit; border: 0; background: transparent; color: var(--muted); cursor: pointer; padding: 2px 6px; }
+.drawer-body { flex: 1; overflow-y: auto; padding: 14px 16px; }
+.group + .group { margin-top: 16px; }
+.check { display: grid; grid-template-columns: 9px 1fr; gap: 2px 10px; padding: 6px 0; align-items: center; }
+.check + .check { border-top: 1px solid var(--line); }
+.check .name { font-weight: 500; }
+.check .detail { grid-column: 2; font-size: 12px; color: var(--muted); }
+.check.error .detail { color: var(--error); } .check.warn .detail { color: var(--warn); }
+.check .hint { grid-column: 2; font-size: 12px; color: var(--muted); word-break: break-all; }
+.summary { font-size: 12px; color: var(--muted); float: right; font-weight: 400; letter-spacing: 0; }
+
+.tabs { display: grid; grid-template-columns: repeat(2, 1fr); gap: 5px; margin: 6px 0; }
+.tabs button {
+  padding: 4px 4px; font-size: 13px; border: 1px solid var(--line); background: transparent; color: var(--ink);
+  border-radius: 8px; cursor: pointer; font: inherit;
+}
+.tabs button small { display: block; color: var(--muted); font-family: var(--mono); font-size: 10px; }
+.tabs button.on { border-color: var(--accent); background: var(--now); font-weight: 600; }
+.tabs button:disabled { opacity: .45; cursor: not-allowed; }
+.seg { display: inline-flex; margin-top: 5px; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.seg button { font: inherit; font-size: 12px; padding: 3px 12px; border: 0; background: transparent; color: var(--muted); cursor: pointer; }
+.seg button + button { border-left: 1px solid var(--line); }
+.seg button.on { background: var(--accent); color: var(--accent-ink); font-weight: 600; }
+.seg button:disabled { cursor: not-allowed; opacity: .6; }
+#understand .hint { font-size: 12px; color: var(--muted); }
+#object-wrap { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; margin-bottom: 4px; }
+.options { display: flex; flex-wrap: wrap; gap: 6px 18px; align-items: center; margin-bottom: 8px; font-size: 13px; }
+.options label { display: inline-flex; align-items: center; gap: 6px; }
+input[type=text], input[type=number] {
+  font: inherit; color: var(--ink); background: var(--bg); border: 1px solid var(--line);
+  border-radius: 6px; padding: 4px 8px;
+}
+input[type=number] { width: 72px; }
+input:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+.steps { border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.step {
+  display: grid; grid-template-columns: 30px 1fr auto; align-items: center; gap: 8px;
+  padding: 7px 10px 7px 4px; border-top: 1px solid var(--line); position: relative;
+}
+.step:first-child { border-top: 0; }
+.step.sep { border-top: 2px solid var(--line); }
+.step .gutter {
+  width: 30px; height: 26px; border: 0; background: transparent; cursor: pointer;
+  display: grid; place-items: center; padding: 0;
+}
+.step .gutter i {
+  width: 12px; height: 12px; border-radius: 50%; border: 1.5px solid var(--off); display: block;
+}
+.step .gutter:hover i { border-color: var(--bp); }
+.step.bp .gutter i { background: var(--bp); border-color: var(--bp); }
+.step .gutter:disabled { cursor: default; visibility: hidden; }
+.step .label b { font-family: var(--mono); font-weight: 600; font-size: 13px; }
+.step .label span { color: var(--muted); font-size: 12px; margin-left: 8px; }
+.step .label em { font-style: normal; color: var(--warn); font-size: 12px; display: block; }
+.step .side { font-size: 12px; color: var(--muted); display: flex; gap: 8px; align-items: center; }
+.step .side button {
+  font: inherit; font-size: 12px; border: 1px solid var(--line); background: transparent;
+  color: var(--muted); border-radius: 6px; padding: 1px 8px; cursor: pointer;
+}
+.step .side button.on { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+.step.skipped .label { opacity: .4; text-decoration: line-through; }
+.step.done .label b { color: var(--done); }
+.step.done .side::before { content: "✓ done"; color: var(--ok); }
+.step.now { background: var(--now); }
+.step.now .side::before { content: "▶ running"; color: var(--accent); font-weight: 600; }
+.step.paused { background: var(--paused); }
+.step.paused .side::before { content: "⏸ paused"; color: var(--warn); font-weight: 600; }
+.step.pending .label span { margin-left: 0; font-style: italic; }
+.step.failed .side::before { content: "✕ failed"; color: var(--error); font-weight: 600; }
+.legend { font-size: 12px; color: var(--muted); margin: 8px 2px 0; }
+.legend i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: var(--bp); vertical-align: -1px; }
+
+.bar { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; align-items: center; }
+.bar button {
+  font: inherit; font-weight: 600; padding: 9px 18px; border-radius: 8px; cursor: pointer;
+  border: 1px solid var(--line); background: transparent; color: var(--ink);
+}
+.bar button.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+.bar button.stop { border-color: var(--error); color: var(--error); }
+.bar button:disabled { opacity: .4; cursor: not-allowed; }
+.bar button[hidden] { display: none; }
+.notice { font-size: 12px; margin-top: 8px; color: var(--warn); min-height: 18px; }
+.notice.error { color: var(--error); }
+
+.state { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.state .big { font: 600 22px var(--mono); }
+.state .big.PAUSED { color: var(--warn); } .state .big.FAILED { color: var(--error); }
+.kv { display: grid; grid-template-columns: auto 1fr; gap: 2px 12px; font-size: 12px; margin-top: 8px; }
+.kv dt { color: var(--muted); } .kv dd { margin: 0; font-family: var(--mono); word-break: break-all; }
+.switch-card { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin-bottom: 10px; }
+.switch-card.plain { border: 0; padding: 0; margin: 0; }
+.switch-card .top { display: flex; align-items: center; gap: 10px; }
+.switch-card .top b { flex: 1; }
+.toggle {
+  width: 42px; height: 24px; border-radius: 99px; border: 0; background: var(--off); position: relative;
+  cursor: pointer; padding: 0; flex: none; transition: background .15s;
+}
+.toggle::after {
+  content: ""; position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%;
+  background: #fff; transition: left .15s;
+}
+.toggle.on { background: var(--accent); } .toggle.on::after { left: 21px; }
+.toggle:disabled { opacity: .5; cursor: not-allowed; }
+.switch-card .line { display: flex; align-items: center; gap: 8px; font-size: 12px; margin-top: 6px; }
+.switch-card .line.warn { color: var(--warn); } .switch-card .line.error { color: var(--error); }
+.switch-card .line.off { color: var(--muted); }
+.switch-card .kv { margin-top: 6px; }
+.switch-card .hint { font-size: 12px; color: var(--muted); margin-top: 6px; }
+.keys { display: grid; grid-template-columns: repeat(3, minmax(44px, 72px)); gap: 6px; margin-top: 10px; }
+.keys button {
+  height: 50px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--ink);
+  font: 600 14px var(--mono); cursor: pointer; padding: 0; line-height: 1.1; touch-action: none; user-select: none;
+}
+.keys button small { display: block; font: 10px system-ui, sans-serif; color: var(--muted); }
+.keys button.down { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+.keys button.down small { color: var(--accent-ink); }
+.keys.disabled { opacity: .45; }
+.keys.disabled button { cursor: not-allowed; }
+.speeds { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 10px; font-size: 12px; }
+.speeds label { display: inline-flex; align-items: center; gap: 6px; }
+.map-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+.map-col { display: flex; flex-direction: column; min-width: 0; }
+.map-wrap { position: relative; height: 420px; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: #cdcdcd; }
+#map { position: absolute; inset: 0; display: block; width: 100%; height: 100%; touch-action: none; cursor: grab; }
+#map.placing { cursor: crosshair; }
+.map-wrap .tools { position: absolute; top: 8px; right: 8px; display: flex; gap: 6px; }
+.map-wrap .tools button, .wp button {
+  font: inherit; font-size: 12px; border: 1px solid var(--line); background: var(--panel); color: var(--ink);
+  border-radius: 6px; padding: 2px 9px; cursor: pointer;
+}
+.map-wrap .tools label {
+  display: inline-flex; align-items: center; gap: 5px; font-size: 12px; padding: 2px 9px; border-radius: 6px;
+  border: 1px solid var(--line); background: var(--panel); cursor: pointer;
+}
+.map-wrap .tools label.none { color: var(--muted); }
+.cost-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 14px; font-size: 12px; color: var(--muted); margin-top: 6px; flex: none; }
+.cost-legend:empty { display: none; }
+.cost-legend i { display: inline-block; width: 12px; height: 12px; border-radius: 3px; vertical-align: -2px; margin-right: 5px; }
+.cost-legend i.ramp { width: 46px; background: linear-gradient(90deg, #0000ff, #ff0000); }
+.map-wrap .banner {
+  position: absolute; left: 8px; top: 8px; max-width: calc(100% - 215px); padding: 3px 10px; border-radius: 6px;
+  background: var(--panel); border: 1px solid var(--line); font-size: 12px;
+}
+.map-wrap .banner.placing { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+.map-wrap .banner:empty { display: none; }
+.wp { border: 1px solid var(--line); border-radius: 8px; padding: 6px 9px; margin-bottom: 6px; }
+.wp.placing { border-color: var(--accent); background: var(--now); }
+.wp .top { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; }
+.wp .top b { flex: 1 0 auto; }
+.wp .swatch { width: 11px; height: 11px; border-radius: 3px; flex: none; }
+.wp .where { font: 11px var(--mono); color: var(--muted); white-space: pre; }
+.wp .where.unset { color: var(--warn); font-family: inherit; }
+.wp .acts { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 5px; }
+.wp button.on { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+.wp button.go { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+.wp button.halt { border-color: var(--error); color: var(--error); font-weight: 600; }
+.wp.going { border-color: var(--accent); background: var(--now); }
+.wp .trip { font-size: 12px; margin-top: 3px; color: var(--accent); font-weight: 600; }
+.wp .trip.error { color: var(--error); font-weight: 400; }
+.set-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-bottom: 8px; font-size: 13px; flex: none; }
+.set-bar select, .set-bar button {
+  font: inherit; font-size: 13px; color: var(--ink); background: var(--bg); border: 1px solid var(--line);
+  border-radius: 6px; padding: 3px 9px;
+}
+.set-bar button { cursor: pointer; background: transparent; }
+.set-bar button:disabled { opacity: .4; cursor: not-allowed; }
+.set-bar span { color: var(--muted); font-size: 12px; }
+.wp button:disabled { opacity: .4; cursor: not-allowed; }
+#wp-file { word-break: break-all; }
+#log { height: 300px; overflow: auto; font: 12px/1.55 var(--mono); }
+#log div { white-space: pre-wrap; word-break: break-word; }
+#log .t { color: var(--muted); } #log .WARN { color: var(--warn); } #log .ERROR { color: var(--error); }
+#log .src { color: var(--muted); }
+/* A window that is large enough shows everything at once; long lists
+   scroll inside their panel. Kept last so it overrides the sizes above. */
+@media (min-width: 1100px) and (min-height: 600px) {
+  html, body { height: 100%; }
+  body { display: flex; flex-direction: column; overflow: hidden; }
+  header { flex: none; }
+  main {
+    flex: 1; min-height: 0;
+    grid-template-columns: 270px minmax(0, 1fr) minmax(340px, 26vw);
+    grid-template-rows: minmax(0, 2.7fr) minmax(0, 1fr);
+    grid-template-areas: "drive nav task" "status log task";
+  }
+  section { min-height: 0; overflow: hidden; }
+  section > * { flex-shrink: 0; }
+  #drive-panel { grid-area: drive; overflow-y: auto; }
+  #nav-panel { grid-area: nav; }
+  #task-panel { grid-area: task; }
+  #status-panel { grid-area: status; overflow-y: auto; }
+  #log-panel { grid-area: log; }
+  #task-panel .steps { flex: 0 1 auto; min-height: 80px; overflow-y: auto; }
+  .map-grid { flex: 1; min-height: 0; grid-template-columns: minmax(0, 1fr) 260px; grid-template-rows: minmax(0, 1fr); }
+  .map-col { min-height: 0; }
+  .map-wrap { flex: 1; height: auto; min-height: 0; }
+  .wp-col { min-height: 0; overflow-y: auto; }
+  #log { flex: 1; height: auto; min-height: 0; }
+}
+</style>
+</head>
+<body>
+<header>
+  <button class="pill btn" id="conn-btn" aria-expanded="false" aria-controls="drawer" title="Show the hardware and software connections"><span>☰</span><span class="dot"></span><span id="conn-text">Connections</span></button>
+  <h1>MilkDragon console</h1>
+  <span class="pill" id="link"><span class="dot"></span><span>Connecting</span></span>
+  <span class="pill dry" id="motors">Motor state unknown</span>
+  <span class="spacer"></span>
+  <span class="pill" id="state-pill"><span class="dot"></span><span>—</span></span>
+</header>
+
+<div id="scrim" hidden></div>
+<aside id="drawer" aria-label="Connections" inert>
+  <div class="drawer-head"><h2>Connections</h2><button id="conn-close" aria-label="Close">✕</button></div>
+  <div class="drawer-body">
+    <div class="group"><h2>Module switches</h2><div id="switches"></div></div>
+    <div class="group"><h2>Hardware <span class="summary" id="hw-sum"></span></h2><div id="hardware"></div></div>
+    <div class="group"><h2>Software <span class="summary" id="sw-sum"></span></h2><div id="software"></div></div>
+  </div>
+</aside>
+
+<main>
+  <section id="drive-panel">
+    <h2>Chassis control</h2>
+    <div class="switch-card plain">
+      <div class="top"><b>Keyboard drive</b>
+        <button class="toggle" id="drive-toggle" role="switch" aria-checked="false" aria-label="Keyboard drive" title="Switch on"></button></div>
+      <div class="line off" id="drive-line"><span class="dot"></span><span>Off</span></div>
+      <div class="keys disabled" id="keys">
+        <button data-key="KeyQ">Q<small>turn ↺</small></button>
+        <button data-key="KeyW">W<small>forward</small></button>
+        <button data-key="KeyE">E<small>turn ↻</small></button>
+        <button data-key="KeyA">A<small>left</small></button>
+        <button data-key="KeyS">S<small>back</small></button>
+        <button data-key="KeyD">D<small>right</small></button>
+      </div>
+      <div class="speeds">
+        <label>Linear <input type="number" id="drive-linear" min="0.02" step="0.01"> m/s</label>
+        <label>Turn <input type="number" id="drive-angular" min="0.1" step="0.1"> rad/s</label>
+      </div>
+      <div class="hint">Hold a key to move; release to stop. The base also stops if this page loses focus or the connection.</div>
+    </div>
+  </section>
+
+  <section id="nav-panel">
+    <h2>Navigation <span class="help" title="Click Place, then on the map press where the robot should stand and drag towards where it should face. Without placing: drag to move the map, scroll to zoom. Placing only saves the pose; Go drives the robot there.">?</span>
+      <span class="summary" id="map-sum"></span></h2>
+    <div class="set-bar">
+      <label for="map-set">Map set</label>
+      <select id="map-set"></select>
+      <button id="map-load">Load</button>
+      <span id="map-set-note"></span>
+    </div>
+    <div class="map-grid">
+      <div class="map-col">
+        <div class="map-wrap">
+          <canvas id="map"></canvas>
+          <div class="banner" id="map-banner"></div>
+          <div class="tools"><label id="cost-label" title="Global costmap, in RViz's costmap colours"><input type="checkbox" id="cost-on"> Costmap</label><button id="map-clear" title="Forget obstacles that are no longer there (e.g. a person who walked away)">Refresh map</button><button id="map-fit" title="Show the whole map">Fit</button><button id="map-robot" title="Centre on the robot">Robot</button></div>
+        </div>
+        <div class="cost-legend" id="cost-legend"></div>
+      </div>
+      <div class="wp-col">
+        <div id="waypoints"></div>
+        <p class="legend" id="wp-file"></p>
+      </div>
+    </div>
+  </section>
+
+  <section id="task-panel">
+    <h2>Task planning <span class="help" title="Every run starts the same way: Start, then the wake word; the robot turns to the voice and listens. Step 3 decides the task: chosen here, or understood by the LLM from what is said. Click a dot on the left of a step to set a breakpoint: the run pauses after that step. &quot;Start here&quot; skips the earlier steps of the task; the robot must already be where that step expects.">?</span></h2>
+    <div class="options">
+      <label><input type="checkbox" id="all"> Single step (pause after every step)</label>
+    </div>
+    <div class="steps" id="steps">
+      <div id="steps-common"></div>
+      <div class="step" id="understand">
+        <button class="gutter" data-bp="listen" id="understand-bp" title="Pause once the task is known, before its first step"><i></i></button>
+        <div class="label"><b>understand</b><span>Decide the task</span>
+          <div class="seg" id="mode" role="group" aria-label="How the command is understood">
+            <button data-mode="manual">Choose here</button><button data-mode="llm">LLM understands</button>
+          </div>
+          <div class="tabs" id="tabs"></div>
+          <label id="object-wrap">Object <input type="text" id="object" size="12" placeholder="optional"></label>
+          <div class="hint" id="understand-hint"></div>
+        </div>
+        <div class="side"></div>
+      </div>
+      <div id="steps-task"></div>
+    </div>
+    <p class="legend"><i></i> breakpoint: the run pauses <b>after</b> that step.</p>
+    <div class="bar">
+      <button class="primary" id="start">▶ Start</button>
+      <button class="primary" id="continue" hidden>Continue</button>
+      <button class="primary" id="confirm" hidden>User confirmed</button>
+      <button id="reset" hidden>Reset</button>
+      <span class="spacer"></span>
+      <button class="stop" id="cancel">■ Cancel</button>
+    </div>
+    <div class="notice" id="notice"></div>
+  </section>
+
+  <section id="status-panel">
+    <h2>Status</h2>
+    <div class="state"><span class="big" id="big">—</span><span id="state-text"></span></div>
+    <dl class="kv" id="kv"></dl>
+  </section>
+
+  <section id="log-panel">
+    <h2>Log <button class="mini" id="log-clear" title="Empty the log shown here">Clear</button></h2>
+    <div id="log"></div>
+  </section>
+</main>
+
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+const TASK_NAMES = {FETCH_BOX: 'Fetch from box', FETCH_TABLE: 'Fetch from table', TURN_OFF_LIGHT: 'Turn off light', THROW_TRASH: 'Throw trash'};
+const STEP_TEXT = {
+  turn_to_user: 'Wake word, then turn to the voice', listen: 'Listen for the command',
+  go_to_source: 'Drive to the pick-up point', pick: 'Arm picks onto the tray', go_to_user: 'Drive to the user',
+  present_tray: 'Turn 180° so the tray faces the user', wait_take: 'Wait for the user to take the item', wait_load: 'Wait for the user to load the trash',
+  go_to_bin: 'Drive to the bin', drop: 'Arm drops the trash', go_to_switch: 'Drive to the light switch',
+  switch_off: 'Arm turns off the light', back_off: 'Back away from the object', return_home: 'Return home',
+};
+const STATE_TEXT = {
+  '': 'Task Manager not running', IDLE: 'Idle: press Start, then say the wake word', WAIT_WAKE: 'Started: waiting for the wake word', TURNING_TO_USER: 'Turning to the user', LISTENING: 'Waiting for a command',
+  NAVIGATING: 'Base moving', ALIGNING: 'Fine positioning on the object', MANIPULATING: 'Arm working', WAIT_LOAD: 'Waiting for the user to load the trash and confirm',
+  WAIT_TAKE: 'Waiting for the user to take the item and confirm', RETURNING: 'Returning home', PAUSED: 'Paused at a breakpoint, robot stopped',
+  COMPLETED: 'Task completed', FAILED: 'Task failed: clear the scene, then reset', CANCELED: 'Canceled',
+};
+const ERROR_TEXT = {
+  NO_COSTMAP: 'No costmap answers: start navigation (or mapping) first',
+  TASK_MANAGER_UNAVAILABLE: 'The Task Manager does not answer: start task_manager.launch.py first',
+  BUSY: 'The Task Manager is busy (not idle)', FAILED_NEEDS_RESET: 'The last task failed: click Reset first',
+  WAYPOINT_NOT_SET: 'This pose is not set yet', MOVE_TO_UNAVAILABLE: 'The MoveTo server is not running: start task_manager.launch.py',
+  ALREADY_GOING: 'The robot is already driving to a pose: stop that first', UNKNOWN_MAP_SET: 'No such map set',
+  MAP_SET_HAS_NO_MAP: 'This map set has no map yet: survey it first (mapping.launch.py map:=<name>)',
+  RTABMAP_DID_NOT_ANSWER: 'RTAB-Map did not finish loading the map in time; check its terminal',
+  UNKNOWN_WAYPOINT: 'No such waypoint', BAD_WAYPOINT_VALUE: 'The pose is not a number',
+  UNKNOWN_START_STEP: 'The start step is not part of this task', NOT_PAUSED: 'Not at a breakpoint',
+  NOT_OWNED: 'Started by the launch file; cannot be switched off here', UNKNOWN_SWITCH: 'No such switch',
+  NO_DISPLAY: 'The console has no screen to open a window on (started without DISPLAY)',
+  VOICE_NODE_UNAVAILABLE: 'The voice node is not running: it hears the wake word and submits the task. Start with --voice (voice:=true)',
+  INVALID_TASK: 'Choose one of the four tasks first', NOT_STARTED: 'No run was started',
+  NOT_WAITING: 'Not waiting for a user confirmation', NOT_FAILED: 'Not in the failed state', NO_ACTIVE_TASK: 'No task is running',
+};
+
+// What the user chose; kept across reloads.
+const choice = {understand: 'manual', task: 'FETCH_BOX', bp: [], all: false, startAt: '', object: '', linear: 0.15, angular: 0.8, costmap: true};
+try { Object.assign(choice, JSON.parse(localStorage.getItem('mlkdrg-debug') || '{}')); } catch (e) {}
+const save = () => { try { localStorage.setItem('mlkdrg-debug', JSON.stringify(choice)); } catch (e) {} };
+
+let flows = null, snap = null, lastEvent = 0, adopted = false, sawInteraction = false;
+const drawn = {};
+function draw(id, html) { if (drawn[id] !== html) { drawn[id] = html; $(id).innerHTML = html; } }
+
+async function post(path, body) {
+  try {
+    const r = await fetch(path, {method: 'POST', headers: {'Content-Type': 'application/json', 'X-Debug-Console': '1'}, body: JSON.stringify(body)});
+    return await r.json();
+  } catch (e) { return {ok: false, error: 'The console backend does not answer'}; }
+}
+function notice(text, error) { const n = $('notice'); n.textContent = text || ''; n.className = 'notice' + (error ? ' error' : ''); }
+function explain(reply) { if (reply.ok) notice(''); else notice(ERROR_TEXT[reply.error] || reply.error || 'Operation failed', true); }
+
+const active = () => snap && snap.task.state && snap.task.state !== 'IDLE';
+const pauseList = () => choice.all ? ['all'] : choice.bp;
+const manual = () => choice.understand !== 'llm';
+const startAt = () => manual() ? choice.startAt : '';
+const pushBreakpoints = () => post('/api/breakpoints', {pause_after: pauseList(), start_at: startAt()});
+
+function checkIndex() {
+  const index = {};
+  if (snap) for (const g of ['hardware', 'software']) for (const c of snap.checks[g]) index[c.id] = c;
+  return index;
+}
+
+function renderChecks() {
+  for (const [group, id, sum] of [['hardware', 'hardware', 'hw-sum'], ['software', 'software', 'sw-sum']]) {
+    const list = snap.checks[group];
+    draw(id, list.map(c => `<div class="check ${c.status}"><span class="dot ${c.status}"></span><span class="name">${esc(c.name)}</span>
+      <span class="detail">${esc(c.detail)}</span>${c.hint && c.status !== 'ok' ? `<span class="hint">${esc(c.hint)}</span>` : ''}</div>`).join(''));
+    $(sum).textContent = `${list.filter(c => c.status === 'ok').length} / ${list.length} ok`;
+  }
+  // The header button sums the drawer up: red or yellow when something
+  // that is plugged in or running has a problem.
+  const all = snap.checks.hardware.concat(snap.checks.software);
+  const count = status => all.filter(c => c.status === status).length;
+  $('conn-btn').children[1].className = 'dot ' + (count('error') ? 'error' : count('warn') ? 'warn' : 'ok');
+  $('conn-text').textContent = `Connections ${count('ok')}/${all.length}`
+    + (count('error') ? `, ${count('error')} failed` : count('warn') ? `, ${count('warn')} with a problem` : '');
+}
+
+// ---- Connections drawer ----
+function setDrawer(open) {
+  $('drawer').classList.toggle('open', open); $('drawer').inert = !open;
+  $('scrim').hidden = !open; $('conn-btn').setAttribute('aria-expanded', open);
+}
+$('conn-btn').addEventListener('click', e => { setDrawer(!$('drawer').classList.contains('open')); e.currentTarget.blur(); });
+$('conn-close').addEventListener('click', () => setDrawer(false));
+$('scrim').addEventListener('click', () => setDrawer(false));
+window.addEventListener('keydown', e => { if (e.key === 'Escape') setDrawer(false); });
+$('log-clear').addEventListener('click', () => { $('log').innerHTML = ''; });
+
+function renderSwitches() {
+  draw('switches', (snap.switches || []).map(s => `<div class="switch-card">
+    <div class="top"><b>${esc(s.name)}</b>
+      <button class="toggle ${s.on ? 'on' : ''}" data-switch="${esc(s.id)}" data-on="${s.on ? 1 : 0}" role="switch" aria-checked="${s.on}"
+        aria-label="${esc(s.name)}" title="${esc(s.locked ? s.locked_reason : s.on ? 'Switch off' : 'Switch on')}" ${s.locked ? 'disabled' : ''}></button></div>
+    <div class="line ${s.status}"><span class="dot ${s.status}"></span>${esc(s.detail)}</div>
+    <dl class="kv">${s.info.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl>
+    ${s.hint ? `<div class="hint">${esc(s.hint)}</div>` : ''}${s.locked ? `<div class="hint">${esc(s.locked_reason)}</div>` : ''}
+  </div>`).join(''));
+}
+
+// The flow, top to bottom: the two steps every run shares (wake word and
+// turn, listen), the step that decides the task (chosen here or by the
+// LLM), then that task's own steps.
+function renderSteps() {
+  const running = active(), index = checkIndex();
+  const t = snap ? snap.task : {state: '', step: ''};
+  const known = running && !!t.task_type;   // the task has been decided
+  // With the LLM there is no task, and so no task steps, until it has
+  // understood the command.
+  const task = known ? t.task_type : manual() ? choice.task : '';
+  const interaction = flows.interaction, steps = task ? flows.tasks[task] : [];
+  const names = interaction.concat(steps).map(s => s.name);
+  if (manual() && !steps.some(s => s.name === choice.startAt)) choice.startAt = '';
+  const startIndex = startAt() ? steps.findIndex(s => s.name === startAt()) : 0;
+  const at = running ? names.indexOf(t.step) : -1;
+  const missing = new Set();
+  const marked = name => choice.all || choice.bp.includes(name);
+
+  const row = (s, i, isTask) => {
+    const cls = ['step'];
+    const skipped = !running && isTask && i - interaction.length < startIndex;
+    // The pause "after listen" comes once the task is known: its dot is
+    // on the understand row.
+    const dot = s.name !== 'listen';
+    if (isTask && i === interaction.length) cls.push('sep');
+    if (skipped) cls.push('skipped');
+    if (dot && marked(s.name)) cls.push('bp');
+    if (running && at >= 0) {
+      if (i === at && s.name === 'listen') cls.push(t.state === 'LISTENING' ? 'now' : 'done');
+      else if (i === at) cls.push(t.state === 'PAUSED' ? 'paused' : t.state === 'FAILED' ? 'failed' : t.state === 'COMPLETED' ? 'done' : 'now');
+      // A task submitted directly never went through the interaction.
+      else if (i < at && (isTask || sawInteraction)) cls.push('done');
+    }
+    const last = isTask && i === names.length - 1;
+    const lacks = skipped ? [] : s.needs.filter(n => index[n] && index[n].status !== 'ok').map(n => index[n].name);
+    if (!running) lacks.forEach(n => missing.add(n));
+    const target = s.kind === 'NAVIGATE' ? ` → ${s.target}` : '';
+    return `<div class="${cls.join(' ')}">
+      <button class="gutter" data-bp="${s.name}" title="${last ? 'No pause after the last step' : 'Pause after this step'}" ${last || choice.all || !dot ? 'disabled' : ''}><i></i></button>
+      <div class="label"><b>${s.name}</b><span>${esc(STEP_TEXT[s.name] || '')}${esc(target)}</span>
+        ${lacks.length && !running ? `<em>Not ready: ${esc(lacks.join(', '))}</em>` : ''}</div>
+      <div class="side">${isTask && !running && manual() ? `<button data-start="${s.name}" class="${choice.startAt === s.name ? 'on' : ''}">${choice.startAt === s.name ? 'Start here ✓' : 'Start here'}</button>` : ''}</div>
+    </div>`;
+  };
+  draw('steps-common', interaction.map((s, i) => row(s, i, false)).join(''));
+  draw('steps-task', steps.map((s, i) => row(s, i + interaction.length, true)).join('')
+    || '<div class="step sep pending"><span></span><div class="label"><span>The steps of the task appear here once the LLM has understood the command.</span></div><span></span></div>');
+
+  // ---- the step that decides the task
+  const cls = ['step'];
+  if (marked('listen')) cls.push('bp');
+  if (running && t.step === 'listen') cls.push(t.state === 'PAUSED' ? 'paused' : t.state === 'FAILED' ? 'failed' : 'now');
+  else if (known && at >= interaction.length) cls.push('done');
+  $('understand').className = cls.join(' ');
+  $('understand-bp').disabled = choice.all;
+  for (const b of $('mode').children) { b.classList.toggle('on', (b.dataset.mode === 'manual') === manual()); b.disabled = running; }
+  draw('tabs', Object.keys(flows.tasks).map(k =>
+    `<button data-task="${k}" class="${k === task ? 'on' : ''}" ${running || !manual() ? 'disabled' : ''}>${TASK_NAMES[k] || k}<small>${k}</small></button>`).join(''));
+  $('object-wrap').style.display = manual() && task.startsWith('FETCH') ? '' : 'none';
+  $('tabs').title = manual() ? '' : 'The LLM chooses: the task it understood is marked here';
+  $('understand-hint').textContent = known ? `This run: ${TASK_NAMES[t.task_type] || t.task_type}` + (snap.voice && snap.voice.understood ? ` (${snap.voice.understood})` : '')
+    : manual() ? 'The run does the task chosen here, whatever is said after the wake word.'
+    : 'The LLM chooses the task from what is said after the wake word; it is marked above once understood.';
+  return [...missing];
+}
+
+function renderState() {
+  const t = snap.task, s = t.state;
+  $('big').textContent = s || 'offline'; $('big').className = 'big ' + s;
+  $('state-text').textContent = s === 'IDLE' && !snap.wake_needs_start ? 'Idle: any wake word starts the interaction' : STATE_TEXT[s] || '';
+  const pill = $('state-pill');
+  pill.lastElementChild.textContent = s || 'Task Manager not running';
+  pill.firstElementChild.className = 'dot ' + (!s ? '' : s === 'FAILED' ? 'error' : s === 'PAUSED' || s.startsWith('WAIT') ? 'warn' : 'ok');
+  const rows = [['Task', t.task_type ? `${t.task_type}  ${t.task_id}` : '—'], ['Step', t.step || '—'],
+    ['Command', t.command_id || '—'], ['Error', t.error || '—']];
+  const voice = snap.voice || {};
+  for (const [label, key] of [['Wake', 'wake'], ['Heard', 'heard'], ['Understood as', 'understood'], ['Result', 'result']])
+    if (voice[key]) rows.push([label, voice[key]]);
+  draw('kv', rows.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join(''));
+
+  const motors = $('motors');
+  const base = checkIndex().base;
+  if (!base || base.status !== 'ok') { motors.textContent = 'Base not running'; motors.className = 'pill dry'; }
+  else if (snap.hardware_enabled) { motors.textContent = '⚠ Motors enabled: the robot will really move'; motors.className = 'pill armed'; }
+  else { motors.textContent = 'Dry run: no motor writes'; motors.className = 'pill dry'; }
+}
+
+function renderButtons(missing) {
+  const s = snap.task.state, up = !!s;
+  const waiting = s === 'WAIT_WAKE';
+  $('start').hidden = up && s !== 'IDLE' && !waiting;
+  $('start').disabled = !up || waiting;
+  $('start').textContent = waiting ? 'Waiting for the wake word…' : '▶ Start';
+  $('continue').hidden = s !== 'PAUSED';
+  $('confirm').hidden = !(s === 'WAIT_LOAD' || s === 'WAIT_TAKE');
+  $('reset').hidden = s !== 'FAILED';
+  $('cancel').disabled = !up || s === 'IDLE' || s === 'FAILED';
+  $('object').disabled = active();
+  const n = $('notice');
+  if (!n.classList.contains('error')) {
+    if (!up) n.textContent = 'Task Manager not running: ros2 launch mlkdrg_control task_manager.launch.py';
+    else if (s === 'IDLE' && missing.length) n.textContent = `Modules this run needs are not ready: ${missing.join(', ')}. You can still start; the run will fail at those steps.`;
+    else if (s === 'IDLE' && !snap.wake_needs_start) n.textContent = 'The Task Manager runs with wait_for_start:=false: a wake word starts the interaction without Start.';
+    else n.textContent = '';
+  }
+}
+
+function renderLog(events) {
+  if (!events.length) return;
+  const log = $('log'), stick = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
+  for (const e of events) {
+    lastEvent = Math.max(lastEvent, e.id);
+    const d = document.createElement('div');
+    const time = new Date(e.time * 1000).toLocaleTimeString('zh-CN', {hour12: false});
+    d.innerHTML = `<span class="t">${time}</span> <span class="src">${esc(e.source)}</span> <span class="${e.level}">${esc(e.text)}</span>`;
+    log.appendChild(d);
+  }
+  while (log.childElementCount > 400) log.firstChild.remove();
+  if (stick) log.scrollTop = log.scrollHeight;
+}
+
+// ---- Keyboard drive: W/S forward and back, A/D slide, Q/E turn ----
+// The switch is off after every reload, so a page left open cannot move
+// the robot. While keys are held their state is re-sent every 100 ms;
+// the backend stops the base when the repeats stop coming.
+const DRIVE_KEYS = {KeyW: ['x', 1], KeyS: ['x', -1], KeyA: ['y', 1], KeyD: ['y', -1], KeyQ: ['turn', 1], KeyE: ['turn', -1]};
+const held = new Set();
+let driveOn = false, driveBusy = false, driveDirty = false, driveMoving = false, driveError = '';
+
+function driveCommand() {
+  const c = {x: 0, y: 0, turn: 0, linear: choice.linear, angular: choice.angular};
+  if (driveOn) for (const k of held) c[DRIVE_KEYS[k][0]] += DRIVE_KEYS[k][1];
+  return c;
+}
+// One request at a time, always ending with the latest key state, so a
+// late "move" can never arrive after the "stop" that followed it.
+async function driveSend() {
+  if (driveBusy) { driveDirty = true; return; }
+  driveBusy = true;
+  do {
+    driveDirty = false;
+    const c = driveCommand();
+    driveMoving = !!(c.x || c.y || c.turn);
+    const r = await post('/api/drive', c);
+    driveError = r.ok ? '' : (r.error || 'Drive command failed');
+  } while (driveDirty);
+  driveBusy = false;
+  renderDrive();
+}
+function driveKey(code, down) {
+  if (down === held.has(code)) return;
+  if (down) held.add(code); else held.delete(code);
+  for (const b of $('keys').children) b.classList.toggle('down', held.has(b.dataset.key));
+  driveSend();
+}
+function driveRelease() { for (const k of [...held]) driveKey(k, false); }
+function setDrive(on) {
+  driveOn = on;
+  if (!on) { held.clear(); for (const b of $('keys').children) b.classList.remove('down'); driveSend(); }
+  renderDrive();
+}
+function renderDrive() {
+  const t = $('drive-toggle'), d = snap && snap.drive;
+  t.classList.toggle('on', driveOn); t.setAttribute('aria-checked', driveOn); t.title = driveOn ? 'Switch off' : 'Switch on';
+  $('keys').classList.toggle('disabled', !driveOn);
+  let status = 'off', text = 'Off';
+  if (driveOn) {
+    if (driveError) { status = 'error'; text = driveError; }
+    else if (!d || !d.listening) { status = 'warn'; text = `Nothing listens on ${d ? d.topic : '/cmd_vel'}: the base is not running`; }
+    else {
+      status = 'ok';
+      text = `On, sending to ${d.topic}` + (d.topic === '/cmd_vel' ? '' : ' (overrides navigation while a key is held)')
+        + (snap.hardware_enabled ? '' : ', dry run');
+    }
+  }
+  const line = $('drive-line');
+  line.className = 'line ' + status; line.firstElementChild.className = 'dot ' + status; line.lastElementChild.textContent = text;
+  if (d) { $('drive-linear').max = d.max_linear; $('drive-angular').max = d.max_angular; }
+}
+const typing = e => e.target instanceof HTMLElement && (e.target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName));
+window.addEventListener('keydown', e => {
+  if (!driveOn || !DRIVE_KEYS[e.code] || e.ctrlKey || e.metaKey || e.altKey || typing(e)) return;
+  e.preventDefault(); driveKey(e.code, true);
+});
+window.addEventListener('keyup', e => { if (DRIVE_KEYS[e.code]) driveKey(e.code, false); });
+window.addEventListener('blur', driveRelease);
+document.addEventListener('visibilitychange', () => { if (document.hidden) driveRelease(); });
+setInterval(() => { if (driveOn && (held.size || driveMoving)) driveSend(); }, 100);
+$('drive-toggle').addEventListener('click', e => { setDrive(!driveOn); e.currentTarget.blur(); });
+$('keys').addEventListener('pointerdown', e => {
+  const b = e.target.closest('[data-key]'); if (!b || !driveOn) return;
+  e.preventDefault(); b.setPointerCapture(e.pointerId); driveKey(b.dataset.key, true);
+});
+for (const type of ['pointerup', 'pointercancel', 'lostpointercapture'])
+  $('keys').addEventListener(type, e => { const b = e.target.closest('[data-key]'); if (b) driveKey(b.dataset.key, false); });
+$('keys').addEventListener('contextmenu', e => e.preventDefault());
+for (const [id, key] of [['drive-linear', 'linear'], ['drive-angular', 'angular']])
+  $(id).addEventListener('change', e => {
+    const v = parseFloat(e.target.value), max = parseFloat(e.target.max) || Infinity;
+    if (v > 0) choice[key] = Math.min(v, max);
+    e.target.value = choice[key]; save(); e.target.blur();
+  });
+
+// ---- Map: the occupancy grid, the robot and the task waypoints ----
+// World coordinates are the map frame's: x right, y up, metres.
+const WP_COLORS = ['#2f6fde', '#c2410c', '#0f8a6a', '#9333ea', '#b45309', '#be185d', '#0e7490', '#4d7c0f'];
+const view = {x: 0, y: 0, scale: 50, fitted: false};
+const mapImage = new Image();
+const costImage = new Image();
+let mapVersion = 0, costVersion = 0, costShown = null, placing = '', dragging = null;
+mapImage.onload = () => { if (!view.fitted) fitMap(); drawMap(); };
+// Drawn with the grid it was made from, which the next poll may replace.
+costImage.onload = () => { costShown = costImage.grid; drawMap(); };
+function drawGrid(image, g, alpha) {
+  const [left, top] = toScreen(g.origin[0], g.origin[1] + g.height * g.resolution);
+  ctx.imageSmoothingEnabled = false; ctx.globalAlpha = alpha;
+  ctx.drawImage(image, left, top, g.width * g.resolution * view.scale, g.height * g.resolution * view.scale);
+  ctx.globalAlpha = 1;
+}
+
+const canvas = $('map'), ctx = canvas.getContext('2d');
+const toScreen = (x, y) => [canvas.clientWidth / 2 + (x - view.x) * view.scale, canvas.clientHeight / 2 - (y - view.y) * view.scale];
+const toWorld = (sx, sy) => [view.x + (sx - canvas.clientWidth / 2) / view.scale, view.y - (sy - canvas.clientHeight / 2) / view.scale];
+const wpColor = id => WP_COLORS[Math.max(0, flows.waypoints.findIndex(w => w.id === id)) % WP_COLORS.length];
+
+function fitMap() {
+  const g = snap && snap.map.grid; if (!g) return;
+  const w = g.width * g.resolution, h = g.height * g.resolution;
+  view.x = g.origin[0] + w / 2; view.y = g.origin[1] + h / 2;
+  view.scale = Math.max(5, Math.min(canvas.clientWidth / w, canvas.clientHeight / h) * 0.95);
+  view.fitted = true;
+}
+function arrow(x, y, yawDeg, color, label, size) {
+  const [sx, sy] = toScreen(x, y), a = -yawDeg * Math.PI / 180;
+  ctx.save(); ctx.translate(sx, sy); ctx.rotate(a);
+  ctx.strokeStyle = '#fff'; ctx.fillStyle = color; ctx.lineWidth = 1.5; ctx.lineJoin = 'round';
+  ctx.beginPath();
+  ctx.moveTo(size * 1.9, 0); ctx.lineTo(size * 0.9, size * 0.62); ctx.lineTo(size * 0.9, size * 0.24);
+  ctx.lineTo(-size * 0.5, size * 0.24); ctx.lineTo(-size * 0.5, -size * 0.24); ctx.lineTo(size * 0.9, -size * 0.24);
+  ctx.lineTo(size * 0.9, -size * 0.62); ctx.closePath(); ctx.fill(); ctx.stroke();
+  ctx.beginPath(); ctx.arc(0, 0, size * 0.42, 0, 2 * Math.PI); ctx.fill(); ctx.stroke();
+  ctx.restore();
+  if (label) {
+    ctx.font = '600 12px system-ui, sans-serif'; ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(255,255,255,.9)';
+    ctx.strokeText(label, sx + size * 0.7, sy - size * 0.9); ctx.fillStyle = '#16181a'; ctx.fillText(label, sx + size * 0.7, sy - size * 0.9);
+  }
+}
+function drawMap() {
+  if (!flows || !snap) return;
+  const ratio = window.devicePixelRatio || 1, w = canvas.clientWidth, h = canvas.clientHeight;
+  if (canvas.width !== Math.round(w * ratio) || canvas.height !== Math.round(h * ratio)) { canvas.width = Math.round(w * ratio); canvas.height = Math.round(h * ratio); }
+  ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+  ctx.fillStyle = '#cdcdcd'; ctx.fillRect(0, 0, w, h);
+  const g = snap.map.grid;
+  if (g && mapImage.complete && mapImage.naturalWidth) drawGrid(mapImage, g, 1);
+  if (choice.costmap && snap.map.costmap && costShown && costImage.complete && costImage.naturalWidth) drawGrid(costImage, costShown, 0.6);
+  // The map frame's origin: where the robot stood when the map began.
+  const [ox, oy] = toScreen(0, 0);
+  ctx.lineWidth = 2; ctx.strokeStyle = '#d23b30'; ctx.beginPath(); ctx.moveTo(ox, oy); ctx.lineTo(ox + 18, oy); ctx.stroke();
+  ctx.strokeStyle = '#2a8f5b'; ctx.beginPath(); ctx.moveTo(ox, oy); ctx.lineTo(ox, oy - 18); ctx.stroke();
+  for (const wp of flows.waypoints) {
+    const p = snap.map.waypoints[wp.id];
+    if (p && !(dragging && dragging.place === wp.id)) arrow(p.x, p.y, p.yaw_degrees, wpColor(wp.id), wp.label, 15);
+  }
+  const r = snap.map.robot;
+  if (r) arrow(r.x, r.y, r.yaw_degrees, '#16181a', 'robot', 13);
+  if (dragging && dragging.place) arrow(dragging.x, dragging.y, dragging.yaw, wpColor(dragging.place), '', 15);
+}
+function renderMap() {
+  const m = snap.map, g = m.grid;
+  if (g && g.version !== mapVersion) { mapVersion = g.version; mapImage.src = '/api/map.png?v=' + g.version; }
+  const c = m.costmap;
+  if (c && choice.costmap && c.version !== costVersion) { costVersion = c.version; costImage.grid = c; costImage.src = '/api/costmap.png?v=' + c.version; }
+  $('cost-label').classList.toggle('none', !c);
+  draw('cost-legend', !choice.costmap ? '' : !c ? 'No global costmap: it is published by navigation (/global_costmap/costmap) or mapping (/mapping_costmap/costmap).'
+    : `<span><i style="background:#ff00ff"></i>obstacle</span><span><i style="background:#00ffff"></i>robot centre would touch</span>
+       <span><i class="ramp"></i>cost: low → high</span><span>${esc(c.topic)}</span>`);
+  $('map-sum').textContent = g ? `${(g.width * g.resolution).toFixed(1)} × ${(g.height * g.resolution).toFixed(1)} m, ${+(g.resolution * 100).toFixed(1)} cm cells` : '';
+  const banner = $('map-banner');
+  banner.className = 'banner' + (placing ? ' placing' : '');
+  banner.textContent = placing ? `Placing "${flows.waypoints.find(w => w.id === placing).label}": press at the position, drag towards the heading. Esc cancels.`
+    : !g ? 'No map: /map is not published (start mapping or navigation)' : !m.robot ? 'Robot position unknown (no map → base_link transform)' : '';
+  canvas.classList.toggle('placing', !!placing);
+  $('map-robot').disabled = !m.robot;
+  $('wp-file').textContent = 'Saved in ' + m.waypoint_file;
+  const going = m.going, moving = going && !going.done;
+  const ready = checkIndex().move_to && checkIndex().move_to.status === 'ok';
+  const busy = active();    // a task is running
+  // ---- which map set
+  const sets = m.sets, select = $('map-set');
+  const options = sets.names.map(s => `<option value="${esc(s.name)}">${esc(s.name)}${s.has_map ? '' : ' (no map yet)'}</option>`).join('');
+  if (drawn.sets !== options + sets.current) {
+    drawn.sets = options + sets.current; select.innerHTML = options; select.value = sets.current;
+  }
+  const picked = sets.names.find(s => s.name === select.value);
+  $('map-load').disabled = !picked || select.value === sets.current || moving || busy || (sets.live && !picked.has_map);
+  $('map-set-note').textContent = !sets.names.length ? 'No map sets yet: run mapping.launch.py'
+    : `Using set "${sets.current || '?'}". ` + (sets.live ? 'Load switches RTAB-Map to the chosen set now.' : 'RTAB-Map is not running: Load takes effect at the next launch.');
+  draw('waypoints', flows.waypoints.map(wp => {
+    const p = m.waypoints[wp.id];
+    const mine = going && going.name === wp.id;
+    const trip = !mine ? '' : !going.done ? `<div class="trip">Driving here: ${esc(going.stage.toLowerCase())}${going.distance_m != null ? `, ${going.distance_m.toFixed(2)} m left` : ''}</div>`
+      : going.error ? `<div class="trip error">Last drive: ${esc(going.error)}</div>` : '<div class="trip">Arrived</div>';
+    const go = mine && !going.done ? `<button class="halt" data-halt="1">■ Stop</button>`
+      : `<button class="go" data-go="${esc(wp.id)}" ${p && ready && !moving && !busy ? '' : 'disabled'} title="${esc(!p ? 'Set this pose first' : !ready ? 'The MoveTo server is not running' : busy ? 'A task is running' : moving ? 'Already driving to a pose' : 'Drive the robot to this pose')}">Go</button>`;
+    const used = wp.used_by.length ? 'used by ' + wp.used_by.map(t => TASK_NAMES[t] || t).join(', ') : 'not used by a task';
+    return `<div class="wp ${placing === wp.id ? 'placing' : ''} ${mine && !going.done ? 'going' : ''}" title="${esc(`${wp.id}: ${used}`)}">
+      <div class="top"><span class="swatch" style="background:${wpColor(wp.id)}"></span><b>${esc(wp.label)}</b>
+        <span class="where ${p ? '' : 'unset'}">${p ? `x ${p.x.toFixed(2)}  y ${p.y.toFixed(2)}  ${p.yaw_degrees.toFixed(0)}°` : 'Not set'}</span></div>
+      ${trip}
+      <div class="acts">${go}<button data-place="${esc(wp.id)}" class="${placing === wp.id ? 'on' : ''}">${placing === wp.id ? 'Placing…' : 'Place'}</button>
+        <button data-here="${esc(wp.id)}" ${m.robot ? '' : 'disabled'} title="Use the robot's current pose">Here</button>
+        <button data-clear="${esc(wp.id)}" ${p ? '' : 'disabled'}>Clear</button></div>
+    </div>`;
+  }).join(''));
+  drawMap();
+}
+async function saveWaypoint(body) {
+  const reply = await post('/api/waypoint', body);
+  explain(reply);
+  // Show it at once rather than at the next poll.
+  if (reply.ok && snap) { if (body.clear) delete snap.map.waypoints[body.name]; else snap.map.waypoints[body.name] = {x: body.x, y: body.y, yaw_degrees: body.yaw_degrees}; }
+  delete drawn.waypoints; if (snap) renderMap();
+}
+$('waypoints').addEventListener('click', async e => {
+  const place = e.target.closest('[data-place]'), here = e.target.closest('[data-here]'), clear = e.target.closest('[data-clear]');
+  const go = e.target.closest('[data-go]'), halt = e.target.closest('[data-halt]');
+  if (halt) explain(await post('/api/go', {stop: true}));
+  else if (go && !go.disabled) {
+    if (snap.hardware_enabled && !confirm(`Motors are enabled: the robot will drive to "${go.dataset.go}" now.\nMake sure the way is clear and someone is watching.`)) return;
+    go.disabled = true; explain(await post('/api/go', {name: go.dataset.go}));
+  }
+  else if (place) { placing = placing === place.dataset.place ? '' : place.dataset.place; renderMap(); }
+  else if (here && !here.disabled && snap.map.robot) { placing = ''; saveWaypoint(Object.assign({name: here.dataset.here}, snap.map.robot)); }
+  else if (clear && !clear.disabled && confirm(`Clear the "${clear.dataset.clear}" waypoint?`)) saveWaypoint({name: clear.dataset.clear, clear: true});
+});
+const pointerAt = e => { const b = canvas.getBoundingClientRect(); return [e.clientX - b.left, e.clientY - b.top]; };
+canvas.addEventListener('pointerdown', e => {
+  if (e.button !== 0) return;
+  const [sx, sy] = pointerAt(e), [x, y] = toWorld(sx, sy);
+  canvas.setPointerCapture(e.pointerId);
+  if (placing) {
+    const old = snap.map.waypoints[placing];
+    dragging = {place: placing, x, y, sx, sy, yaw: old ? old.yaw_degrees : 0};
+  } else dragging = {sx, sy, vx: view.x, vy: view.y};
+  drawMap();
+});
+canvas.addEventListener('pointermove', e => {
+  if (!dragging) return;
+  const [sx, sy] = pointerAt(e);
+  if (dragging.place) {
+    // A plain click keeps the heading; a drag of a few pixels sets it.
+    if (Math.hypot(sx - dragging.sx, sy - dragging.sy) > 6) dragging.yaw = Math.atan2(dragging.sy - sy, sx - dragging.sx) * 180 / Math.PI;
+  } else { view.x = dragging.vx - (sx - dragging.sx) / view.scale; view.y = dragging.vy + (sy - dragging.sy) / view.scale; }
+  drawMap();
+});
+canvas.addEventListener('pointerup', () => {
+  const d = dragging; dragging = null;
+  if (d && d.place) { placing = ''; saveWaypoint({name: d.place, x: d.x, y: d.y, yaw_degrees: d.yaw}); }
+  else drawMap();
+});
+canvas.addEventListener('pointercancel', () => { dragging = null; drawMap(); });
+canvas.addEventListener('wheel', e => {
+  e.preventDefault();
+  const [sx, sy] = pointerAt(e), [x, y] = toWorld(sx, sy);
+  view.scale = Math.min(800, Math.max(5, view.scale * Math.exp(-e.deltaY * 0.0015)));
+  // Keep the point under the cursor where it is.
+  view.x = x - (sx - canvas.clientWidth / 2) / view.scale; view.y = y + (sy - canvas.clientHeight / 2) / view.scale;
+  drawMap();
+}, {passive: false});
+window.addEventListener('keydown', e => { if (e.key === 'Escape' && placing) { placing = ''; dragging = null; renderMap(); } });
+// The map fills its panel, so it changes size with the window.
+new ResizeObserver(() => { if (!view.fitted) fitMap(); drawMap(); }).observe(canvas);
+$('map-set').addEventListener('change', () => { if (snap) renderMap(); });
+$('map-load').addEventListener('click', async () => {
+  const name = $('map-set').value, live = snap.map.sets.live;
+  if (!confirm(`Use map set "${name}"?` + (live ? '\nRTAB-Map will load that map now; the robot must then find itself in it again.' : ''))) return;
+  $('map-load').disabled = true; notice(live ? 'Loading the map…' : '');
+  const reply = await post('/api/mapset', {name});
+  explain(reply);
+  if (reply.ok) { view.fitted = false; mapVersion = costVersion = 0; costShown = null; mapImage.removeAttribute('src'); placing = ''; }
+});
+$('cost-on').addEventListener('change', e => { choice.costmap = e.target.checked; save(); if (snap) renderMap(); });
+$('map-clear').addEventListener('click', async () => {
+  $('map-clear').disabled = true;
+  const reply = await post('/api/clear_costmaps', {});
+  $('map-clear').disabled = false;
+  explain(reply);
+  if (reply.ok) notice(`Map refreshed (${reply.cleared.length} costmaps cleared)`);
+});
+$('map-fit').addEventListener('click', () => { fitMap(); drawMap(); });
+$('map-robot').addEventListener('click', () => { const r = snap && snap.map.robot; if (r) { view.x = r.x; view.y = r.y; drawMap(); } });
+
+function render() {
+  if (!flows || !snap) return;
+  renderChecks(); renderSwitches(); renderState(); renderDrive(); renderMap();
+  renderButtons(renderSteps());
+}
+
+async function poll() {
+  const link = $('link');
+  try {
+    if (!flows) flows = await (await fetch('/api/flows')).json();
+    const next = await (await fetch('/api/state?after=' + lastEvent)).json();
+    if (snap === null && next.events.length && lastEvent === 0) $('log').innerHTML = '';
+    snap = next;
+    if (!active()) sawInteraction = false;
+    else if (!snap.task.task_type || snap.task.step === 'listen') sawInteraction = true;
+    // On first contact with a running task, show its breakpoints
+    // rather than overwrite them with the ones saved in the browser.
+    if (!adopted && snap.task.state) {
+      adopted = true;
+      if (active()) {
+        const p = snap.debug.pause_after;
+        choice.all = p.includes('all'); if (!choice.all) choice.bp = p;
+        choice.startAt = snap.debug.start_at;
+        // ... and how its command is understood.
+        const u = snap.understand;
+        if (u.mode) { choice.understand = u.mode === 'llm' ? 'llm' : 'manual'; if (u.task) { choice.task = u.task; choice.object = u.object; } }
+        syncInputs();
+      }
+    }
+    link.firstElementChild.className = 'dot ok'; link.lastElementChild.textContent = 'Console connected';
+    renderLog(snap.events); render();
+  } catch (e) {
+    link.firstElementChild.className = 'dot error'; link.lastElementChild.textContent = 'Console backend disconnected';
+  }
+  setTimeout(poll, 500);
+}
+
+function syncInputs() {
+  $('object').value = choice.object; $('all').checked = choice.all;
+  $('cost-on').checked = choice.costmap;
+  $('drive-linear').value = choice.linear; $('drive-angular').value = choice.angular;
+}
+
+$('mode').addEventListener('click', e => {
+  const b = e.target.closest('[data-mode]'); if (!b || b.disabled) return;
+  choice.understand = b.dataset.mode; save(); render();
+});
+$('tabs').addEventListener('click', e => {
+  const b = e.target.closest('[data-task]'); if (!b || b.disabled) return;
+  choice.task = b.dataset.task; choice.startAt = ''; save(); render();
+});
+$('steps').addEventListener('click', e => {
+  const bp = e.target.closest('[data-bp]'), st = e.target.closest('[data-start]');
+  if (bp && !bp.disabled) {
+    const name = bp.dataset.bp, i = choice.bp.indexOf(name);
+    if (i >= 0) choice.bp.splice(i, 1); else choice.bp.push(name);
+    save(); render();
+    if (active()) pushBreakpoints().then(r => { if (!r.ok) explain(r); });
+  } else if (st) {
+    choice.startAt = choice.startAt === st.dataset.start ? '' : st.dataset.start;
+    save(); render();
+  }
+});
+$('switches').addEventListener('click', async e => {
+  const b = e.target.closest('[data-switch]'); if (!b || b.disabled) return;
+  b.disabled = true;
+  explain(await post('/api/switch', {id: b.dataset.switch, on: b.dataset.on !== '1'}));
+  delete drawn.switches;
+});
+$('object').addEventListener('input', e => { choice.object = e.target.value; save(); });
+$('all').addEventListener('change', e => {
+  choice.all = e.target.checked; save(); render();
+  if (active()) pushBreakpoints().then(r => { if (!r.ok) explain(r); });
+});
+
+$('start').addEventListener('click', async () => {
+  if (snap && snap.hardware_enabled &&
+      !confirm('Motors are enabled: the robot will really move after the wake word.\nMake sure the area is clear and someone is watching before you start.')) return;
+  $('start').disabled = true; notice('');
+  explain(await post('/api/start', {
+    understand: choice.understand, task_type: choice.task, object_name: choice.object, pause_after: pauseList(), start_at: startAt(),
+  }));
+});
+for (const [id, operation] of [['continue', 'CONTINUE'], ['confirm', 'CONFIRM'], ['reset', 'RESET'], ['cancel', 'CANCEL']])
+  $(id).addEventListener('click', async () => explain(await post('/api/control', {operation})));
+
+syncInputs();
+poll();
+</script>
+</body>
+</html>

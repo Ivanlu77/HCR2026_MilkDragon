@@ -1,0 +1,15 @@
+# The sentence the arm Jetson's policy is given for each arm operation
+# (ArmTask.instruction, see docs/ARM_JETSON.md). A language-conditioned
+# policy (SmolVLA) only works well with the wording it was trained on, so
+# copy the task text of the training dataset here. ACT ignores it.
+#
+# {object}: the object the user asked for (empty: "object"); {place}: the
+# waypoint the robot is at (box, table, light_switch, rubbish_bin).
+# OPERATION@waypoint: the sentence for that operation at that waypoint only.
+#
+# Word for word the task text of the training datasets
+# (data_1202/recording_dual_so101_<table|box|light|bin>/meta/tasks.parquet).
+PICK_TO_TRAY: "Pick and place the vial from the table to the platform."
+PICK_TO_TRAY@box: "Open the box and move the vial from box to platform."
+TURN_OFF_LIGHT: "Reach and switch off the light."
+DROP_TRASH: "Throw the trash from the platform to the bin."

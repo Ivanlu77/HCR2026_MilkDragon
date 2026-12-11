@@ -1,0 +1,9 @@
+# reSpeaker XVF3800 4-Mic Array: let the logged-in user read the sound
+# direction over USB control transfers without sudo. Audio capture goes
+# through ALSA and does not need this rule.
+#
+# Install:
+#   sudo cp config/99-mlkdrg-respeaker.rules /etc/udev/rules.d/
+#   sudo udevadm control --reload-rules && sudo udevadm trigger
+# then unplug and replug the microphone.
+SUBSYSTEM=="usb", ATTR{idVendor}=="2886", ATTR{idProduct}=="001a", MODE="0660", GROUP="plugdev", TAG+="uaccess"

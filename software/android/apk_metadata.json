@@ -1,0 +1,105 @@
+{
+  "original_name": "naiwa-task-status.apk",
+  "size_bytes": 65057873,
+  "sha256": "daa3e4358d813b0069fcbcf83bae6a34b486aaf19b99905e37539c10a24143e8",
+  "manifest": [
+    {
+      "element": "manifest",
+      "attributes": {
+        "versionCode": 7,
+        "versionName": "1.6-voice",
+        "package": "app.naiwa.talking"
+      }
+    },
+    {
+      "element": "uses-sdk",
+      "attributes": {
+        "minSdkVersion": 24,
+        "targetSdkVersion": 34
+      }
+    },
+    {
+      "element": "uses-permission",
+      "attributes": {
+        "name": "android.permission.INTERNET"
+      }
+    },
+    {
+      "element": "uses-permission",
+      "attributes": {
+        "name": "android.permission.RECORD_AUDIO"
+      }
+    },
+    {
+      "element": "uses-permission",
+      "attributes": {
+        "name": "android.permission.MODIFY_AUDIO_SETTINGS"
+      }
+    },
+    {
+      "element": "uses-permission",
+      "attributes": {
+        "name": "android.permission.VIBRATE"
+      }
+    },
+    {
+      "element": "uses-feature",
+      "attributes": {
+        "name": "android.hardware.microphone",
+        "required": false
+      }
+    },
+    {
+      "element": "application",
+      "attributes": {
+        "theme": 16973834,
+        "label": "会说话的奶娃",
+        "icon": 2130771968,
+        "allowBackup": false,
+        "hardwareAccelerated": true,
+        "usesCleartextTraffic": true
+      }
+    },
+    {
+      "element": "activity",
+      "attributes": {
+        "name": "app.naiwa.talking.MainActivity",
+        "exported": true,
+        "screenOrientation": 6,
+        "configChanges": 8112
+      }
+    },
+    {
+      "element": "intent-filter",
+      "attributes": {}
+    },
+    {
+      "element": "action",
+      "attributes": {
+        "name": "android.intent.action.MAIN"
+      }
+    },
+    {
+      "element": "category",
+      "attributes": {
+        "name": "android.intent.category.LAUNCHER"
+      }
+    }
+  ],
+  "v1_signature_entries": [
+    "META-INF/ANDROIDD.RSA"
+  ],
+  "apk_signing_block_present": true,
+  "native_abis": [],
+  "file": "naiwa_talking_1.6_voice_vc7_signed.apk",
+  "signature_status": "APK signing data present; cryptographic verification with Android apksigner not performed",
+  "inspection_method": "ZIP CRC passed; all non-META-INF entries match prior inspected unsigned APK byte-for-byte; APK signing block and certificate fingerprint inspected; no device installation performed.",
+  "apk_signing_block_ids": [
+    "0x7109871a",
+    "0xf05368c0",
+    "0x42726577"
+  ],
+  "signer_certificate_sha256": [
+    "46f673770e3ae803467dcc71ecbd6f08d98f993aff94e7048913ce7239255f4c"
+  ]
+}

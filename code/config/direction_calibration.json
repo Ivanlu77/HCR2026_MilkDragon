@@ -1,0 +1,18 @@
+{
+  "offset_deg": 184.9,
+  "sign": -1,
+  "front_device_deg": 175.1,
+  "after_turn_device_deg": 243.5,
+  "base_turn_deg": 61.3,
+  "direction_change_deg": 68.4,
+  "scale": 1.1158238172920067,
+  "problems": [],
+  "repeat_error_deg": 0.5999999999999943,
+  "method": "clap in front, compass-measured turn",
+  "front_compass_bearing_deg": 273.1,
+  "front_compass_yaw_enu_deg": 176.9,
+  "wheel_turn_deg": 58.4,
+  "move_to_turn_deg": 60.7,
+  "angle_source": "AEC_AZIMUTH_VALUES[3] where AEC_SPENERGY_VALUES[3] > 1e5",
+  "calibrated_at": "2026-11-11T14:39:07"
+}

@@ -1,0 +1,12 @@
+# Model files are downloaded by download_models.py, not stored in the repo.
+models/
+
+# Recorded gaze sessions contain people's face and eye data.
+data/
+
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.prof
+.DS_Store

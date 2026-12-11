@@ -1,0 +1,79 @@
+# The arm Jetson's settings (arm_station). Paths may use ~.
+#
+# The servo boards and cameras by a name that stays the same when they are
+# replugged: ls -l /dev/serial/by-id/ and ls -l /dev/v4l/by-path/
+# (plug each camera in alone to see which is which). by-path names follow
+# the USB port: keep each camera in its port.
+
+robot_id: follower_arm          # calibration: <robot_id>_left / _right
+calibration_dir: ../../extra_dependnecies/calibration   # the repository's, always
+left_port: /dev/serial/by-id/usb-1a86_USB_Single_Serial_5AE6085963-if00
+right_port: /dev/serial/by-id/usb-1a86_USB_Single_Serial_58CD176748-if00
+left_wrist_camera: /dev/v4l/by-path/CHANGE-ME-left-wrist-video-index0
+right_wrist_camera: /dev/v4l/by-path/CHANGE-ME-right-wrist-video-index0
+
+# The Python that has LeRobot (and its PyTorch with CUDA).
+lerobot_python: ~/lerobot/.venv/bin/python
+device: cuda
+# TensorRT SmolVLA uses CPU processors and shared CUDA engines. Model paths
+# must point to <smolvla_trt_root>/onnx/<task>/assets for that backend.
+smolvla_backend: torch            # torch or tensorrt; ACT is unaffected
+smolvla_trt_root: ~/HCR_ws/deployment/smolvla
+fps: 30                          # the policy's control rate
+camera_width: 640                # all three cameras, as in training
+camera_height: 480
+camera_fps: 30
+head_zmq_port: 5555              # local feed of the head camera for LeRobot
+
+stow_file: ~/.ros/arm_station_stow.yaml   # ros2 run arm_station teach_stow
+stow_tolerance_deg: 8.0          # every joint this close counts as stowed
+auto_stow: true                  # not in the stow pose when the arms are needed: move there first
+startup_s: 45.0                  # LeRobot loading the policy
+return_s: 10.0                   # the arms going back after the policy
+main_timeout_s: 1.0              # /robot/state silent this long: stop
+head_timeout_s: 1.0              # head pictures silent this long: stop
+idle_check_s: 30.0               # read the arms this often when idle (0: never)
+sleep_when_idle: true             # no head pictures or arm reads until a task needs the arms
+preload_models: false            # true: every ACT model on the GPU from the start (docs/ARM_JETSON.md)
+log_dir: ~/.ros/arm_station_logs
+
+# Recording training data (the console's Data page; commands/data_worker.py).
+# The leader arms are plugged into the laptop; its leader_bridge sends them
+# over the cable. Datasets go to <data_dir>/<owner>/<name>.
+leader_host: 192.168.50.1        # the laptop's end of the cable
+leader_state_port: 5571
+leader_command_port: 5572
+leader_stale_s: 0.25             # leaders silent this long: hold, discard the episode
+data_dir: ~/HCR_ws/data
+data_gripper_torque: 200            # 0.1 % (0-1000); the training data was recorded with 200
+data_episode_s: 120              # an episode longer than this is saved there
+
+# The models (checkpoints) by name: each one's pretrained_model folder
+# (with its config.json, which says act or smolvla). The console's Arm page
+# loads any of them. duration_s: how long it acts. instruction: the task
+# text when the main Jetson sends none (SmolVLA needs the wording of its
+# training data; ACT ignores it). extra_args: more LeRobot options.
+models:
+  table:
+    path: ~/arm_models/act_1120_01/040000/pretrained_model
+    duration_s: 60
+    instruction: "Pick and place the vial from the table to the platform."
+  light:
+    path: ~/arm_models/light
+    duration_s: 30
+    instruction: "Reach and switch off the light."
+  bin:
+    path: ~/arm_models/bin
+    duration_s: 40
+    instruction: "Throw the trash from the platform to the bin."
+  box:
+    path: ~/arm_models/box
+    duration_s: 60
+    instruction: "Open the box and move the vial from box to platform."
+
+# The model each arm operation of a task uses. An operation without one
+# ("") is refused with NO_POLICY.
+policies:
+  PICK_TO_TRAY: table
+  TURN_OFF_LIGHT: light
+  DROP_TRASH: bin

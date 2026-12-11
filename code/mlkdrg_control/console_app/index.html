@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MilkDragon</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/app/app.css">
+</head>
+<body>
+<aside id="rail">
+  <div class="brand"><span class="mark" aria-hidden="true"></span><span class="name">MilkDragon</span></div>
+  <nav id="tabs" aria-label="Workspaces">
+    <a href="#run" data-view="run"></a>
+    <a href="#tasks" data-view="tasks"></a>
+    <a href="#map" data-view="map"></a>
+    <a href="#manual" data-view="manual"></a>
+    <a href="#policy" data-view="policy"></a>
+    <a href="#jetson" data-view="jetson"></a>
+    <a href="#data" data-view="data"></a>
+    <a href="#debug" data-view="debug"></a>
+    <a href="#system" data-view="system"></a>
+  </nav>
+  <span class="seg" id="lang" role="group" aria-label="Language"><button data-lang="en">EN</button><button data-lang="zh">中文</button></span>
+</aside>
+<div id="frame">
+  <header>
+    <div class="where"><h1 id="view-title"></h1><p id="view-sub"></p></div>
+    <span class="spacer"></span>
+    <span class="chip load" id="chip-load"><span class="gauge" id="load-cpu"><span class="meter"><i></i></span><span></span></span><span class="gauge" id="load-mem"><span class="meter"><i></i></span><span></span></span></span>
+    <a class="chip load" id="chip-jetson" href="#jetson" hidden><span class="chip-label">Jetson</span><span class="gauge" id="jet-cpu"><span class="meter"><i></i></span><span></span></span><span class="gauge" id="jet-gpu"><span class="meter"><i></i></span><span></span></span></a>
+    <a class="chip" id="chip-link" href="#system"><span class="dot"></span><span></span></a>
+    <span class="chip" id="chip-motors"></span>
+    <a class="chip" id="chip-loc" href="#map"><span class="dot"></span><span></span></a>
+    <span class="chip" id="chip-state"><span class="dot"></span><span></span></span>
+    <span class="stops"><button class="stop soft" id="stop"></button><button class="stop hard" id="estop"></button></span>
+  </header>
+  <div class="banner-row" id="estop-banner" hidden><span></span><button id="estop-release"></button></div>
+  <div class="notice" id="notice" role="status" hidden></div>
+  <main>
+    <section class="view" id="view-run" hidden></section>
+    <section class="view" id="view-tasks" hidden></section>
+    <section class="view" id="view-map" hidden></section>
+    <section class="view" id="view-manual" hidden></section>
+    <section class="view" id="view-policy" hidden></section>
+    <section class="view" id="view-jetson" hidden></section>
+    <section class="view" id="view-data" hidden></section>
+    <section class="view" id="view-debug" hidden></section>
+    <section class="view" id="view-system" hidden></section>
+  </main>
+</div>
+
+<script src="/skin/words.js"></script>
+<script type="module" src="/app/js/main.js"></script>
+</body>
+</html>

@@ -1,0 +1,68 @@
+{
+  "_comment": [
+    "Test field, in cm. Field frame: origin at the centre of the free floor area between the tables;",
+    "+x toward 3 o'clock, +y toward 12 o'clock, z up from the floor. The robot is in the middle,",
+    "the person at 6 o'clock, tables at 9, 12 and 3 o'clock. Gaze regions (ids are the contract with the robot):",
+    "left = light switch (9 o'clock), right = rubbish bin (3 o'clock), table and box = the 12 o'clock table's",
+    "left and right halves (pick from the table / from the box). 'side': true marks the 9 and 3 o'clock regions.",
+    "Values marked in _unmeasured are guesses: measure them and edit this file."
+  ],
+  "_unmeasured": [
+    "camera.facing_deg and camera.position x/y: which way the robot and lens point matters most; a few degrees off moves every answer (check on site, see README)",
+    "person.eye_height: only used by 'python field.py'; live, stereo depth measures the head",
+    "tables.*: assumed to line their edge of the free area end to end",
+    "tables table/box: the split at x = 0 is assumed; measure where the table and the box really meet"
+  ],
+  "_layout_notes": [
+    "The free area is 166 wide (9 to 3 o'clock, the 12 o'clock table's length) and 155 deep (6 to 12 o'clock, the side tables' length). '60 from both sides, 57 front' is the robot's clearance: its 46 cm side runs left-right, (166 - 46) / 2 = 60 to each side table, and 155 / 2 - 3 - 35 / 2 = 57 to the 12 o'clock table, so the robot centre is at y = +3 and its camera face at y = -14.5.",
+    "The person is put 80 cm from the robot at 6 o'clock, i.e. y = -77. That puts them at the 6 o'clock edge of the free area, about 155 cm from the 12 o'clock table and 83 cm from the side tables, not the stated 70 / 60 cm: the two descriptions can't both hold with the robot in between. 'python field.py' prints these distances; fix person.position if the real spot differs."
+  ],
+  "area": {"width": 166, "depth": 155},
+  "tables": [
+    {"id": "left", "name": "Light switch", "x": [-159, -83], "y": [-77.5, 77.5], "height": 92, "side": true},
+    {"id": "table", "name": "Pick-from table", "x": [-83, 0], "y": [77.5, 152.5], "height": 74},
+    {"id": "box", "name": "Pick-from box", "x": [0, 83], "y": [77.5, 152.5], "height": 74},
+    {"id": "right", "name": "Rubbish bin", "x": [83, 159], "y": [-77.5, 77.5], "height": 92, "side": true}
+  ],
+  "robot": {"center": [0, 3], "size": [46, 35], "height": 100},
+  "camera": {
+    "_comment": "position / facing_deg: where the camera is and which way it points (clockwise from 12 o'clock, 180 = toward 6 o'clock) when the robot is at its home heading. The robot turns in place about robot.center carrying the camera; the OAK-D's IMU measures the turn from the home heading it starts at (or the robot can POST its heading to /robot). Tilt and roll come from the IMU too; pitch_deg (up positive) is used only on a device without one. imu_to_camera: IMU axes to camera axes, found on this OAK-D (BNO086).",
+    "position": [0, -14.5, 78],
+    "facing_deg": 180,
+    "pitch_deg": 0,
+    "imu_to_camera": [[-1, 0, 0], [0, -1, 0], [0, 0, 1]],
+    "rotation_vector_to_camera": [[1, 0, 0], [0, 1, 0], [0, 0, 1]],
+    "turn_sign": 1,
+    "_imu_comment": "imu_to_camera maps the raw accelerometer (used by analyze/tests on old recordings); rotation_vector_to_camera maps the IMU's fused orientation, whose y axis is the opposite of the raw accelerometer's on this OAK-D (gravity read (-0.04, 0.90, 0.43) raw, (-0.03, -0.89, 0.46) fused). turn_sign: if turning the robot clockwise shows as counter-clockwise on the page, set -1"
+  },
+  "person": {"position": [0, -77], "eye_height": 155, "region_cm": {"x": [-83, 83], "y": [-230, 77.5]},
+             "_comment": "position / eye_height: a typical spot, only used before anyone is seen and by 'python field.py'. region_cm: where a person can stand (between the side tables, from the 12 o'clock table to 1.5 m past the open 6 o'clock edge); faces outside it, like the operator's, are ignored"},
+  "classifier": {
+    "_comment": [
+      "Regions are told apart by the ray's horizontal direction only (they lie at 9, 12 and 3 o'clock around the person; table and box share 12 o'clock, split left/right).",
+      "max_angle_deg: a ray outside every table's horizontal span counts for the nearest one within this angle, else 'none'.",
+      "hysteresis_deg: the current answer is kept until the ray is this far past the edge of its table, so noise at a boundary doesn't flip it.",
+      "min_pitch_deg / max_pitch_deg: rays steeper down (the floor in front) or higher up than this count as 'none'.",
+      "use_eye_pitch: false takes up/down from the head: from a camera below the face the eyes' vertical angle barely changes between targets.",
+      "head_yaw_gain: the head turns only part of the way to a target; head rays' sideways angle is scaled by this. Tune with analyze.py.",
+      "eyes_max_head_yaw_deg / eyes_max_disagree_deg: eye gaze is used unless the head is turned more than this or the two eyes' yaw differ by more than this; then the head ray. eyes_hysteresis_deg: once on the eyes, both limits are this much looser, so the ray doesn't flick between eyes and head.",
+      "robot_blocks: true reports nothing (robot) when the ray crosses the robot before a table; false reports the table, flagged via_robot.",
+      "dwell_frames: frames a new answer must win before it is reported.",
+      "lost_grace_s: a lost face keeps the current answer this long. lost_side_yaw_deg / hold_lost_side_s: when the face was lost while turned at least this far to a side, that side's region (one marked 'side') is kept up to this long (heads turned beyond ~60 deg are not detected)."
+    ],
+    "max_angle_deg": 25,
+    "hysteresis_deg": 6,
+    "min_pitch_deg": -65,
+    "max_pitch_deg": 30,
+    "use_eye_pitch": false,
+    "head_yaw_gain": 1.3,
+    "eyes_max_head_yaw_deg": 30,
+    "eyes_max_disagree_deg": 15,
+    "eyes_hysteresis_deg": 5,
+    "robot_blocks": false,
+    "dwell_frames": 4,
+    "lost_grace_s": 0.5,
+    "lost_side_yaw_deg": 25,
+    "hold_lost_side_s": 30
+  }
+}

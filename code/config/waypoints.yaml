@@ -1,0 +1,33 @@
+# Packaged defaults: a new map set starts with a copy of these. The poses in
+# use are in the active map set, ~/HCR_ws/map_sets/<name>/waypoints.yaml,
+# which the debug console's map writes.
+#
+# Named goals in the RTAB-Map "map" frame, used by the nav_goal node:
+#
+#   ros2 run mlkdrg_control nav_goal --ros-args -p waypoint:=home
+#
+# x and y are metres, yaw_degrees is the heading the robot should end up
+# facing. The map origin is wherever the robot stood when the map was
+# first created, NOT a fixed point in the room, so these values only mean
+# anything for one specific database file.
+#
+# To record a waypoint, drive or carry the robot to the spot with
+# navigation.launch.py running and read the current pose:
+#
+#   ros2 run tf2_ros tf2_echo map base_link
+#
+# Take the translation x and y, convert the yaw to degrees, and add an
+# entry below. Alternatively click "2D Goal Pose" in RViz and read the
+# pose off /goal_pose:
+#
+#   ros2 topic echo /goal_pose --once
+waypoints:
+  home:
+    x: 0.0
+    y: 0.0
+    yaw_degrees: 0.0
+  # Replace these with real measured points from your own map.
+  example_forward:
+    x: 1.0
+    y: 0.0
+    yaw_degrees: 0.0

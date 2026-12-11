@@ -1,0 +1,72 @@
+# Calibration for the current robot. Re-measure when replacing or moving sensors.
+
+# The odometry mouse (HP USB Optical Mouse, PixArt sensor, 03F0:094A) rides
+# under the centre of the chassis and measures floor translation. It is
+# found by its USB name, whatever port or computer it is plugged into:
+#
+#   /dev/input/by-id/usb-PixArt_HP_USB_Optical_Mouse-event-mouse
+#
+# The mouse reports no serial number of its own, so that name is its vendor
+# and model: plug in only one of this model. Another mouse: mouse_device:=
+# on the launch.
+#
+# The robot carries this one mouse. The rotation_k_* values below belong to
+# a second mouse that is no longer fitted; they are only used when
+# second_mouse_device:= names one (odom:=mice or fused).
+
+mouse_odom:
+  ros__parameters:
+    counts_per_inch: 587.9
+    mount_yaw_deg: -1.21
+    mount_xy: [0.0034, 0.0017]
+    # Rotation from the two mice (2026-11-16, mouse_rotation_calibrate, two
+    # full turns each way against the phone compass, 14 of 16 steps kept):
+    #   turn (rad) = (forward counts of mouse 2 - forward counts of mouse 1)
+    #                / rotation_k_forward
+    # with forward = -raw y. K was 2634 counts/rad turning CCW and 2633 CW
+    # (2.3-3.6 deg RMS per 98 deg step). The side component (k_left) means
+    # mouse 2's axes sit about 7 deg off mouse 1's. At 587.9 CPI this K is an
+    # 11.3 cm spacing, not the measured 8 cm, so mouse 2 likely counts more
+    # per inch at its floor height; K absorbs that. mouse_odom reads these.
+    #
+    # Re-measured 2026-11-16 against a floor tape mark (ground truth, no
+    # compass): two full turns CCW and two CW with keyboard teleop, raw
+    # counts logged from both mice. Per-turn K_forward 2687-2737; the old
+    # K (2611.6, -336.5) over-read rotation by ~3.5 %, 12.6 deg RMS error
+    # per turn, now 2.5 deg.
+    rotation_k_forward: 2706.1
+    rotation_k_left: -308.2
+
+phone_compass:
+  ros__parameters:
+    mount_yaw_deg: 0.0
+    declination_deg: 0.0
+    yaw_stddev: 0.05
+    # Preserve the existing robot's permissive compass settings. To reject
+    # magnetically disturbed readings use min_mag_accuracy: 2 and [25.0, 65.0].
+    min_mag_accuracy: -1
+    field_range_ut: [0.0, 1000.0]
+
+# GY-BNO08X board on a USB ESP32-C3 (firmware/esp32_imu), node esp32_imu.
+# port: auto takes the first Espressif USB serial device; give a
+# /dev/serial/by-id path instead if more than one is plugged in.
+# heading_axis is the board axis that points at the robot front (the
+# silkscreen arrows); mount_yaw_deg corrects a board turned on its mount.
+# Readings with an accuracy (0-3) below min_accuracy are not used on
+# /bno/imu: 0 takes every reading; 2 waits for a calibrated magnetometer.
+# level_up: up in the board frame with the robot still on level floor,
+# which defines the robot's z (all zero: no level calibration). Measured
+# 2026-11-24 on the robot: the board is mounted upside down (up is board
+# -z), 3.7 deg off. Redo with
+#   ros2 service call /esp32_imu/calibrate_level std_srvs/srv/Trigger
+# (robot still, on level floor) and copy the value it prints here.
+esp32_imu:
+  ros__parameters:
+    port: auto
+    heading_axis: x
+    mount_yaw_deg: 0.0
+    level_up: [0.0491, -0.0417, -0.9979]
+    declination_deg: 0.0
+    yaw_stddev: 0.03
+    yaw_rate_stddev: 0.02
+    min_accuracy: 0

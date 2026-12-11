@@ -1,0 +1,51 @@
+# Display-only mapping costmap; no planner or velocity controller is started.
+# Use the full chassis radius rather than navigation's undersized 0.09 m.
+/mapping_costmap/costmap:
+  ros__parameters:
+    global_frame: map
+    robot_base_frame: base_link
+    update_frequency: 3.0
+    publish_frequency: 2.0
+    resolution: 0.05
+    robot_radius: 0.20
+    footprint_padding: 0.01
+    rolling_window: false
+    track_unknown_space: true
+    transform_tolerance: 0.3
+    always_send_full_costmap: true
+    plugins: [static_layer, obstacle_layer, inflation_layer]
+    static_layer:
+      plugin: nav2_costmap_2d::StaticLayer
+      map_topic: /map
+      map_subscribe_transient_local: true
+      subscribe_to_updates: true
+    obstacle_layer:
+      plugin: nav2_costmap_2d::ObstacleLayer
+      enabled: true
+      # ground: clearing only, so people who walk away are forgotten.
+      observation_sources: obstacles ground
+      ground:
+        topic: /mapping/ground
+        data_type: PointCloud2
+        marking: false
+        clearing: true
+        min_obstacle_height: -0.20
+        max_obstacle_height: 1.60
+        obstacle_max_range: 4.0
+        raytrace_max_range: 4.5
+        raytrace_min_range: 0.0
+      obstacles:
+        topic: /mapping/obstacles
+        data_type: PointCloud2
+        marking: true
+        clearing: true
+        min_obstacle_height: -0.10
+        max_obstacle_height: 1.60
+        obstacle_max_range: 4.0
+        obstacle_min_range: 0.0
+        raytrace_max_range: 4.5
+        raytrace_min_range: 0.0
+    inflation_layer:
+      plugin: nav2_costmap_2d::InflationLayer
+      inflation_radius: 0.30
+      cost_scaling_factor: 10.0

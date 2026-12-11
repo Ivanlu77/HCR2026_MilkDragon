@@ -1,0 +1,16 @@
+# Take a photo with the OAK-D and save it as a PNG.
+
+# Folder to save into; created if missing. "~" is expanded. Empty uses the
+# node's photo_dir parameter.
+string folder
+# Start of the file name, e.g. "mug" -> mug_20261117_143005_123456.png.
+# Letters, digits, "-" and "_" only. Empty uses "photo".
+string prefix
+# Also save the depth image (millimetres, plus a colour view).
+bool include_depth
+---
+bool success
+# What was saved, or why it failed.
+string message
+# Full paths of the files written.
+string[] files

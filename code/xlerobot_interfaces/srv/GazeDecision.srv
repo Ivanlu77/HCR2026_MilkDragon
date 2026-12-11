@@ -1,0 +1,13 @@
+# Which region the user looked at (/gaze/decide), from the gaze session that
+# runs while the Task Manager is LISTENING (see mlkdrg_control/gaze_node.py).
+float64 start_time     # unix seconds, start of the time to judge; 0: from the start of the session
+float64 end_time       # unix seconds, its end; 0: now
+float32 wait_s         # no clear answer in that time: wait up to this long for one from later frames
+---
+bool found
+string table           # a region id of gaze/field.json (left / table / box / right); "" if not found
+float32 share          # share of the frames in the time judged that saw this region
+int32 frames           # gaze frames in the time judged
+bool via_robot         # the gaze ray crossed the robot: looking at the robot looks the same
+string session         # the camera session: idle / acquiring / running / releasing / error
+string error           # "" / NO_FRAMES / NO_TABLE / UNSURE / NOT_RUNNING

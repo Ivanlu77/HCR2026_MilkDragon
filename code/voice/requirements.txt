@@ -1,0 +1,8 @@
+openwakeword
+onnxruntime
+sounddevice
+numpy
+sherpa-onnx
+openai
+pydantic
+piper-tts          # the robot's voice (voice/models/vits-piper-en_US-amy-low)

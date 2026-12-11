@@ -1,0 +1,46 @@
+# Python bytecode and test/tool caches
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Local environments
+.venv/
+venv/
+env/
+
+# Secrets and machine-local configuration
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+id_rsa
+id_ed25519
+
+# Runtime captures and backups can contain speech or device-specific data
+/recordings/
+/backups/
+/orientation.json
+*.wav
+*.flac
+*.mp3
+*.raw
+*.pcm
+*.part
+
+# Runtime logs and temporary files
+*.log
+*.tmp
+*.swp
+*~
+
+# OS/editor metadata
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

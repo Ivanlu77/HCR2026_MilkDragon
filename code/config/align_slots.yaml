@@ -1,0 +1,31 @@
+# Objects for the fine positioning that follows a drive (see
+# docs/ROBOT_STACK.md, "After Nav2, in a task").
+#
+# ONE YOLO model recognises all of them. There is one slot per task, named
+# after the waypoint where that task's arm works; its `target` is the class
+# of the model to position on there. A slot is used only when the model has
+# that class. The four-class model trained in December 2026 recognises
+# pill_bottle (the purple-label bottle), cardboard_box, dragon_drawing
+# and trash_bin, so all four task destinations can use fine positioning.
+#
+# To add the other objects, train one model on all of them, commit its
+# <names>_best.pt (the PyTorch weights the training notebook downloads; NOT
+# the .tar.xz / .blob built for the camera) in
+#   src/HCR2026_MilkDragon/code/identification/models/
+# and name it below. ~/HCR_ws/models/ is looked in first, for a model that
+# should stay on this computer. Then save once per new slot how far from
+# the object the base should stand (see the docs).
+#
+# A slot may name its own `model:` if one object ever needs a separate one.
+model: pill_bottle-cardboard_box-dragon_drawing-trash_bin_best.pt
+slots:
+  box:                    # FETCH_BOX: pick from the box (front table, right half)
+    target: cardboard_box
+  table:                  # FETCH_TABLE: pick from the table (front table, left half)
+    target: pill_bottle
+  light_switch:           # TURN_OFF_LIGHT: the 奶龙 drawing stands in for the switch
+    target: dragon_drawing
+  rubbish_bin:            # THROW_TRASH: drop into the bin
+    target: trash_bin      # since 2026-12-04: the blue recycling label on the bin
+  home:                   # every task ends here: line up on the cardboard box
+    target: cardboard_box  # so the robot comes back to the same spot

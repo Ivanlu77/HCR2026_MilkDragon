@@ -1,0 +1,23 @@
+# Map sets: each set is one surveyed map with its own waypoints.
+#
+# A set is a folder <root>/<name>/ holding
+#   map.db           the RTAB-Map database
+#   waypoints.yaml   the poses placed on the debug console's map
+#
+# `active` is the set every launch uses when it is not told otherwise.
+# To use another set once, pass map:=<name> to the launch (or start.sh):
+#
+#   ros2 launch mlkdrg_control mapping.launch.py map:=2      # survey set 2
+#   ros2 launch mlkdrg_control navigation.launch.py map:=2
+#   ./start.sh map:=2
+#
+# To switch for good, change `active` here, or choose the set on the
+# debug console's map: that choice is kept in <root>/active and wins
+# over the `active` below. Mapping always starts a new, empty map: one the
+# set already has is moved to <root>/.old/<name>_<date>_<time>/ with its
+# waypoints (fresh:=false on the launch extends it instead). Names are
+# letters, digits, "-" and "_".
+active: "1"
+# In the workspace, so a set is easy to find and to copy to another
+# computer (docs/NAVIGATION.md, "Map sets").
+root: ~/HCR_ws/map_sets

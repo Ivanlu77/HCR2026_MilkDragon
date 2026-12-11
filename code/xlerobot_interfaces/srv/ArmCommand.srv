@@ -1,0 +1,31 @@
+# Drive the arm's policy by hand (/arm_station/command): the console's
+# Load / Start / Stop / Unload. A task's ArmTask goal does the same steps
+# itself (load if needed, start, wait, return).
+#
+# `operation` names a model (ArmStationStatus.models: table, light, ...)
+# or an arm operation (PICK_TO_TRAY ...: the model it uses).
+#
+# LOAD    load `operation`'s checkpoint and connect both arms. The arms
+#         must be in the stow pose: where they are now is where every run
+#         brings them back to. Another loaded model is unloaded first.
+# START   run the loaded policy for `duration_s` (0: its configured
+#         duration) with `instruction` ('' : its configured sentence).
+#         `operation` may be '' or must be the loaded model (or an
+#         operation that uses it).
+# STOP    end the run: the arms go back to where they were at LOAD and
+#         hold there; the model stays loaded.
+# UNLOAD  go back, let go of the arms (torque off), free the GPU.
+# PREPARE (the Task Manager, as the base sets off for the place where the
+#         arm works) wake the station, move the arms to the stow pose if
+#         they are not known to be there, load `operation`'s checkpoint.
+#         Answers at once; the work goes on while the base drives.
+# SLEEP   end a PREPARE, unload, and stop the head pictures until the
+#         arms are needed again.
+string command
+string operation
+string instruction
+float32 duration_s
+---
+bool success
+string error          # a code, e.g. NOT_LOADED, BASE_NOT_STOPPED ('' on success)
+string message
