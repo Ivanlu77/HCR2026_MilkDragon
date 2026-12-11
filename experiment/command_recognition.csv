@@ -1,0 +1,9 @@
+metric,pipeline,recordings,correct,notes
+Task intent,Silero VAD and Parakeet TDT with keyword rules,66,57,
+Task intent,Manually trimmed audio and Parakeet TDT with keyword rules,66,62,
+Overall intent,Silero VAD and Parakeet TDT with keyword rules,129,98,
+Overall intent,Manually trimmed audio and Parakeet TDT with keyword rules,129,104,
+Off-topic rejection,Silero VAD and Parakeet TDT with keyword rules,18,18,
+One- or two-word intent,Silero VAD and Parakeet TDT with keyword rules,42,22,
+Direct task mapping,Gemini,66,52,6 additional acceptable clarification prompts
+Direct task mapping,DeepSeek,66,48,6 additional acceptable clarification prompts
