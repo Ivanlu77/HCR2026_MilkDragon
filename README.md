@@ -13,7 +13,7 @@ Final repository: [HCR2026_MilkDragon](https://github.com/Ivanlu77/HCR2026_MilkD
 | [code/](code/README.md) | All implementation, configuration, firmware, training and analysis scripts |
 | [hardware/](hardware/README.md) | 3D models, print plates, IMU wiring and assembly notes |
 | [software/](software/README.md) | Signed Android Naiwa APK, version information, checksum and connection guide |
-| [experiments/](experiments/README.md) | Existing navigation results and folders awaiting other team members' results |
+| [experiments/](experiments/README.md) | Navigation, voice, gaze and manipulation evidence; remaining result-upload folders |
 
 This README summarizes setup, operation and handover. Component READMEs
 provide the necessary technical details.
@@ -131,10 +131,7 @@ and no collisions in those 20 trials; this is a limited experiment, not a genera
 safety guarantee. N3 compares five odometry/localization estimates using nine
 accepted square-path laps. The raw MCAP is missing, but extracted poses remain.
 
-Folders for voice, gaze, identification, manipulation, whole-system tasks and
-user studies are currently empty placeholders. Team members should follow
-[the experiment upload guide](experiments/README.md). These folders do not imply
-completed evaluations. Executable analysis code belongs under `code/experiments/`.
+[Voice results](experiments/voice/README.md) include wake-word detection, speaker localisation, command interpretation and ethics notes. [Gaze](experiments/gaze/README.md) and [manipulation](experiments/manipulation/README.md) provide further methods and summary results. Identification, whole-system and user-study folders still await their owners' uploads. Follow [the experiment upload guide](experiments/README.md); placeholder folders do not imply completed evaluations. Executable analysis code belongs under `code/experiments/`.
 
 ## Contributors and handover
 

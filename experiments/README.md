@@ -1,13 +1,12 @@
 # Experimental results
 
-This directory contains evaluation evidence for the final report. Navigation
-and gaze results are available. Directories marked as awaiting results use
+This directory contains evaluation evidence for the final report. Navigation, voice, gaze and manipulation results are available. Directories marked as awaiting results use
 `.gitkeep` to retain their place in the repository.
 
 | Directory | Results to upload | Status |
 |---|---|---|
 | [navigation/](navigation/README.md) | Obstacle avoidance, odometry drift and localization | Existing methods, data, figures and analysis results |
-| [voice/](voice/) | Wake words, speech recognition, command parsing and response latency | Awaiting results |
+| [voice/](voice/README.md) | Wake words, speaker localisation and command interpretation | Protocol, summary CSVs and ethics notes |
 | [gaze/](gaze/README.md) | Gaze region selection and speech–gaze task selection | Methods and summary results |
 | [identification/](identification/) | Object detection and localization evaluation | Awaiting results |
 | [manipulation/](manipulation/README.md) | ACT/SmolVLA/SA-ACT success and implementation details | Confirmed summary counts, protocol and supplementary settings |
