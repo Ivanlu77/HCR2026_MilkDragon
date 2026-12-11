@@ -1,14 +1,14 @@
 # Experimental results
 
-This directory contains evaluation evidence for the final report. Existing
-navigation results are retained. The other directories are placeholders only,
-not completed experiments; `.gitkeep` allows Git to retain empty directories.
+This directory contains evaluation evidence for the final report. Navigation
+and gaze results are available. Directories marked as awaiting results use
+`.gitkeep` to retain their place in the repository.
 
 | Directory | Results to upload | Status |
 |---|---|---|
 | [navigation/](navigation/README.md) | Obstacle avoidance, odometry drift and localization | Existing methods, data, figures and analysis results |
 | [voice/](voice/) | Wake words, speech recognition, command parsing and response latency | Awaiting results |
-| [gaze/](gaze/) | Region selection accuracy, confusion matrices and latency | Awaiting results |
+| [gaze/](gaze/README.md) | Gaze region selection and speech–gaze task selection | Methods and summary results |
 | [identification/](identification/) | Object detection and localization evaluation | Awaiting results |
 | [manipulation/](manipulation/) | ACT/SmolVLA task success, inference and intervention results | Awaiting results |
 | [system/](system/) | End-to-end tasks, completion times, failure cases | Awaiting results |
