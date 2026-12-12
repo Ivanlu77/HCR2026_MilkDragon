@@ -1,12 +1,101 @@
 # MilkDragon - HCR2026
 
-MilkDragon is a home-assistance robot with an omni-directional base, two SO-101
-arms, voice interaction, gaze estimation and object detection. It fetches objects
-from a table or box, switches off a light, and disposes of rubbish.
+**MilkDragon is a mobile robot that helps people with everyday tasks at home.**
+It combines an omnidirectional base, two SO-101 arms and a delivery tray so
+that a person can ask for an item and collect it without walking to the table.
 
-Final repository: [HCR2026_MilkDragon](https://github.com/Ivanlu77/HCR2026_MilkDragon), branch `main`.
+<!-- ![MilkDragon with its head camera, arms, tray and mobile base](media/robot.jpg) -->
+
+[Full demonstration](#full-demonstration) · [Modules](#system-modules) · [Setup](#setup-and-run) · [Experiments](#experiments)
+
+## Project overview
+
+How does a spoken request become a physical handover? MilkDragon turns
+towards the speaker, interprets the request and travels to a saved location.
+Once there, the robot uses its camera to line up with the target before the
+arm moves. The tray lets the user choose when to take or place an item.
+
+| Task | What the robot does |
+|---|---|
+| Fetch from a table | Picks up the item, places it on the tray and brings it to the user. |
+| Fetch from a box | Travels to the box and uses the box pickup routine before delivery. |
+| Switch off a light | Approaches the wall switch and operates it with an arm. |
+| Dispose of rubbish | Waits for the user to load the tray, travels to the bin and drops the rubbish in. |
+
+## Full demonstration
+
+<!-- ![Table pickup from spoken request through delivery and return home](media/full-demo.gif) -->
+
+**Table pickup and delivery.** The user says “Hi Milk Dragon”, waits for
+the beep and asks for an item from the table. The robot drives to the table,
+aligns with the item and transfers it to the tray. It then drives to the
+delivery point and waits while the user takes the item. Saying “done” or
+confirming in the console sends the robot home.
+
+## System modules
+
+### Voice and sound localization
+
+The microphone array estimates where the speaker is so the base can turn
+towards them. A local wake-word detector starts the interaction. Parakeet
+transcribes the English request, and the task parser selects one of the
+four routines. Keyword rules are available when no language model key is set.
+
+[Voice pipeline](code/voice/README.md) · [Sound localization](code/sound_localization/README.md)
+
+<!-- ![Wake word, turn towards the speaker and transcribed command](media/voice.gif) -->
+
+### Gaze and task selection
+
+The OAK-D camera tracks head pose and estimates the nearest person's gaze.
+Looking at a configured region can help select a task when the spoken
+request leaves the choice open. The [gaze viewer](code/gaze/README.md)
+shows the estimated direction and records labelled fixations for evaluation.
+
+<!-- ![Gaze overlay and selected region changing as the user looks around](media/gaze.gif) -->
+
+### Navigation and localization
+
+The base combines wheel and floor-mouse odometry with an IMU to estimate
+motion between observations. RTAB-Map locates the robot on a saved map,
+and Nav2 plans a route to each waypoint. The [navigation experiments](experiments/navigation/README.md)
+compare position estimates along a square path and test obstacle avoidance.
+
+![Position estimates recorded during the square-path experiment](experiments/navigation/data/N3_odometry/results/N3_trajectory.png)
+
+### Object detection and alignment
+
+Reaching a waypoint puts the robot near the work surface. A YOLO detector
+on the OAK-D identifies the target, and stereo depth estimates its position.
+The [approach controller](code/mlkdrg_control/object_approach.py) adjusts
+the base relative to a calibrated reference so the arm starts from a
+repeatable pose. See the [object detection guide](code/identification/README.md).
+
+<!-- ![OAK-D view with the target bounding box, class and distance](media/detection.png) -->
+
+### Arm manipulation
+
+The [arm station](code/arm_station/README.md) runs on the Jetson. It uses
+head and wrist camera views to guide the SO-101 arms through task-specific
+movements such as transferring an item to the tray. It supports SmolVLA
+with TensorRT and ACT policies. During training, an operator can take over
+with the leader arms and record corrections for DAgger.
+
+<!-- ![Arm grasping an item and releasing it onto the delivery tray](media/manipulation.gif) -->
+
+### Task coordination and user feedback
+
+The [task manager](code/mlkdrg_control/task_fsm.py) coordinates navigation,
+arm actions and handovers. For a delivery it waits for the user to take the
+item. For rubbish disposal it waits for the user to load the tray first.
+The browser console shows the current step and accepts confirmations.
+The [Android app](software/android/README.md) can poll the laptop for status.
+
+<!-- ![Console showing the active task and handover confirmation](media/console.png) -->
 
 ## Repository contents
+
+The final submission is on the [main branch](https://github.com/Ivanlu77/HCR2026_MilkDragon/tree/main).
 
 | Directory | Contents |
 |---|---|
