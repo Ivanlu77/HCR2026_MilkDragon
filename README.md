@@ -4,7 +4,7 @@
 It combines an omnidirectional base, two SO-101 arms and a delivery tray so
 that a person can ask for an item and collect it without walking to the table.
 
-<!-- ![MilkDragon with its head camera, arms, tray and mobile base](media/robot.jpg) -->
+<img src="media/robot.png" alt="MilkDragon with its head camera, arms, tray and mobile base" width="640">
 
 [Full demonstration](#full-demonstration) · [Modules](#system-modules) · [Setup](#setup-and-run) · [Experiments](#experiments)
 
@@ -24,11 +24,13 @@ arm moves. The tray lets the user choose when to take or place an item.
 
 ## Full demonstration
 
-<!-- ![Table pickup from spoken request through delivery and return home](media/full-demo.gif) -->
+![Box pickup from spoken request through delivery and return home, shown at 6x speed](media/full-demo.gif)
 
-**Table pickup and delivery.** The user says “Hi Milk Dragon”, waits for
-the beep and asks for an item from the table. The robot drives to the table,
-aligns with the item and transfers it to the tray. It then drives to the
+*Full sequence shown at 6× speed; GIF previews have no audio.*
+
+**Box pickup and delivery.** The user says “Hi Milk Dragon”, waits for
+the beep and asks for an item from the box. The robot drives to the box,
+aligns with it and transfers it to the tray. It then drives to the
 delivery point and waits while the user takes the item. Saying “done” or
 confirming in the console sends the robot home.
 
@@ -43,8 +45,6 @@ four routines. Keyword rules are available when no language model key is set.
 
 [Voice pipeline](code/voice/README.md) · [Sound localization](code/sound_localization/README.md)
 
-<!-- ![Wake word, turn towards the speaker and transcribed command](media/voice.gif) -->
-
 ### Gaze and task selection
 
 The OAK-D camera tracks head pose and estimates the nearest person's gaze.
@@ -52,7 +52,7 @@ Looking at a configured region can help select a task when the spoken
 request leaves the choice open. The [gaze viewer](code/gaze/README.md)
 shows the estimated direction and records labelled fixations for evaluation.
 
-<!-- ![Gaze overlay and selected region changing as the user looks around](media/gaze.gif) -->
+![Gaze camera view with head-pose and gaze overlays](media/gaze.gif)
 
 ### Navigation and localization
 
@@ -71,7 +71,13 @@ The [approach controller](code/mlkdrg_control/object_approach.py) adjusts
 the base relative to a calibrated reference so the arm starts from a
 repeatable pose. See the [object detection guide](code/identification/README.md).
 
-<!-- ![OAK-D view with the target bounding box, class and distance](media/detection.png) -->
+![Robot aligning with the box before pickup](media/alignment.gif)
+
+*Alignment with the box, viewed from the robot.*
+
+![Head camera sequence during approach, pickup and delivery, shown at 6x speed](media/head-camera.gif)
+
+*Head camera sequence at 6× speed.*
 
 ### Arm manipulation
 
@@ -81,7 +87,17 @@ movements such as transferring an item to the tray. It supports SmolVLA
 with TensorRT and ACT policies. During training, an operator can take over
 with the leader arms and record corrections for DAgger.
 
-<!-- ![Arm grasping an item and releasing it onto the delivery tray](media/manipulation.gif) -->
+**Table pickup**
+
+![Arm picking up an item from the table and placing it on the tray](media/fetch-from-table.gif)
+
+**Box pickup**
+
+![Arm fetching an item from the box](media/fetch-from-box.gif)
+
+**Rubbish disposal**
+
+![Arm dropping rubbish into the bin](media/throw-trash.gif)
 
 ### Task coordination and user feedback
 
@@ -91,7 +107,9 @@ item. For rubbish disposal it waits for the user to load the tray first.
 The browser console shows the current step and accepts confirmations.
 The [Android app](software/android/README.md) can poll the laptop for status.
 
-<!-- ![Console showing the active task and handover confirmation](media/console.png) -->
+![Android character app animation and controls](media/phone-app.gif)
+
+*Character app preview; the recording shows a disconnected state.*
 
 ## Repository contents
 
